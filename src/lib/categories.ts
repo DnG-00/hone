@@ -40,3 +40,17 @@ export function categoryOrder(benchmarks: Benchmark[]): string[] {
   for (const b of benchmarks) for (const s of b.scenarios) if (s.category) seen.add(s.category);
   return [...seen];
 }
+
+/** For each category, its subcategories in the order they first appear across benchmarks. */
+export function subcategoryOrder(benchmarks: Benchmark[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const b of benchmarks) {
+    for (const s of b.scenarios) {
+      if (!s.category) continue;
+      const list = out.get(s.category) ?? [];
+      if (s.subcategory && !list.includes(s.subcategory)) list.push(s.subcategory);
+      out.set(s.category, list);
+    }
+  }
+  return out;
+}

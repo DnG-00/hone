@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import type { Benchmark } from '../lib/benchmark';
-import { categoryLookup, categoryOrder, type ScenarioCategory } from '../lib/categories';
+import { categoryLookup, categoryOrder, subcategoryOrder, type ScenarioCategory } from '../lib/categories';
 import { db } from '../lib/db';
 import { fmtPct, fmtRelative, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
@@ -13,7 +13,7 @@ import { TrendBadge } from './TrendBadge';
 
 type SortKey = 'recent' | 'plays' | 'name' | 'accuracy';
 type GroupKey = 'none' | 'category';
-type ViewKey = 'grid' | 'list';
+type ViewKey = 'categories' | 'list';
 
 const sorters: Record<SortKey, (a: ScenarioSummary, b: ScenarioSummary) => number> = {
   recent: (a, b) => b.last.playedAt.getTime() - a.last.playedAt.getTime(),
@@ -57,7 +57,7 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('recent');
   const [group, setGroup] = useState<GroupKey>(() => loadPref(GROUP_PREF, ['none', 'category'], 'none'));
-  const [view, setView] = useState<ViewKey>(() => loadPref(VIEW_PREF, ['grid', 'list'], 'grid'));
+  const [view, setView] = useState<ViewKey>(() => loadPref(VIEW_PREF, ['categories', 'list'], 'categories'));
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []) ?? NO_BENCHMARKS;
 
   const all = useMemo(() => summarizeScenarios(runs), [runs]);
@@ -73,6 +73,7 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
   );
   const lookup = useMemo(() => categoryLookup(benchmarks), [benchmarks]);
   const order = useMemo(() => categoryOrder(benchmarks), [benchmarks]);
+  const subOrder = useMemo(() => subcategoryOrder(benchmarks), [benchmarks]);
 
   const shown: Item[] = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -82,8 +83,9 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
       .map((summary) => ({ summary, category: lookup(summary.scenario), ...perScenario.get(summary.scenario)! }));
   }, [all, query, sort, lookup, perScenario]);
 
+  const byCategory = view === 'categories' || group === 'category';
   const groups = useMemo(() => {
-    if (group === 'none') return [{ name: null as string | null, items: shown }];
+    if (!byCategory) return [{ name: null as string | null, items: shown }];
     const map = new Map<string, Item[]>();
     for (const it of shown) {
       const name = it.category?.category ?? UNCATEGORISED;
@@ -91,7 +93,7 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
     }
     const rank = (name: string) => (name === UNCATEGORISED ? Infinity : order.indexOf(name));
     return [...map].sort(([a], [b]) => rank(a) - rank(b)).map(([name, items]) => ({ name, items }));
-  }, [group, shown, order]);
+  }, [byCategory, shown, order]);
 
   const chooseGroup = (g: GroupKey) => {
     setGroup(g);
@@ -119,6 +121,7 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
           onChange={(e) => setQuery(e.target.value)}
           className="min-w-0 flex-1 basis-full rounded-md border border-line bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent sm:basis-auto"
         />
+        {view === 'list' && (
         <div className="flex rounded-md border border-line bg-surface p-0.5 text-sm" role="group" aria-label="Group by">
           {(['none', 'category'] as const).map((g) => (
             <button
@@ -131,15 +134,16 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
             </button>
           ))}
         </div>
+        )}
         <div className="flex rounded-md border border-line bg-surface p-0.5 text-sm" role="group" aria-label="View">
-          {(['grid', 'list'] as const).map((v) => (
+          {(['categories', 'list'] as const).map((v) => (
             <button
               key={v}
               onClick={() => chooseView(v)}
               aria-pressed={view === v}
               className={`rounded px-2.5 py-1 ${view === v ? 'bg-surface-2 font-medium text-ink' : 'text-ink-3 hover:text-ink'}`}
             >
-              {v === 'grid' ? 'Grid' : 'List'}
+              {v === 'categories' ? 'Categories' : 'List'}
             </button>
           ))}
         </div>
@@ -156,7 +160,7 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
         </select>
       </div>
 
-      {group === 'category' && benchmarks.length === 0 && (
+      {byCategory && benchmarks.length === 0 && (
         <p className="mb-3 rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink-2">
           Categories come from benchmarks.{' '}
           <a href={href({ page: 'benchmarks' })} className="text-accent">
@@ -166,101 +170,93 @@ export function ScenarioList({ runs }: { runs: Run[] }) {
         </p>
       )}
 
-      <div className="space-y-6">
-        {groups.map((g) =>
-          view === 'grid' ? (
-            <ScenarioGrid key={g.name ?? 'all'} title={g.name} items={g.items} showCategory={benchmarks.length > 0} emptyText={emptyText} />
-          ) : (
+      {view === 'categories' ? (
+        shown.length === 0 ? (
+          <p className="rounded-lg border border-line bg-surface px-3 py-6 text-center text-sm text-ink-3">{emptyText}</p>
+        ) : (
+          // Masonry-style columns so cards of different heights pack neatly.
+          <div className="columns-1 gap-4 md:columns-2">
+            {groups.map((g) => (
+              <CategoryCard key={g.name ?? 'all'} title={g.name ?? 'All scenarios'} items={g.items} subOrder={subOrder.get(g.name ?? '') ?? []} />
+            ))}
+          </div>
+        )
+      ) : (
+        <div className="space-y-6">
+          {groups.map((g) => (
             <ScenarioTable key={g.name ?? 'all'} title={g.name} items={g.items} showType={group === 'category'} emptyText={emptyText} />
-          ),
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
-function ScenarioGrid({
-  title,
-  items,
-  showCategory,
-  emptyText,
-}: {
-  title: string | null;
-  items: Item[];
-  showCategory: boolean;
-  emptyText: string;
-}) {
+/** One aiming category with its scenarios listed by subcategory. */
+function CategoryCard({ title, items, subOrder }: { title: string; items: Item[]; subOrder: string[] }) {
+  const count = (status: Trend['status']) => items.filter((i) => i.trend.status === status).length;
+  const improving = count('improving');
+  const plateau = count('plateau');
+  const declining = count('declining');
+
+  // Subcategories in benchmark order; unknown ones after, alphabetically.
+  const subs = [...groupBy(items, (i) => i.category?.subcategory ?? '')].sort(([a], [b]) => {
+    const ia = subOrder.indexOf(a);
+    const ib = subOrder.indexOf(b);
+    return (ia < 0 ? Infinity : ia) - (ib < 0 ? Infinity : ib) || a.localeCompare(b);
+  });
+
   return (
-    <div>
-      {title && (
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-2">
-          {title} <span className="font-normal text-ink-3">({items.length})</span>
-        </h3>
-      )}
-      {items.length === 0 ? (
-        <p className="rounded-lg border border-line bg-surface px-3 py-6 text-center text-sm text-ink-3">{emptyText}</p>
-      ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((it) => (
-            <li key={it.summary.scenario}>
-              <ScenarioCard item={it} showCategory={showCategory && !title} showType={!!title} />
-            </li>
-          ))}
-        </ul>
-      )}
+    <div className="mb-4 break-inside-avoid rounded-lg border border-line bg-surface">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
+        <h3 className="font-semibold">{title}</h3>
+        <span className="num text-xs text-ink-3">
+          {items.length} scenario{items.length === 1 ? '' : 's'}
+          {improving > 0 && <span className="text-good"> · ↗ {improving} improving</span>}
+          {plateau > 0 && <span> · → {plateau} plateau</span>}
+          {declining > 0 && <span className="text-bad"> · ↘ {declining} declining</span>}
+        </span>
+      </div>
+      <div className="divide-y divide-line">
+        {subs.map(([sub, list]) => (
+          <div key={sub || '-'} className="px-4 py-2">
+            {sub && <div className="pt-1 text-[11px] uppercase tracking-wide text-ink-3">{sub}</div>}
+            <ul>
+              {list.map((it) => (
+                <li key={it.summary.scenario}>
+                  <ScenarioRow item={it} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-function ScenarioCard({ item, showCategory, showType }: { item: Item; showCategory: boolean; showType: boolean }) {
-  const { summary: s, category, trend, recent } = item;
-  const label = showType
-    ? category?.subcategory
-    : showCategory
-      ? category
-        ? `${category.category}${category.subcategory ? ` · ${category.subcategory}` : ''}`
-        : 'Uncategorised'
-      : null;
+function ScenarioRow({ item }: { item: Item }) {
+  const { summary: s, trend, recent } = item;
   return (
     <a
       href={href({ page: 'scenario', name: s.scenario })}
-      className="group flex h-full flex-col gap-3 rounded-lg border border-line bg-surface p-4 transition-colors hover:border-accent"
+      className="group -mx-2 grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-3 rounded px-2 py-1.5 hover:bg-surface-2"
     >
-      <div className="min-w-0">
-        <div className="flex items-baseline justify-between gap-2 text-[11px] text-ink-3">
-          <span className="truncate uppercase tracking-wide">{label}</span>
-          <span className="shrink-0" title="Last played">
-            {fmtRelative(s.last.playedAt)}
-          </span>
-        </div>
-        <div className="line-clamp-2 font-medium leading-snug group-hover:text-accent" title={s.scenario}>
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-medium group-hover:text-accent" title={s.scenario}>
           {s.scenario}
-        </div>
-      </div>
-      <div className="flex items-end justify-between gap-2">
-        <div>
-          <div className="text-[11px] uppercase tracking-wide text-ink-3">PB</div>
-          <div className="num text-xl font-semibold leading-tight">{fmtScore(s.best.score)}</div>
-        </div>
-        <span className="text-xs">
-          <TrendBadge trend={trend} compact />
         </span>
-      </div>
-      <Sparkline values={recent} label={`Last ${recent.length} scores`} />
-      <dl className="num mt-auto grid grid-cols-3 gap-2 border-t border-line pt-3 text-xs">
-        <div>
-          <dt className="text-ink-3">Last 10 avg</dt>
-          <dd className="font-medium text-ink-2">{fmtScore(Math.round(s.recentAvg))}</dd>
-        </div>
-        <div>
-          <dt className="text-ink-3">Accuracy</dt>
-          <dd className="font-medium text-ink-2">{fmtPct(s.avgAccuracy)}</dd>
-        </div>
-        <div>
-          <dt className="text-ink-3">Plays</dt>
-          <dd className="font-medium text-ink-2">{s.plays}</dd>
-        </div>
-      </dl>
+        <span className="num block text-[11px] text-ink-3">
+          {s.plays} play{s.plays === 1 ? '' : 's'} · {fmtPct(s.avgAccuracy)} acc · {fmtRelative(s.last.playedAt)}
+        </span>
+      </span>
+      <Sparkline values={recent} label={`Last ${recent.length} scores`} className="hidden h-6 w-16 sm:block" />
+      <span className="num w-16 text-right text-sm font-semibold" title="Personal best">
+        {fmtScore(s.best.score)}
+      </span>
+      <span className="text-sm">
+        <TrendBadge trend={trend} iconOnly />
+      </span>
     </a>
   );
 }

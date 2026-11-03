@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Benchmark, BenchmarkScenario } from './benchmark';
-import { categoryLookup, categoryOrder } from './categories';
+import { categoryLookup, categoryOrder, subcategoryOrder } from './categories';
 
 const sc = (category: string, subcategory: string, name: string): BenchmarkScenario => ({
   category,
@@ -59,5 +59,14 @@ describe('categoryLookup', () => {
 describe('categoryOrder', () => {
   it('lists categories in first-seen order', () => {
     expect(categoryOrder(benchmarks)).toEqual(['Control Tracking', 'Dynamic Clicking', 'Flick Tech', 'Reactive Tracking']);
+  });
+});
+
+describe('subcategoryOrder', () => {
+  it('lists each category\'s subcategories in first-seen order', () => {
+    const order = subcategoryOrder(benchmarks);
+    expect(order.get('Control Tracking')).toEqual(['Arm']);
+    expect(order.get('Reactive Tracking')).toEqual(['Speed']);
+    expect(order.get('Flick Tech')).toEqual(['Speed']);
   });
 });
