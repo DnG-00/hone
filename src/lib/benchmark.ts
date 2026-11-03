@@ -33,6 +33,14 @@ export interface Benchmark {
   ranks: string[];
   /** Points each rank is worth, when the sheet lists them (Voltaic energy). */
   rankPoints?: (number | null)[];
+  /**
+   * Energy sheets only: the previous difficulty's top-rank energy (where energy
+   * below this tab's first rank starts from) and the energy cap (the next
+   * difficulty's first rank, or this tab's top rank on the hardest tab).
+   * Worked out from the sheet's other tabs at import.
+   */
+  energyFloor?: number;
+  energyCap?: number;
   /** Each rank's colours as used in the sheet's header (null if not found). */
   rankColors?: (CellColor | null)[];
   references: string[];
@@ -287,6 +295,24 @@ function decodeEntities(s: string): string {
 }
 
 /**
+ * Energy sheets (Voltaic) chain their difficulties: energy below a tab's first
+ * rank starts from the previous tab's top energy, and energy is capped at the
+ * next tab's first rank (the hardest tab caps at its own top rank).
+ */
+export function linkEnergyTabs(tabs: Benchmark[]): void {
+  const energy = tabs
+    .filter((t) => t.rankPoints?.length && t.rankPoints.every((p) => p !== null))
+    .sort((a, b) => a.rankPoints![0]! - b.rankPoints![0]!);
+  energy.forEach((t, i) => {
+    const pts = t.rankPoints as number[];
+    const prev = energy[i - 1]?.rankPoints as number[] | undefined;
+    const next = energy[i + 1]?.rankPoints as number[] | undefined;
+    t.energyFloor = prev ? prev[prev.length - 1] : undefined;
+    t.energyCap = next ? next[0] : pts[pts.length - 1];
+  });
+}
+
+/**
  * Import every benchmark tab of a public Google Sheet. When the sheet's tabs
  * can't be listed, only the tab in the URL (or the first tab) is imported.
  */
@@ -345,6 +371,7 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
       scenarios: tabData.scenarios,
     });
   }
+  linkEnergyTabs(out);
   if (!out.length && firstError) throw firstError;
   if (!out.length) throw new Error('No benchmark tabs found (looked for a “Scenario” column with rank scores).');
   return out;

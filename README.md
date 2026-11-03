@@ -79,11 +79,17 @@ category, one score threshold per rank, and your personal best ranked against th
 The **Analysis** page rates you with the selected benchmark's **own method** (the same rules as
 "Current rank" on the Benchmarks page):
 
-- **Energy benchmarks** (the sheet lists energy per rank, e.g. Voltaic): each subcategory is your
-  best energy in it; categories and your overall energy are the harmonic mean of their
-  subcategories (Strafe doesn't count); your rank is the highest whose energy you meet.
-- **Other benchmarks** (e.g. Viscose): each subcategory is the best rank you've reached in it;
-  categories and your current rank are the lowest rank across their subcategories.
+- **Energy benchmarks** (the sheet lists energy per rank; coded from Voltaic's formulas): a score's
+  energy is interpolated between rank thresholds, keeps growing past the top rank up to the next
+  difficulty's first rank, and below the first rank starts from the previous difficulty's top
+  energy. A subcategory is the whole-number best energy in it; your overall energy is the
+  whole-number harmonic mean of the counted subcategories (Strafe doesn't count); your rank is
+  the highest whose energy you meet.
+- **Other benchmarks** (coded from Viscose's formulas): each subcategory is the best rank you've
+  reached in it; your current rank is the lowest rank across subcategories.
+- "Complete" is shown when every scenario, including uncounted ones, reaches your current rank.
+- Rank thresholds, names, colours and energy values are read from the sheet (Refresh picks up
+  changes); the calculation rules themselves are coded in `src/lib/rating.ts`.
 - Either way a rank needs a score in every counted subcategory.
 - Shows your current rank, strongest and weakest category, a skill radar (one axis per counted
   subcategory, rings in the sheet's rank colours), a category breakdown, and the three weakest

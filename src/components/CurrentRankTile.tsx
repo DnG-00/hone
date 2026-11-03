@@ -22,13 +22,24 @@ export function CurrentRankTile({ current: c, b, label = 'Current rank' }: { cur
       className="rounded-lg border border-line bg-surface px-4 py-3"
       title={
         c.method === 'energy'
-          ? 'Harmonic mean of your best energy per subcategory (Strafe excluded), as in Voltaic.'
-          : 'The lowest rank you have reached across all subcategories; a rank needs a score in each.'
+          ? 'As the sheet calculates it: whole-number harmonic mean of your best energy per subcategory (Strafe not counted).'
+          : 'As the sheet calculates it: the lowest rank you have reached across all subcategories.'
       }
     >
       <div className="text-xs uppercase tracking-wide text-ink-3">{label}</div>
       <div className="mt-1 text-xl font-semibold">
-        {c.rank >= 0 ? <RankLabel name={b.ranks[c.rank]} index={c.rank} ranks={b.ranks} colors={b.rankColors} /> : 'Unranked'}
+        {c.rank >= 0 ? (
+          <span className="inline-flex items-center gap-2">
+            <RankLabel name={b.ranks[c.rank]} index={c.rank} ranks={b.ranks} colors={b.rankColors} />
+            {c.complete && (
+              <span className="text-sm font-medium text-good" title="Every scenario, including ones that don't count toward rank, reaches this rank">
+                Complete
+              </span>
+            )}
+          </span>
+        ) : (
+          'Unranked'
+        )}
       </div>
       <div className="num mt-0.5 truncate text-xs text-ink-3">{detail}</div>
     </div>

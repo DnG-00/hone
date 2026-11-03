@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import Papa from 'papaparse';
 import type { Benchmark } from './benchmark';
 import { describe, expect, it } from 'vitest';
-import { keepLabels, missingTabs, parseBenchmarkRows, parseCellColors, parseNumber, tabNames, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
+import { keepLabels, linkEnergyTabs, missingTabs, parseBenchmarkRows, parseCellColors, parseNumber, tabNames, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
 
 // Excerpts of the public Viscose benchmark sheet, as returned by Google's gviz CSV export.
 const DIR = join(import.meta.dirname, '__fixtures__', 'benchmarks');
@@ -160,6 +160,18 @@ describe('names', () => {
   it('prefers the user label', () => {
     const tabs = [tab('1', 'Viscose Easier Scenarios', { label: 'Warm-up' }), tab('2', 'Viscose Hard Scenarios')];
     expect([...tabNames(tabs).values()]).toEqual(['Warm-up', 'Hard']);
+  });
+
+  it('links energy tabs into a difficulty chain', () => {
+    const novice = tab('n', 'Novice', { rankPoints: [100, 200, 300, 400] });
+    const inter = tab('i', 'Intermediate', { rankPoints: [500, 600, 700, 800] });
+    const adv = tab('a', 'Advanced', { rankPoints: [900, 1000, 1100, 1200] });
+    const viscose = tab('v', 'Hard');
+    linkEnergyTabs([adv, viscose, inter, novice]);
+    expect([novice.energyFloor, novice.energyCap]).toEqual([undefined, 500]);
+    expect([inter.energyFloor, inter.energyCap]).toEqual([400, 900]);
+    expect([adv.energyFloor, adv.energyCap]).toEqual([800, 1200]);
+    expect(viscose.energyCap).toBeUndefined();
   });
 
   it('finds tabs a re-import no longer contains', () => {
