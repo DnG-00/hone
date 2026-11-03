@@ -18,6 +18,7 @@ import { bestScores, mostPlayedBenchmark, rateBenchmark, valueRank, type Subcate
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { SettingsCard, TrendsCard } from './InsightCards';
+import { rankColor } from '../lib/rankColors';
 import { RankLabel } from './RankLabel';
 import { Tile } from './ScenarioList';
 
@@ -106,29 +107,29 @@ function AnalysisView({
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="rounded-lg border border-line bg-surface p-4 lg:col-span-3">
-          <h3 className="text-sm font-medium text-ink-2">Skill radar</h3>
+          <h3 className="text-base font-medium text-ink-2">Skill radar</h3>
           {rating.subcategories.length >= 3 ? (
-            <SkillRadar subs={rating.subcategories} ranks={b.ranks} />
+            <SkillRadar subs={rating.subcategories} b={b} />
           ) : (
             <p className="py-10 text-center text-sm text-ink-3">A radar needs at least three subcategories.</p>
           )}
         </div>
 
         <div className="rounded-lg border border-line bg-surface p-4 lg:col-span-2">
-          <h3 className="mb-3 text-sm font-medium text-ink-2">Categories</h3>
+          <h3 className="mb-3 text-base font-medium text-ink-2">Categories</h3>
           <ul className="space-y-4">
             {rating.categories.map((c) => (
               <li key={c.category}>
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-medium">{c.category}</span>
+                  <span className="text-base font-semibold">{c.category}</span>
                   <RatingBadge value={c.value} b={b} />
                 </div>
-                <RatingBar value={c.value} max={n} />
-                <ul className="mt-1.5 space-y-0.5">
+                <RatingBar value={c.value} b={b} />
+                <ul className="mt-2 space-y-1">
                   {c.subcategories.map((s) => (
-                    <li key={s.subcategory} className="num flex justify-between text-xs text-ink-3">
+                    <li key={s.subcategory} className="num flex items-center justify-between gap-2 text-sm text-ink-2">
                       <span>{s.subcategory || '—'}</span>
-                      <span>{s.played ? rankText(s.value, b.ranks) : 'Not played'}</span>
+                      {s.played ? <RatingBadge value={s.value} b={b} small /> : <span className="text-ink-3">Not played</span>}
                     </li>
                   ))}
                 </ul>
@@ -164,25 +165,36 @@ function rankText(value: number, ranks: string[]): string {
   return rank === ranks.length - 1 && progress >= 1 ? ranks[rank] : `${ranks[rank]} +${Math.round(progress * 100)}%`;
 }
 
-function RatingBadge({ value, b }: { value: number; b: Benchmark }) {
+function RatingBadge({ value, b, small = false }: { value: number; b: Benchmark; small?: boolean }) {
   const { rank, progress } = valueRank(value, b.ranks.length);
   if (rank < 0) return <span className="text-sm text-ink-3">{value > 0 ? 'Unranked' : 'Not played'}</span>;
   return (
-    <span className="num flex items-center gap-1.5 text-sm">
+    <span className={`num flex items-center gap-1.5 ${small ? 'text-xs' : 'text-sm'}`}>
       <RankLabel name={b.ranks[rank]} index={rank} ranks={b.ranks} colors={b.rankColors} />
-      {progress < 1 && <span className="text-xs text-ink-3">+{Math.round(progress * 100)}%</span>}
+      {progress < 1 && <span className="min-w-9 text-right text-ink-3">+{Math.round(progress * 100)}%</span>}
     </span>
   );
 }
 
-function RatingBar({ value, max }: { value: number; max: number }) {
+/**
+ * Progress along the rank ladder: one segment per rank, each filled in that
+ * rank's sheet colour as it is reached.
+ */
+function RatingBar({ value, b }: { value: number; b: Benchmark }) {
+  const n = b.ranks.length;
   return (
-    <div className="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2">
-      <div className="h-full rounded-full bg-accent" style={{ width: `${(value / max) * 100}%` }} />
-      {/* rank boundaries */}
-      {Array.from({ length: max - 1 }, (_, i) => (
-        <span key={i} className="absolute inset-y-0 w-px bg-surface" style={{ left: `${((i + 1) / max) * 100}%` }} />
-      ))}
+    <div className="mt-2 flex h-2 gap-0.5" role="img" aria-label={`${value.toFixed(2)} of ${n}`}>
+      {b.ranks.map((r, k) => {
+        const fill = Math.min(1, Math.max(0, value - k));
+        return (
+          <span key={r} className="relative flex-1 overflow-hidden rounded-sm bg-surface-2" title={r}>
+            <span
+              className="absolute inset-y-0 left-0"
+              style={{ width: `${fill * 100}%`, background: rankColor(k, b.ranks, b.rankColors).background }}
+            />
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -227,7 +239,8 @@ interface RadarPoint {
   sub: SubcategoryRating;
 }
 
-function SkillRadar({ subs, ranks }: { subs: SubcategoryRating[]; ranks: string[] }) {
+function SkillRadar({ subs, b }: { subs: SubcategoryRating[]; b: Benchmark }) {
+  const { ranks, rankColors } = b;
   const n = ranks.length;
   // Label axes by subcategory; add the category's first word when a name
   // repeats ("Speed · Reactive", "Speed · Flick").
@@ -242,28 +255,77 @@ function SkillRadar({ subs, ranks }: { subs: SubcategoryRating[]; ranks: string[
     value: s.value,
     sub: s,
   }));
+  const colorAt = (v: number) => {
+    const { rank } = valueRank(v, n);
+    return rank < 0 ? null : rankColor(rank, ranks, rankColors);
+  };
 
   return (
-    <ResponsiveContainer width="100%" height={380}>
-      <RadarChart data={data} outerRadius="68%" margin={{ top: 8, right: 40, bottom: 8, left: 40 }}>
+    <ResponsiveContainer width="100%" height={420}>
+      <RadarChart data={data} outerRadius="68%" margin={{ top: 8, right: 48, bottom: 8, left: 48 }}>
+        {/* Rank bands in the sheet's colours, drawn outside-in so each ring keeps its own colour. */}
+        {ranks
+          .map((r, k) => (
+            <Radar
+              key={r}
+              dataKey={() => k + 1}
+              stroke="none"
+              fill={`color-mix(in srgb, ${rankColor(k, ranks, rankColors).background} 32%, var(--surface))`}
+              fillOpacity={1}
+              isAnimationActive={false}
+              legendType="none"
+              tooltipType="none"
+              activeDot={false}
+            />
+          ))
+          .reverse()}
         <PolarGrid stroke="var(--border)" />
-        <PolarAngleAxis dataKey="axis" tick={{ fill: 'var(--ink-2)', fontSize: 12 }} />
+        <PolarAngleAxis dataKey="axis" tick={{ fill: 'var(--ink-2)', fontSize: 13 }} />
         <PolarRadiusAxis
           domain={[0, n]}
           tickCount={n + 1}
           angle={90}
           axisLine={false}
-          tick={{ fill: 'var(--ink-3)', fontSize: 10 }}
-          tickFormatter={(v: number) => (v >= 1 ? ranks[v - 1] : '')}
+          tick={(p) => {
+            const v = Number(p.payload.value);
+            const x = Number(p.x);
+            const y = Number(p.y);
+            if (v < 1) return <g />;
+            const c = rankColor(v - 1, ranks, rankColors);
+            const name = ranks[v - 1];
+            const w = name.length * 6.4 + 10;
+            return (
+              <g>
+                <rect x={x + 4} y={y - 8} width={w} height={16} rx={3} fill={c.background} />
+                <text x={x + 9} y={y + 4} fontSize={11} fontWeight={500} fill={c.text}>
+                  {name}
+                </text>
+              </g>
+            );
+          }}
         />
         <Radar
           dataKey="value"
-          stroke="var(--series-1)"
+          stroke="var(--ink)"
           strokeWidth={2}
-          fill="var(--series-1)"
-          fillOpacity={0.22}
-          dot={{ r: 3, fill: 'var(--series-1)', strokeWidth: 0 }}
-          activeDot={{ r: 5, stroke: 'var(--surface)', strokeWidth: 2 }}
+          fill="var(--ink)"
+          fillOpacity={0.08}
+          dot={(p) => {
+            const point = p.payload as RadarPoint;
+            const c = colorAt(point.value);
+            return (
+              <circle
+                key={p.index}
+                cx={p.cx}
+                cy={p.cy}
+                r={4.5}
+                fill={c?.background ?? 'var(--surface-2)'}
+                stroke="var(--ink)"
+                strokeWidth={1.5}
+              />
+            );
+          }}
+          activeDot={{ r: 6, stroke: 'var(--surface)', strokeWidth: 2 }}
           isAnimationActive={false}
         />
         <Tooltip content={(p) => <RadarTooltip active={p.active} payload={p.payload} ranks={ranks} />} />

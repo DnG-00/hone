@@ -1,9 +1,5 @@
 import type { CellColor } from '../lib/benchmark';
-
-// Ordinal ramp for ranks (one hue, light -> dark). Steps 250-600 keep >= 2:1
-// contrast on both the light and the dark surface.
-const RAMP = ['#86b6ef', '#6da7ec', '#5598e7', '#3987e5', '#2a78d6', '#256abf', '#1c5cab', '#184f95'];
-const rampColor = (i: number, n: number) => RAMP[n <= 1 ? RAMP.length - 1 : Math.round((i * (RAMP.length - 1)) / (n - 1))];
+import { rampColor } from '../lib/rankColors';
 
 /**
  * A rank name in the sheet's own colours (as a pill), or with a swatch from

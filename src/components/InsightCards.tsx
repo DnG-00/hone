@@ -90,7 +90,7 @@ export function SettingsCard({ runs }: { runs: Run[] }) {
             Compares each scenario's first 10 runs after a change with what its last 10 runs before it (and their
             trend) predicted. Fatigue and warm-up also affect scores, so treat small differences as noise.
           </p>
-          <ul className="mt-3 divide-y divide-line">
+          <ul className="mt-3 max-h-72 divide-y divide-line overflow-y-auto pr-1">
             {changes.map((c, i) => (
               <li key={c.at.getTime()} className="py-2">
                 <button className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 text-left" onClick={() => setOpen(open === i ? null : i)}>
