@@ -17,6 +17,7 @@ import { href } from '../lib/router';
 import { bestScores, rateBenchmark, valueRank, type SubcategoryRating } from '../lib/rating';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
+import { SettingsCard, TrendsCard } from './InsightCards';
 import { RankLabel } from './RankLabel';
 import { Tile } from './ScenarioList';
 
@@ -25,27 +26,31 @@ export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: strin
   const bests = useMemo(() => bestScores(runs), [runs]);
   if (!benchmarks) return null;
 
-  if (!benchmarks.length) {
-    return (
-      <div className="mt-4 rounded-lg border border-line bg-surface p-6 sm:p-8">
-        <h2 className="text-xl font-semibold">Skill analysis</h2>
-        <p className="mt-2 max-w-prose text-ink-2">
-          Ratings are measured against a benchmark's rank thresholds.{' '}
-          <a href={href({ page: 'benchmarks' })} className="text-accent">
-            Import a benchmark
-          </a>{' '}
-          (for example Voltaic or Viscose) to see your skill radar and weakest areas.
-        </p>
-      </div>
-    );
-  }
-
   // Default to the tab where the most scenarios have been played.
   const playedIn = (b: Benchmark) => b.scenarios.filter((s) => bests.has(scenarioKey(s.name))).length;
   const selected =
     benchmarks.find((b) => b.id === selectedId) ?? [...benchmarks].sort((a, b) => playedIn(b) - playedIn(a))[0];
 
-  return <AnalysisView benchmark={selected} benchmarks={benchmarks} bests={bests} />;
+  return (
+    <div className="space-y-6">
+      {selected ? (
+        <AnalysisView benchmark={selected} benchmarks={benchmarks} bests={bests} />
+      ) : (
+        <div className="rounded-lg border border-line bg-surface p-6">
+          <h2 className="text-xl font-semibold">Skill analysis</h2>
+          <p className="mt-2 max-w-prose text-ink-2">
+            Skill ratings are measured against a benchmark's rank thresholds.{' '}
+            <a href={href({ page: 'benchmarks' })} className="text-accent">
+              Import a benchmark
+            </a>{' '}
+            (for example Voltaic or Viscose) to see your skill radar and weakest areas.
+          </p>
+        </div>
+      )}
+      <TrendsCard runs={runs} />
+      <SettingsCard runs={runs} />
+    </div>
+  );
 }
 
 function AnalysisView({

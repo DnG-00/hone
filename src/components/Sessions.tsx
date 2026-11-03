@@ -3,6 +3,7 @@ import { fmtDate, fmtDuration, fmtPct, fmtTime } from '../lib/format';
 import { groupSessions, mean, personalBestIds, sortByTime } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { RunTable } from './ScenarioDetail';
+import { WarmupCard } from './WarmupCard';
 
 export function Sessions({ runs }: { runs: Run[] }) {
   const sessions = useMemo(() => groupSessions(runs), [runs]);
@@ -21,6 +22,7 @@ export function Sessions({ runs }: { runs: Run[] }) {
 
   return (
     <section className="space-y-3">
+      <WarmupCard runs={runs} sessions={sessions} />
       <p className="text-sm text-ink-3">Runs less than 30 minutes apart are grouped into one session.</p>
       {sessions.map((s) => {
         const isOpen = open === s.id;

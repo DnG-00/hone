@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import { fmtDate, fmtDateTime, fmtPct, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
+import { scenarioTrend, settingsKey } from '../lib/insights';
 import { mean, personalBestIds, rollingAverage, sortByTime } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { Tile } from './ScenarioList';
 import { ScoreChart, type ChartPoint } from './ScoreChart';
+import { SpeedAccuracy } from './SpeedAccuracy';
+import { TrendBadge } from './TrendBadge';
 
 const WINDOWS = [5, 10, 20] as const;
 
@@ -24,6 +27,15 @@ export function ScenarioDetail({ name, runs }: { name: string; runs: Run[] }) {
   const pbIds = useMemo(() => personalBestIds(sorted), [sorted]);
   const scoreData = useMemo(() => series(sorted, (r) => r.score, window), [sorted, window]);
   const accData = useMemo(() => series(sorted, (r) => r.accuracy, window), [sorted, window]);
+  const trend = useMemo(() => scenarioTrend(sorted), [sorted]);
+  // Mark runs where sensitivity/FOV changed from the previous run.
+  const markers = useMemo(
+    () =>
+      sorted.flatMap((r, i) =>
+        i > 0 && settingsKey(r) !== settingsKey(sorted[i - 1]) ? [{ n: i + 1, label: settingsKey(r).split(' · ')[0] }] : [],
+      ),
+    [sorted],
+  );
 
   if (!sorted.length) {
     return (
@@ -44,6 +56,12 @@ export function ScenarioDetail({ name, runs }: { name: string; runs: Run[] }) {
           ← Scenarios
         </a>
         <h2 className="mt-1 text-2xl font-semibold">{name}</h2>
+        <p className="mt-1 text-sm">
+          <TrendBadge trend={trend} />
+        </p>
+        {markers.length > 0 && (
+          <p className="mt-1 text-xs text-ink-3">Dashed lines on the score chart mark sensitivity/FOV changes.</p>
+        )}
         {versions > 1 && (
           <p className="mt-1 text-xs text-ink-3">
             {versions} scenario versions (hashes) found. Scores may not be comparable across versions.
@@ -78,6 +96,7 @@ export function ScenarioDetail({ name, runs }: { name: string; runs: Run[] }) {
           data={scoreData}
           format={fmtScore}
           valueLabel="Score"
+          markers={markers}
           avgLabel={`${window}-run avg`}
           bestLabel="Best so far"
         />
@@ -91,6 +110,8 @@ export function ScenarioDetail({ name, runs }: { name: string; runs: Run[] }) {
           bestLabel="Best so far"
         />
       </ChartCard>
+
+      <SpeedAccuracy runs={sorted} />
 
       <RunTable runs={[...sorted].reverse()} pbIds={pbIds} />
     </section>

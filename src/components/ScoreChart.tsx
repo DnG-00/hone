@@ -2,6 +2,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Scatter,
   Tooltip,
@@ -26,12 +27,14 @@ interface Props {
   valueLabel: string;
   avgLabel: string;
   bestLabel: string;
+  /** Vertical markers, e.g. where settings changed (n = run number). */
+  markers?: { n: number; label: string }[];
 }
 
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 
 /** Per-run values as dots, a rolling-average line and a running-best step line. */
-export function ScoreChart({ data, format, valueLabel, avgLabel, bestLabel }: Props) {
+export function ScoreChart({ data, format, valueLabel, avgLabel, bestLabel, markers = [] }: Props) {
   const legend: [string, string, boolean][] = [
     [valueLabel, 'var(--series-1)', false],
     [avgLabel, 'var(--series-2)', false],
@@ -75,6 +78,15 @@ export function ScoreChart({ data, format, valueLabel, avgLabel, bestLabel }: Pr
           content={(p) => <ChartTooltip active={p.active} payload={p.payload} format={format} labels={[valueLabel, avgLabel, bestLabel]} />}
           cursor={{ stroke: 'var(--ink-3)', strokeDasharray: '3 3' }}
         />
+        {markers.map((m) => (
+          <ReferenceLine
+            key={m.n}
+            x={m.n - 0.5}
+            stroke="var(--ink-3)"
+            strokeDasharray="2 3"
+            label={{ value: m.label, position: 'insideTopLeft', fill: 'var(--ink-3)', fontSize: 10 }}
+          />
+        ))}
         <Scatter
           name={valueLabel}
           dataKey="value"
