@@ -1,4 +1,4 @@
-// Evaluate a benchmark sheet's own formulas.
+// Evaluate a benchmark sheet's own formulas (with HyperFormula, GPL-3.0).
 //
 // At import Hone downloads the sheet as .xlsx (which keeps the formulas),
 // finds the cells where players type their high scores and the cell that shows
@@ -8,12 +8,18 @@
 //
 // Google-only functions don't survive the .xlsx export: Google stores them as
 // IFERROR(__xludf.DUMMYFUNCTION("<original formula>"), <last value>). The
-// original formula is evaluated when possible (IMPORTRANGE is fetched at
-// import); otherwise the last value is used (e.g. SPARKLINE, spilled ranges).
-import type { CellRef, FunctionParam, RangeRef } from 'fast-formula-parser';
-import FormulaParser from 'fast-formula-parser';
-import operators from 'fast-formula-parser/formulas/operators';
+// original formula is evaluated when possible (IMPORTRANGE data is fetched at
+// import and inlined); otherwise the last value is used (e.g. SPARKLINE,
+// spilled ranges).
 import { unzipSync, strFromU8 } from 'fflate';
+import {
+  FunctionArgumentType,
+  FunctionPlugin,
+  HyperFormula,
+  type ImplementedFunctions,
+  type RawCellContent,
+  type SimpleCellAddress,
+} from 'hyperformula';
 
 export type CellValue = string | number | boolean | null;
 
@@ -121,234 +127,167 @@ export function readXlsx(bytes: Uint8Array): Workbook {
   return book;
 }
 
-// ---- Evaluation ------------------------------------------------------------------
+// ---- Tolerant TRUNC/INT ----------------------------------------------------------
 
-// fast-formula-parser compares and calculates only the first element of an
-// array; sheets work element by element (e.g. AND(E3:E18 >= L3:L18)). Patch
-// the operators once to broadcast over arrays.
-let patched = false;
-function patchArrayOperators() {
-  if (patched) return;
-  patched = true;
-  const infix = operators.Infix;
-  for (const name of ['compareOp', 'concatOp', 'mathOp'] as const) {
-    const scalar = infix[name];
-    infix[name] = (v1, op, v2, a1, a2) => {
-      // Arrays returned by functions (e.g. CHOOSE picking a range) aren't flagged as arrays.
-      a1 = a1 || Array.isArray(v1);
-      a2 = a2 || Array.isArray(v2);
-      if (!a1 && !a2) return scalar(v1, op, v2, false, false);
-      const m1 = a1 ? (v1 as unknown[][]) : [[v1]];
-      const m2 = a2 ? (v2 as unknown[][]) : [[v2]];
-      const rows = Math.max(m1.length, m2.length);
-      const cols = Math.max(m1[0]?.length ?? 1, m2[0]?.length ?? 1);
-      const at = (m: unknown[][], r: number, c: number) => m[m.length === 1 ? 0 : r]?.[m[0].length === 1 ? 0 : c];
-      return Array.from({ length: rows }, (_, r) =>
-        Array.from({ length: cols }, (_, c) => scalar(at(m1, r, c), op, at(m2, r, c), false, false)),
-      );
-    };
+/**
+ * Floating-point results like HARMEAN(800, 800) = 799.9999999999999 would
+ * truncate to 799 where spreadsheet users (and Google Sheets) see 800. These
+ * versions snap values within a billionth of a whole number before truncating.
+ */
+const snap = (v: number) => {
+  const r = Math.round(v);
+  return Math.abs(v - r) < 1e-9 * Math.max(1, Math.abs(v)) ? r : v;
+};
+
+class TolerantRounding extends FunctionPlugin {
+  static implementedFunctions: ImplementedFunctions = {
+    HONE_TRUNC: {
+      method: 'honeTrunc',
+      parameters: [{ argumentType: FunctionArgumentType.NUMBER }, { argumentType: FunctionArgumentType.NUMBER, defaultValue: 0 }],
+    },
+    HONE_INT: { method: 'honeInt', parameters: [{ argumentType: FunctionArgumentType.NUMBER }] },
+  };
+  honeTrunc(ast: { args: never[] }, state: never) {
+    return this.runFunction(ast.args, state, this.metadata('HONE_TRUNC'), (x: number, digits: number) => {
+      const f = 10 ** Math.trunc(digits);
+      return Math.trunc(snap(x * f)) / f;
+    });
+  }
+  honeInt(ast: { args: never[] }, state: never) {
+    return this.runFunction(ast.args, state, this.metadata('HONE_INT'), (x: number) => Math.floor(snap(x)));
   }
 }
 
-/** A formula error value (#N/A etc.); IFERROR catches it, other formulas propagate it. */
-const sheetError = (code: string) => new FormulaParser.FormulaError(code);
-const isFormulaError = (x: unknown) => x instanceof FormulaParser.FormulaError || isErr(x);
-
-/** Values of a function parameter, flattened (ranges and arrays to a list). */
-function flat(p: FunctionParam): unknown[] {
-  return Array.isArray(p.value) ? (p.value as unknown[][]).flat() : [p.value];
+let registered = false;
+function registerPlugins() {
+  if (registered) return;
+  registered = true;
+  HyperFormula.registerFunctionPlugin(TolerantRounding, { enGB: { HONE_TRUNC: 'HONE_TRUNC', HONE_INT: 'HONE_INT' } });
 }
-const num = (x: unknown) => (typeof x === 'number' ? x : typeof x === 'boolean' ? Number(x) : Number.NaN);
-const isErr = (x: unknown) => typeof x === 'object' && x !== null && '_error' in x;
+
+// ---- Formula translation ---------------------------------------------------------
+
+/** Read a "..." string literal starting at `i` (with "" escapes); returns text and end index. */
+function readString(f: string, i: number): { text: string; end: number } | null {
+  if (f[i] !== '"') return null;
+  let text = '';
+  for (let j = i + 1; j < f.length; j++) {
+    if (f[j] === '"') {
+      if (f[j + 1] === '"') {
+        text += '"';
+        j++;
+      } else return { text, end: j };
+    } else text += f[j];
+  }
+  return null;
+}
+
+const literal = (v: CellValue) =>
+  typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+/** Apply `fn` to the parts of a formula outside "..." string literals. */
+function outsideStrings(f: string, fn: (part: string) => string): string {
+  return f
+    .split(/("(?:[^"]|"")*")/)
+    .map((part, i) => (i % 2 ? part : fn(part)))
+    .join('');
+}
+
+/** Functions that only draw or can't be evaluated outside Google Sheets: use the cached value. */
+const CACHED_ONLY = /\b(SPARKLINE|IMAGE|GOOGLEFINANCE|GOOGLETRANSLATE|DETECTLANGUAGE)\s*\(/i;
 
 /**
- * Rewrite Google-specific syntax the parser doesn't accept:
- * - array literals containing references, e.g. {0, L3:O3} -> __ARR(0, L3:O3)
- * - the export's __xludf.DUMMYFUNCTION wrapper -> __DUMMY
+ * Turn an exported formula into one HyperFormula can evaluate:
+ * - __xludf.DUMMYFUNCTION("original") -> (original), or NA() so the
+ *   surrounding IFERROR falls back to the sheet's last value;
+ * - IMPORTRANGE("url", "range") -> the fetched data as a literal, or NA().
+ * Unresolved IMPORTRANGE calls are added to `missing` as `${url}|${range}`.
  */
-export function preprocess(formula: string): string {
-  let f = formula.replace(/^=/, '').replace(/__xludf\.DUMMYFUNCTION/gi, '__DUMMY');
+export function translate(formula: string, external: Record<string, CellValue[][]>, missing?: Set<string>): string {
+  let f = formula.replace(/^=/, '');
+  // Unwrap DUMMYFUNCTION wrappers (outside string literals).
   let out = '';
   let inString = false;
   for (let i = 0; i < f.length; i++) {
-    const ch = f[i];
-    if (ch === '"') inString = !inString;
-    // Function names are case-insensitive in sheets; the parser's custom ones aren't.
-    if (!inString && /[A-Za-z_]/.test(ch) && (i === 0 || !/[A-Za-z0-9_.$!']/.test(f[i - 1]))) {
-      const m = /^[A-Za-z_][A-Za-z0-9_.]*(?=\s*\()/.exec(f.slice(i));
-      if (m) {
-        out += m[0].toUpperCase();
-        i += m[0].length - 1;
+    if (f[i] === '"') inString = !inString;
+    if (!inString && /^__xludf\.DUMMYFUNCTION\(/i.test(f.slice(i, i + 22))) {
+      // Google splits long formulas into concatenated pieces: "part1"&"part2"&...
+      let str = readString(f, i + 22);
+      let inner = str?.text ?? '';
+      while (str && f[str.end + 1] === '&' && f[str.end + 2] === '"') {
+        str = readString(f, str.end + 2);
+        if (str) inner += str.text;
+      }
+      const close = str ? f.indexOf(')', str.end) : -1;
+      if (str && close >= 0) {
+        out += /^"?COMPUTED_VALUE"?$/.test(inner) || CACHED_ONLY.test(inner) ? 'NA()' : `(${translate(inner, external, missing)})`;
+        i = close;
         continue;
       }
     }
-    if (!inString && ch === '{') {
-      const end = f.indexOf('}', i);
-      const body = f.slice(i + 1, end);
-      if (/[A-Za-z]+\$?\d/.test(body) && !body.includes(';')) {
-        out += `__ARR(${body})`;
-        i = end;
-        continue;
-      }
-    }
-    out += ch;
+    out += f[i];
   }
-  f = out;
-  return f;
+  f = outsideStrings(out, (part) =>
+    part
+      // HyperFormula doesn't read scientific notation (Voltaic uses 1E+99) ...
+      .replace(/(^|[^A-Za-z0-9_$.])(\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z0-9_(])/g, (_, pre: string, m: string, e: string) =>
+        pre + Number(`${m}e${e}`).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }),
+      )
+      // ... or bare TRUE/FALSE (it has TRUE()/FALSE() functions).
+      .replace(/(^|[^A-Za-z0-9_$.!'])(TRUE|FALSE)(?![A-Za-z0-9_(!])/gi, (_, pre: string, b: string) => `${pre}${b.toUpperCase()}()`)
+      // Tolerant TRUNC/INT (see TolerantRounding).
+      .replace(/(^|[^A-Za-z0-9_$.])(TRUNC|INT)\s*\(/gi, (_, pre: string, fn: string) => `${pre}HONE_${fn.toUpperCase()}(`),
+  );
+  // Inline IMPORTRANGE data.
+  return f.replace(/IMPORTRANGE\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*\)/gi, (_, url: string, range: string) => {
+    const data = external[`${url}|${range}`];
+    if (!data) {
+      missing?.add(`${url}|${range}`);
+      return 'NA()';
+    }
+    if (data.length === 1 && data[0].length === 1) return literal(data[0][0]);
+    return `{${data.map((row) => row.map(literal).join(',')).join(';')}}`;
+  });
 }
 
-export interface Evaluator {
-  value(key: string): CellValue;
-  /** Cells read during evaluation (for working out which cells to store). */
-  touched: Set<string>;
-  /** IMPORTRANGE calls that had no data (to fetch at import). */
-  missingImports: Set<string>;
-}
+// ---- Evaluation ------------------------------------------------------------------
 
-/**
- * Evaluate cells of `cellOf` on demand. `overrides` replace cell values (the
- * player's scores); `external` provides IMPORTRANGE data.
- */
-export function createEvaluator(
-  cellOf: (key: string) => StoredCell | undefined,
+/** A HyperFormula workbook built from stored cells, with some cells replaced by values. */
+function buildEngine(
+  cells: Iterable<[string, StoredCell]>,
   overrides: Record<string, CellValue>,
   external: Record<string, CellValue[][]>,
-): Evaluator {
-  patchArrayOperators();
-  const memo = new Map<string, CellValue>();
-  const active = new Set<string>();
-  const touched = new Set<string>();
-  const missingImports = new Set<string>();
-  // Sheet of the cell being evaluated, for references inside DUMMYFUNCTION text.
-  let dummySheet = '';
-
-  // The parser passes itself as the first argument to names it reserves for
-  // context-aware functions (CHOOSE among them); drop it.
-  const fns = (map: Record<string, (...p: FunctionParam[]) => unknown>) =>
-    Object.fromEntries(
-      Object.entries(map).map(([k, fn]) => [
-        k,
-        (...a: unknown[]) => fn(...((a[0] instanceof FormulaParser ? a.slice(1) : a) as FunctionParam[])),
-      ]),
-    );
-
-  // A parser can't be re-entered while it is mid-parse, and evaluating a cell
-  // can evaluate the cells it references; so keep one parser per depth.
-  const parsers: FormulaParser[] = [];
-  let depth = 0;
-  const parse = (formula: string, pos: CellRef): unknown => {
-    const p = (parsers[depth] ??= makeParser());
-    depth++;
-    try {
-      return p.parse(formula, pos, true);
-    } finally {
-      depth--;
-    }
+  missing?: Set<string>,
+) {
+  const sheets: Record<string, RawCellContent[][]> = {};
+  const put = (key: string, content: RawCellContent) => {
+    const { sheet, col, row } = parseKey(key);
+    const grid = (sheets[sheet] ??= []);
+    for (let r = grid.length; r < row; r++) grid.push([]);
+    grid[row - 1][col - 1] = content;
   };
-
-  const makeParser = (): FormulaParser => new FormulaParser({
-    onCell: (ref: CellRef) => value(cellKey(ref.sheet, ref.col, ref.row)),
-    onRange: (ref: RangeRef) => {
-      const rows: unknown[][] = [];
-      for (let r = ref.from.row; r <= ref.to.row; r++) {
-        const row: unknown[] = [];
-        for (let c = ref.from.col; c <= ref.to.col; c++) row.push(value(cellKey(ref.sheet, c, r)));
-        rows.push(row);
-      }
-      return rows;
-    },
-    functions: fns({
-      CHOOSE: (index, ...options) => {
-        const i = Math.trunc(num(index.value));
-        if (!(i >= 1 && i <= options.length)) throw sheetError('#VALUE!');
-        return options[i - 1].value;
-      },
-      MATCH: (needle, haystack, type) => {
-        const list = flat(haystack);
-        const t = type ? num(type.value) : 1;
-        const x = needle.value as unknown;
-        if (t === 0) {
-          const i = list.findIndex((v) => (typeof v === 'string' && typeof x === 'string' ? v.toLowerCase() === x.toLowerCase() : v === x));
-          if (i < 0) throw sheetError('#N/A');
-          return i + 1;
-        }
-        // Approximate match on ascending data: the last value <= x (blank needle counts as 0).
-        const xn = x === null || x === '' ? 0 : num(x);
-        let found = -1;
-        list.forEach((v, i) => {
-          const vn = num(v);
-          if (v !== null && v !== '' && !Number.isNaN(vn) && (t === 1 ? vn <= xn : vn >= xn)) found = i;
-        });
-        if (found < 0) throw sheetError('#N/A');
-        return found + 1;
-      },
-      MAX: (...ps) => {
-        const vs = ps.flatMap(flat);
-        if (vs.some(isFormulaError)) throw sheetError('#N/A'); // errors propagate, as in sheets
-        const ns = vs.filter((v) => v !== null && v !== '').map(num).filter((n) => !Number.isNaN(n));
-        return ns.length ? Math.max(...ns) : 0;
-      },
-      MIN: (...ps) => {
-        const vs = ps.flatMap(flat);
-        if (vs.some(isFormulaError)) throw sheetError('#N/A');
-        const ns = vs.filter((v) => v !== null && v !== '').map(num).filter((n) => !Number.isNaN(n));
-        return ns.length ? Math.min(...ns) : 0;
-      },
-      __ARR: (...ps) => [ps.flatMap(flat)],
-      __DUMMY: (inner) => {
-        const text = String(inner.value);
-        if (/^"?COMPUTED_VALUE"?$/.test(text)) throw sheetError('#N/A'); // spilled value: use the cache
-        let r: unknown;
-        try {
-          r = parse(preprocess(text), { sheet: dummySheet, row: 1, col: 1 });
-        } catch {
-          throw sheetError('#N/A'); // unsupported Google function: IFERROR falls back to the cache
-        }
-        if (isFormulaError(r)) throw sheetError('#N/A');
-        return r;
-      },
-      IMPORTRANGE: (url, range) => {
-        const k = `${String(url.value)}|${String(range.value)}`;
-        if (!external[k]) {
-          missingImports.add(k);
-          throw sheetError('#REF!');
-        }
-        const data = external[k];
-        return data.length === 1 && data[0].length === 1 ? data[0][0] : data;
-      },
-      SPARKLINE: () => {
-        throw sheetError('#N/A'); // cosmetic only
-      },
-    }),
-  });
-
-  function value(key: string): CellValue {
-    if (key in overrides) return overrides[key];
-    touched.add(key);
-    if (memo.has(key)) return memo.get(key)!;
-    const cell = cellOf(key);
-    if (!cell) return null;
-    if (cell.f === undefined) return cell.v;
-    if (active.has(key)) return cell.v; // circular: fall back to the cached value
-    active.add(key);
-    const { sheet, row, col } = parseKey(key);
-    const outerSheet = dummySheet;
-    dummySheet = sheet;
-    let result: CellValue;
-    try {
-      const r = parse(preprocess(cell.f), { sheet, row, col });
-      const scalar = Array.isArray(r) ? (r as unknown[][])[0]?.[0] : r;
-      // Errors are kept as error values so dependent formulas (and IFERROR) see them.
-      result = (isFormulaError(scalar) ? sheetError(String((scalar as { _error?: string })._error ?? '#VALUE!')) : (scalar ?? null)) as CellValue;
-    } finally {
-      active.delete(key);
-      dummySheet = outerSheet;
-    }
-    memo.set(key, result);
-    return result;
+  for (const [key, c] of cells) {
+    if (key in overrides) continue;
+    put(key, c.f !== undefined ? `=${translate(c.f, external, missing)}` : (c.v as RawCellContent));
   }
-
-  return { value, touched, missingImports };
+  for (const [key, v] of Object.entries(overrides)) put(key, v as RawCellContent);
+  // Fill holes so every row is a dense array.
+  for (const grid of Object.values(sheets)) for (let r = 0; r < grid.length; r++) grid[r] = Array.from(grid[r] ?? [], (x) => x ?? null);
+  registerPlugins();
+  const hf = HyperFormula.buildFromSheets(sheets, { licenseKey: 'gpl-v3', useArrayArithmetic: true });
+  const address = (key: string): SimpleCellAddress | undefined => {
+    const { sheet, col, row } = parseKey(key);
+    const id = hf.getSheetId(sheet);
+    return id === undefined ? undefined : { sheet: id, col: col - 1, row: row - 1 };
+  };
+  const value = (key: string): CellValue | Error => {
+    const a = address(key);
+    if (!a) return null;
+    const v = hf.getCellValue(a);
+    if (v !== null && typeof v === 'object') return new Error(String((v as { value?: unknown }).value ?? 'error'));
+    return v as CellValue;
+  };
+  return { hf, address, value, sheetName: (id: number) => hf.getSheetName(id) ?? '' };
 }
 
 // ---- Discovery at import -----------------------------------------------------------
@@ -383,14 +322,16 @@ export async function buildFormulaModel(
   }
   if (!headerRow) return null;
   let scoreCol = 0;
-  for (let c = scenarioCol + 1; c < scenarioCol + 10; c++) if (scoreHeader.test(clean(at(c, headerRow)?.v))) {
-    scoreCol = c;
-    break;
+  for (let c = scenarioCol + 1; c < scenarioCol + 10; c++) {
+    if (scoreHeader.test(clean(at(c, headerRow)?.v))) {
+      scoreCol = c;
+      break;
+    }
   }
   if (!scoreCol) return null;
 
   // Scenario rows by name.
-  const wanted = new Map(scenarioNames.map((n) => [clean(n).toLowerCase(), n]));
+  const wanted = new Set(scenarioNames.map((n) => clean(n).toLowerCase()));
   const rowOf = new Map<string, number>();
   for (let r = headerRow + 1; r < headerRow + 400; r++) {
     const name = clean(at(scenarioCol, r)?.v).toLowerCase();
@@ -398,8 +339,9 @@ export async function buildFormulaModel(
   }
   if (!rowOf.size) return null;
 
-  // Rank cell: above the header, showing "Unranked" or a rank name (leftmost, topmost).
-  const rankRe = new RegExp(`^(unranked|${rankNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})( complete)?$`, 'i');
+  // Rank cell: a formula above the header showing "Unranked" or a rank name.
+  const escaped = rankNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const rankRe = new RegExp(`^(unranked|${escaped.join('|')})( complete)?$`, 'i');
   let rankRef: string | undefined;
   for (let r = 1; r < headerRow && !rankRef; r++) {
     for (let c = 1; c < 30; c++) {
@@ -420,58 +362,72 @@ export async function buildFormulaModel(
       break;
     }
   }
-
-  // Which column the formulas actually read the score from: the header's column
-  // or the next couple (merged headers, e.g. Viscose reads the column after).
-  const lookup = (key: string): StoredCell | undefined => {
-    const { sheet: s, col, row } = parseKey(key);
-    return book.get(s)?.get(`${numToCol(col)}${row}`);
-  };
   const outputs = [`${sheet}!${rankRef}`, ...(energyRef ? [`${sheet}!${energyRef}`] : [])];
-  const external: Record<string, CellValue[][]> = {};
-  const run = (overrides: Record<string, CellValue>) => {
-    const ev = createEvaluator(lookup, overrides, external);
-    for (const o of outputs) {
-      try {
-        ev.value(o);
-      } catch {
-        /* errors are fine while discovering */
+
+  // Every cell of the workbook, for working out what the outputs depend on.
+  const all: [string, StoredCell][] = [];
+  for (const [name, sheetCells] of book) for (const [ref, c] of sheetCells) all.push([`${name}!${ref}`, c]);
+  const byKey = new Map(all);
+
+  /** Cells the outputs depend on (following precedents through the workbook). */
+  const closure = (external: Record<string, CellValue[][]>) => {
+    const engine = buildEngine(all, {}, external);
+    const seen = new Set<string>();
+    const queue = [...outputs];
+    while (queue.length) {
+      const key = queue.pop()!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const a = engine.address(key);
+      if (!a || !byKey.get(key)?.f) continue;
+      for (const p of engine.hf.getCellPrecedents(a)) {
+        const range = 'start' in p ? p : { start: p, end: p };
+        const name = engine.sheetName(range.start.sheet);
+        for (let r = range.start.row; r <= range.end.row; r++) {
+          for (let c = range.start.col; c <= range.end.col; c++) queue.push(cellKey(name, c + 1, r + 1));
+        }
       }
     }
-    return ev;
+    engine.hf.destroy();
+    return seen;
   };
 
-  let ev = run({});
-  // Fetch IMPORTRANGE data the formulas need, then evaluate again.
-  if (ev.missingImports.size) {
-    for (const k of ev.missingImports) {
+  // IMPORTRANGE data the needed formulas use: fetch it, then work out the cells again.
+  const external: Record<string, CellValue[][]> = {};
+  let needed = closure(external);
+  const missing = new Set<string>();
+  for (const k of needed) {
+    const f = byKey.get(k)?.f;
+    if (f) translate(f, external, missing);
+  }
+  if (missing.size) {
+    for (const k of missing) {
       const [url, range] = k.split('|');
       try {
         external[k] = await fetchImport(url, range);
       } catch {
-        /* unreachable source: the cached value is used */
+        /* unreachable source: the sheet's last value is used */
       }
     }
-    ev = run({});
+    needed = closure(external);
   }
 
+  // Score cells: the column the formulas read (the header's or one or two to
+  // its right, e.g. Viscose), holding values rather than formulas.
   const firstRow = [...rowOf.values()][0];
-  // Score cells hold values, not formulas.
   const inputCol = [scoreCol, scoreCol + 1, scoreCol + 2].find(
-    (c) => ev.touched.has(cellKey(sheet, c, firstRow)) && at(c, firstRow)?.f === undefined,
+    (c) => needed.has(cellKey(sheet, c, firstRow)) && at(c, firstRow)?.f === undefined,
   );
   if (!inputCol) return null;
   const inputs: Record<string, string> = {};
   for (const [name, row] of rowOf) inputs[name] = cellKey(sheet, inputCol, row);
 
-  // Store only the cells the outputs read (score inputs are supplied at run time).
   const stored: Record<string, StoredCell> = {};
-  for (const k of ev.touched) {
-    const c = lookup(k);
+  for (const k of needed) {
+    const c = byKey.get(k);
     if (c) stored[k] = c;
   }
   for (const k of Object.values(inputs)) delete stored[k];
-
   return { cells: stored, external, inputs, rankCell: outputs[0], energyCell: energyRef ? outputs[1] : undefined };
 }
 
@@ -484,14 +440,19 @@ export async function buildFormulaModel(
 export function evaluateRank(model: FormulaModel, ranks: string[], pbs: Map<string, number>): FormulaResult {
   const overrides: Record<string, CellValue> = {};
   for (const [name, key] of Object.entries(model.inputs)) overrides[key] = pbs.get(name) ?? null;
-  const ev = createEvaluator((k) => model.cells[k], overrides, model.external);
-  const raw = ev.value(model.rankCell);
-  if (isFormulaError(raw)) throw new Error('The rank formula returned an error');
-  const text = clean(raw);
-  const complete = /\bcomplete$/i.test(text);
-  const name = text.replace(/\s*complete$/i, '').toLowerCase();
-  const rank = ranks.findIndex((r) => r.toLowerCase() === name);
-  if (rank < 0 && name !== 'unranked') throw new Error(`Unexpected rank "${text}"`);
-  const energy = model.energyCell ? num(ev.value(model.energyCell)) : undefined;
-  return { rank, complete, energy: energy !== undefined && !Number.isNaN(energy) ? energy : undefined, text };
+  const engine = buildEngine(Object.entries(model.cells), overrides, model.external);
+  try {
+    const raw = engine.value(model.rankCell);
+    if (raw instanceof Error) throw new Error(`The rank formula returned ${raw.message}`);
+    const text = clean(raw);
+    const complete = /\bcomplete$/i.test(text);
+    const name = text.replace(/\s*complete$/i, '').toLowerCase();
+    const rank = ranks.findIndex((r) => r.toLowerCase() === name);
+    if (rank < 0 && name !== 'unranked') throw new Error(`Unexpected rank "${text}"`);
+    const e = model.energyCell ? engine.value(model.energyCell) : undefined;
+    const energy = typeof e === 'number' ? e : undefined;
+    return { rank, complete, energy, text };
+  } finally {
+    engine.hf.destroy();
+  }
 }

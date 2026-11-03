@@ -72,11 +72,12 @@ category, one score threshold per rank, and your personal best ranked against th
   rank depends on. Your PBs are written into those score cells and the rank cell is evaluated,
   so the result matches the sheet, including tags like "Complete", and follows formula
   changes after a Refresh.
-  - Evaluation uses fast-formula-parser (MIT) plus Hone's additions: `CHOOSE`, `MATCH`,
-    `MIN`/`MAX`, Google's `{0, L3:O3}` array literals, element-wise array comparisons,
-    and `IMPORTRANGE` (fetched from public sheets at import).
-  - Google-only functions arrive in the export as `__xludf.DUMMYFUNCTION("…")` wrappers; the
-    original formula is evaluated when possible, otherwise the sheet's last value is used.
+  - Evaluation uses [HyperFormula](https://hyperformula.handsontable.com/) (GPL-3.0), with
+    array arithmetic on. Before evaluating, Hone translates the export: Google's
+    `__xludf.DUMMYFUNCTION("…")` wrappers are unwrapped to the original formula (or the
+    sheet's last value for drawing functions and spilled ranges), `IMPORTRANGE` data is
+    fetched from public sheets at import and inlined, and scientific notation / bare
+    booleans are rewritten. `TRUNC`/`INT` snap floating-point noise (e.g. 799.9999999999 → 800).
   - If the layout isn't recognised or a formula can't be evaluated, Hone falls back to its
     built-in method (energy as in Voltaic, or the lowest rank across subcategories as in
     Viscose). The Current rank tile says which was used.
@@ -153,7 +154,7 @@ The **Coach** page answers questions about your training with Claude (`claude-op
 | `src/lib/insights.ts` | Trends/plateaus, warm-up, settings periods and changes, correlation |
 | `src/lib/routine.ts` | Training routine generator |
 | `src/lib/coach.ts` | AI coach: stats summary and streaming Claude requests |
-| `src/lib/sheetFormulas.ts` | .xlsx reader, formula evaluation and discovery of score/rank cells |
+| `src/lib/sheetFormulas.ts` | .xlsx reader, formula translation, HyperFormula evaluation, discovery of score/rank cells |
 | `src/lib/sheetRank.ts` | Current rank from sheet formulas with built-in fallback |
 | `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
 | `src/lib/categories.ts` | Maps played scenarios to benchmark categories |
@@ -186,3 +187,12 @@ Dropping real exported files in there and adding cases is the best way to harden
 ## Credits
 
 Built with help from [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant.
+
+## License
+
+Hone is free software, licensed under the [GNU General Public License v3.0](LICENSE)
+(GPL-3.0-only). You can use, study, share and modify it; if you distribute it or a modified
+version, you must do so under the same license with the source code available.
+
+It builds on [HyperFormula](https://github.com/handsontable/hyperformula) (GPL-3.0), plus
+MIT-licensed libraries including React, Vite, Dexie, PapaParse, Recharts, fflate and Tauri.

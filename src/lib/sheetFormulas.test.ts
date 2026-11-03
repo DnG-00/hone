@@ -2,10 +2,10 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   buildFormulaModel,
-  createEvaluator,
   evaluateRank,
-  preprocess,
   readXlsx,
+  translate,
+  type FormulaModel,
   type StoredCell,
   type Workbook,
 } from './sheetFormulas';
@@ -25,70 +25,69 @@ function book(sheets: Record<string, Record<string, unknown>>): Workbook {
   return wb;
 }
 
-const lookupIn = (wb: Workbook) => (key: string) => {
-  const i = key.lastIndexOf('!');
-  return wb.get(key.slice(0, i))?.get(key.slice(i + 1));
-};
+describe('translate', () => {
+  it('unwraps DUMMYFUNCTION to the original formula', () => {
+    expect(translate('=IFERROR(__xludf.DUMMYFUNCTION("trunc(min(E1, 2))"),0)', {})).toBe('IFERROR((HONE_TRUNC(min(E1, 2))),0)');
+  });
 
-describe('preprocess', () => {
-  it('rewrites Google syntax the parser does not accept', () => {
-    expect(preprocess('=match(E3, {0, L3:O3})')).toBe('MATCH(E3, __ARR(0, L3:O3))');
-    expect(preprocess('IFERROR(__xludf.DUMMYFUNCTION("x"),5)')).toBe('IFERROR(__DUMMY("x"),5)');
-    expect(preprocess('MATCH(1, {0,1,2})')).toBe('MATCH(1, {0,1,2})'); // constant arrays stay
-    expect(preprocess('concatenate("{a, B1}", choose(1, "x"))')).toBe('CONCATENATE("{a, B1}", CHOOSE(1, "x"))');
-    expect(preprocess("'Hard Scenarios'!F3")).toBe("'Hard Scenarios'!F3");
+  it('joins DUMMYFUNCTION text that Google split into concatenated pieces', () => {
+    expect(translate('IFERROR(__xludf.DUMMYFUNCTION("min(E1, O$2-N"&"$2)"),0)', {})).toBe('IFERROR((min(E1, O$2-N$2)),0)');
+  });
+
+  it('falls back to the cached value for spilled ranges and drawing functions', () => {
+    expect(translate('IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),500.0)', {})).toBe('IFERROR(NA(),500.0)');
+    expect(translate('IFERROR(__xludf.DUMMYFUNCTION("sparkline(E3, {""charttype"", ""bar""})"),"")', {})).toBe('IFERROR(NA(),"")');
+  });
+
+  it('rewrites scientific notation and bare booleans for HyperFormula', () => {
+    expect(translate('choose(1, 1E+99, A1:A2)', {})).toBe(`choose(1, 1${'0'.repeat(99)}, A1:A2)`);
+    expect(translate('IF(TRUE, E5, "TRUE")', {})).toBe('IF(TRUE(), E5, "TRUE")');
+    expect(translate('E1+2.5e-1', {})).toBe('E1+0.25');
+    expect(translate('trunc(harmean(A1:A2))+INT(B1)', {})).toBe('HONE_TRUNC(harmean(A1:A2))+HONE_INT(B1)');
+  });
+
+  it('inlines IMPORTRANGE data, or reports it as missing', () => {
+    const f = 'IFERROR(__xludf.DUMMYFUNCTION("min(importrange(""u"", ""Max!A1""), 5)"),0)';
+    expect(translate(f, { 'u|Max!A1': [[1200]] })).toBe('IFERROR((min(1200, 5)),0)');
+    const missing = new Set<string>();
+    expect(translate(f, {}, missing)).toBe('IFERROR((min(NA(), 5)),0)');
+    expect([...missing]).toEqual(['u|Max!A1']);
+    expect(translate('IMPORTRANGE("u", "R!A1:B2")', { 'u|R!A1:B2': [[1, 'a'], [2, null]] })).toBe('{1,"a";2,""}');
   });
 });
 
-describe('evaluator', () => {
-  const wb = book({
-    S: {
-      E1: 5,
-      E2: 6,
-      L1: 1,
-      L2: 2,
-      M1: 9,
-      M2: 9,
-      A1: '=choose(match(E1, {0, L1:M1}), "below", "first", "second")',
-      A2: '=and(E1:E2 >= choose(2, 1E+99, L1:L2, M1:M2))',
-      A3: '=and(E1:E2 >= choose(3, 1E+99, L1:L2, M1:M2))',
-      A4: '=A1 & "!"', // depends on another formula cell
-      A5: ['=IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),500)', 500],
-      A6: '=IFERROR(__xludf.DUMMYFUNCTION("sparkline(E1)"),"cached")',
-      A7: '=IFERROR(__xludf.DUMMYFUNCTION("trunc(min(importrange(""u"", ""Max!A1""), E1*1000))"),0)',
-      A8: '=trunc(harmean(E1:E2))',
-    },
-  });
-  const ev = () => createEvaluator(lookupIn(wb), {}, { 'u|Max!A1': [[1200]] });
+/** Evaluate one formula cell of a small sheet (via evaluateRank on a model whose rank cell is it). */
+function evalCell(formula: string, cells: Record<string, unknown>): string {
+  const model: FormulaModel = {
+    cells: Object.fromEntries(Object.entries({ ...cells, A9: formula }).map(([k, v]) => [`S!${k}`, typeof v === 'string' && v.startsWith('=') ? { f: v.slice(1), v: null } : { v: v as never }])),
+    external: {},
+    inputs: {},
+    rankCell: 'S!A9',
+  };
+  try {
+    return evaluateRank(model, ['first', 'second', 'first complete'], new Map()).text;
+  } catch (e) {
+    return `error: ${(e as Error).message}`;
+  }
+}
 
-  it('implements CHOOSE and approximate MATCH with Google array literals', () => {
-    expect(ev().value('S!A1')).toBe('first');
+describe('evaluation (HyperFormula)', () => {
+  const base = { E1: 5, E2: 6, L1: 1, L2: 2, M1: 9, M2: 9 };
+  it('handles CHOOSE/MATCH with Google array literals', () => {
+    expect(evalCell('=choose(match(E1, {0, L1:M1}), "Unranked", "first", "second")', base)).toBe('first');
   });
-
   it('compares arrays element by element', () => {
-    expect(ev().value('S!A2')).toBe(true);
-    expect(ev().value('S!A3')).toBe(false);
+    expect(evalCell('="first" & if(and(E1:E2 >= choose(2, 1E+99, L1:L2, M1:M2)), " complete", "")', base)).toBe('first complete');
+    expect(evalCell('="first" & if(and(E1:E2 >= choose(3, 1E+99, L1:L2, M1:M2)), " complete", "")', base)).toBe('first');
+  });
+  it('truncates floating-point results the way spreadsheet users expect', () => {
+    // HARMEAN(800, 800, ...) is 799.9999999999999 in floating point.
+    expect(evalCell('=choose(trunc(harmean(800,800,800,800,800,800))-798, "first", "second")', base)).toBe('second');
+    expect(evalCell('=choose(trunc(2.9), "first", "second")', base)).toBe('second');
   });
 
-  it('evaluates dependent formulas', () => {
-    expect(ev().value('S!A4')).toBe('first!');
-  });
-
-  it('uses cached values for spilled ranges and unsupported Google functions', () => {
-    expect(ev().value('S!A5')).toBe(500);
-    expect(ev().value('S!A6')).toBe('cached');
-  });
-
-  it('evaluates the original formula inside DUMMYFUNCTION, with IMPORTRANGE data', () => {
-    expect(ev().value('S!A7')).toBe(1200);
-    const missing = createEvaluator(lookupIn(wb), {}, {});
-    expect(missing.value('S!A7')).toBe(0); // falls back to the cached value
-    expect([...missing.missingImports]).toEqual(['u|Max!A1']);
-  });
-
-  it('applies overrides', () => {
-    expect(createEvaluator(lookupIn(wb), { 'S!E1': 0.5 }, {}).value('S!A1')).toBe('below');
-    expect(ev().value('S!A8')).toBe(5);
+  it('uses cached values behind DUMMYFUNCTION when needed', () => {
+    expect(evalCell('=IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),"second")', base)).toBe('second');
   });
 });
 
