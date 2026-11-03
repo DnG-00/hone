@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Analysis } from './components/Analysis';
 import { Benchmarks } from './components/Benchmarks';
 import { DesktopImportBar } from './components/DesktopImportBar';
 import { ImportBar } from './components/ImportBar';
@@ -31,6 +32,9 @@ export default function App() {
             <NavLink active={route.page === 'benchmarks'} to={href({ page: 'benchmarks' })}>
               Benchmarks
             </NavLink>
+            <NavLink active={route.page === 'analysis'} to={href({ page: 'analysis' })}>
+              Analysis
+            </NavLink>
           </nav>
         )}
         <div className="sm:ml-auto">
@@ -43,6 +47,8 @@ export default function App() {
           <EmptyState />
         ) : route.page === 'scenario' ? (
           <ScenarioDetail name={route.name} runs={runs} />
+        ) : route.page === 'analysis' ? (
+          <Analysis runs={runs} selectedId={route.id} />
         ) : route.page === 'benchmarks' ? (
           <Benchmarks runs={runs} selectedId={route.id} />
         ) : route.page === 'sessions' ? (
