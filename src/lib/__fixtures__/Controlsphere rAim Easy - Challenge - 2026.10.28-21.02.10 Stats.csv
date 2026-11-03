@@ -1,0 +1,32 @@
+Kill #,Timestamp,Bot,Weapon,TTK,Shots,Hits,Accuracy,Damage Done,Damage Possible,Efficiency,Cheated,OverShots
+
+Weapon,Shots,Hits,Damage Done,Damage Possible,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+LG,5969,2925,2925.0,5969.0,
+
+Kills:,0
+Deaths:,0
+Fight Time:,0.000000
+Avg TTK:,0.000000
+Damage Done:,2925.000000
+Score:,8775.0
+Scenario:,Controlsphere rAim Easy
+Hash:,a1c9e0f4d33b7e2a9f0b1c2d3e4f5a6b
+Game Version:,3.9.3.2025-10-01-12-00-00-abcdef
+Challenge Start:,21:01:09.881
+Hit Count:,2925
+Miss Count:,3044
+Pause Count:,0
+Input Lag:,0
+Max FPS (config):,0
+Sens Scale:,cm/360
+Horiz Sens:,27.000000
+Vert Sens:,27.000000
+DPI:,1600
+FOV:,103.000000
+FOVScale:,Overwatch
+Crosshair:,default.png
+Resolution:,1920x1080
+Avg FPS:,239.9
+Avg Target Scale:,1.000000
+Avg Time Dilation:,1.000000
+Resolution Scale:,100.0

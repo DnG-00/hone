@@ -1,0 +1,29 @@
+Kill #,Timestamp,Bot,Weapon,TTK,Shots,Hits,Accuracy,Damage Done,Damage Possible,Efficiency,Cheated,OverShots
+1,18:09:06.120,target,pistol,0.512s,1,1,1.000000,100.0,100.0,1.000000,false,0
+2,18:09:06.701,target,pistol,0.581s,2,1,0.500000,100.0,100.0,1.000000,false,1
+3,18:09:07.150,target,pistol,0.449s,1,1,1.000000,100.0,100.0,1.000000,false,0
+
+Weapon,Shots,Hits,Damage Done,Damage Possible,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+pistol,4,3,300.0,300.0,
+
+Kills:,3
+Deaths:,0
+Fight Time:,1.542000
+Avg TTK:,0.514000
+Damage Done:,300.000000
+Score:,312.5
+Scenario:,1w4ts Voltaic
+Hash:,0b3d9a
+Game Version:,3.9.3.2025-10-01-12-00-00-abcdef
+Challenge Start:,18:09:05.608
+Hit Count:,3
+Miss Count:,1
+Pause Count:,0
+Sens Scale:,cm/360
+Horiz Sens:,27.000000
+Vert Sens:,27.000000
+DPI:,1600
+FOV:,103.000000
+FOVScale:,Overwatch
+Resolution:,1920x1080
+Avg FPS:,240.0

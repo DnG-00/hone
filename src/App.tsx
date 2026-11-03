@@ -1,0 +1,79 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { ImportBar } from './components/ImportBar';
+import { ScenarioDetail } from './components/ScenarioDetail';
+import { ScenarioList } from './components/ScenarioList';
+import { Sessions } from './components/Sessions';
+import { db } from './lib/db';
+import { href, useRoute } from './lib/router';
+
+export default function App() {
+  const runs = useLiveQuery(() => db.runs.toArray(), []);
+  const route = useRoute();
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 pb-16">
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-3 py-5">
+        <a href={href({ page: 'scenarios' })} className="flex items-center gap-2 text-lg font-semibold">
+          <img src="/favicon.svg" alt="" className="size-6" />
+          Hone
+        </a>
+        {runs && runs.length > 0 && (
+          <nav className="flex gap-4 text-sm">
+            <NavLink active={route.page !== 'sessions'} to={href({ page: 'scenarios' })}>
+              Scenarios
+            </NavLink>
+            <NavLink active={route.page === 'sessions'} to={href({ page: 'sessions' })}>
+              Sessions
+            </NavLink>
+          </nav>
+        )}
+        <div className="sm:ml-auto">
+          <ImportBar />
+        </div>
+      </header>
+
+      <main>
+        {runs === undefined ? null : runs.length === 0 ? (
+          <EmptyState />
+        ) : route.page === 'scenario' ? (
+          <ScenarioDetail name={route.name} runs={runs} />
+        ) : route.page === 'sessions' ? (
+          <Sessions runs={runs} />
+        ) : (
+          <ScenarioList runs={runs} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function NavLink({ active, to, children }: { active: boolean; to: string; children: React.ReactNode }) {
+  return (
+    <a href={to} className={active ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink'}>
+      {children}
+    </a>
+  );
+}
+
+function EmptyState() {
+  return (
+    <div className="mt-8 rounded-lg border border-line bg-surface p-6 sm:p-8">
+      <h1 className="text-2xl font-semibold">Track your KovaaK's progress</h1>
+      <p className="mt-2 max-w-prose text-ink-2">
+        KovaaK's writes one CSV file per finished run. Import the folder and Hone shows your personal bests, score
+        trends and sessions. Everything stays in your browser.
+      </p>
+      <h2 className="mt-6 text-sm font-medium uppercase tracking-wide text-ink-3">Where is the stats folder?</h2>
+      <code className="mt-2 block overflow-x-auto rounded-md bg-surface-2 px-3 py-2 text-sm">
+        C:\Program Files (x86)\Steam\steamapps\common\FPSAimTrainer\FPSAimTrainer\stats
+      </code>
+      <p className="mt-2 text-sm text-ink-2">
+        Installed on another drive? In Steam, right-click KovaaK's → Manage → Browse local files, then open{' '}
+        <span className="font-medium">FPSAimTrainer → stats</span>.
+      </p>
+      <p className="mt-4 text-sm text-ink-3">
+        In Chrome or Edge, “Choose stats folder” remembers the folder so you can press Sync after each session.
+      </p>
+    </div>
+  );
+}

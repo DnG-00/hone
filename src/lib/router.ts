@@ -1,0 +1,37 @@
+import { useEffect, useState } from 'react';
+
+export type Route =
+  | { page: 'scenarios' }
+  | { page: 'scenario'; name: string }
+  | { page: 'sessions' };
+
+export function parseHash(hash: string): Route {
+  const [, page, arg] = hash.replace(/^#/, '').split('/');
+  if (page === 'scenario' && arg) return { page: 'scenario', name: decodeURIComponent(arg) };
+  if (page === 'sessions') return { page: 'sessions' };
+  return { page: 'scenarios' };
+}
+
+export function href(route: Route): string {
+  switch (route.page) {
+    case 'scenario':
+      return `#/scenario/${encodeURIComponent(route.name)}`;
+    case 'sessions':
+      return '#/sessions';
+    default:
+      return '#/';
+  }
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseHash(location.hash));
+  useEffect(() => {
+    const onChange = () => {
+      setRoute(parseHash(location.hash));
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  return route;
+}

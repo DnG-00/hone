@@ -1,0 +1,42 @@
+Kill #,Timestamp,Bot,Weapon,TTK,Shots,Hits,Accuracy,Damage Done,Damage Possible,Efficiency,Cheated,OverShots
+
+Weapon,Shots,Hits,Damage Done,Damage Possible,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+LG,23010,7740,7740.0,23010.0,
+
+Kills:,0
+Deaths:,0
+Fight Time:,0.000000
+Avg TTK:,0.000000
+Damage Done:,7740.000000
+Damage Taken:,0.000000
+Midairs:,0
+Midaired:,0
+Directs:,0
+Directed:,0
+Distance Traveled:,0.000000
+Score:,7740.0
+Scenario:,Whisphere Small & Slow 75%
+Hash:,6f0bc3f1b1b2c88d1c5bd0a2b4e5f001
+Game Version:,3.9.3.2025-10-01-12-00-00-abcdef
+Challenge Start:,20:52:21.204
+Hit Count:,7740
+Miss Count:,15270
+Pause Count:,0
+Pause Duration:,0.000000
+Input Lag:,0
+Max FPS (config):,0
+Sens Scale:,cm/360
+Horiz Sens:,27.000000
+Vert Sens:,27.000000
+DPI:,1600
+FOV:,103.000000
+FOVScale:,Overwatch
+Hide Gun:,true
+Crosshair:,default.png
+Crosshair Scale:,1.0
+Crosshair Color:,FFFFFF
+Resolution:,1920x1080
+Avg FPS:,237.4
+Avg Target Scale:,1.000000
+Avg Time Dilation:,1.000000
+Resolution Scale:,100.0
