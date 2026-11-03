@@ -82,6 +82,41 @@ The **Analysis** page rates you against a benchmark's rank thresholds:
 This is a generic rating; benchmarks with their own scoring (e.g. Voltaic energy, or Strafe
 scenarios that don't count) may rank you differently.
 
+Also on the Analysis page, and elsewhere:
+
+- **Progress trends / plateaus:** a robust (Theil–Sen) trend over each scenario's last 20 runs
+  plus runs since the last PB → improving / steady / plateau / declining. Shown on the Analysis
+  page, as a column on the Scenarios list and as a badge on each scenario page.
+- **Sensitivity & FOV changes:** runs are split into periods of unchanged settings; for each
+  change, every scenario played on both sides compares its first 10 runs after the change with
+  what its last 10 runs before (and their trend) predicted. Changes are also marked on each
+  scenario's score chart.
+- **Warm-up (Sessions page):** score of the nth run in a session relative to that scenario's
+  median, and how many runs it takes to reach your normal level.
+- **Speed vs accuracy (scenario page):** accuracy vs average time-to-kill per run for scenarios
+  with kills, with the correlation explained in plain language.
+
+## Train
+
+Generates a session routine for 15–60 minutes: a warm-up on familiar scenarios (length from
+warm-up detection), focus blocks on your three weakest benchmark subcategories (the scenario
+closest to its next rank, or one you haven't tried), and a PB attempt on the scenario closest to
+ranking up. Without a benchmark it focuses on plateaued and neglected scenarios. Copy it as text.
+
+## AI coach (optional)
+
+The **Coach** page answers questions about your training with Claude (`claude-opus-5-5`), using
+**your own Anthropic API key**:
+
+- Requests go straight from the browser to `api.anthropic.com`; Hone has no server. The key is
+  kept in memory unless you tick "remember", which stores it in this browser's localStorage.
+- Each conversation sends a plain-text summary of your stats (scenarios, trends, settings
+  changes, warm-up, benchmark rating, suggested routine). "What the coach sees" shows it.
+- The summary is part of a cached system prompt, so follow-up questions are cheaper. Replies
+  stream and can be stopped. Server-side refusal fallback is enabled (`fallbacks: "default"`),
+  so a falsely declined request is retried on a fallback model.
+- The SDK is loaded only when the coach is used.
+
 ## Project layout
 
 | Path | What it does |
@@ -91,6 +126,9 @@ scenarios that don't count) may rank you differently.
 | `src/lib/stats.ts` | Scenario summaries, rolling average, PB detection, session grouping |
 | `src/lib/db.ts` | Dexie (IndexedDB) schema |
 | `src/lib/importer.ts` | Folder upload and File System Access sync |
+| `src/lib/insights.ts` | Trends/plateaus, warm-up, settings periods and changes, correlation |
+| `src/lib/routine.ts` | Training routine generator |
+| `src/lib/coach.ts` | AI coach: stats summary and streaming Claude requests |
 | `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
 | `src/lib/categories.ts` | Maps played scenarios to benchmark categories |
 | `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |
@@ -114,8 +152,9 @@ Dropping real exported files in there and adding cases is the best way to harden
 ## Roadmap
 
 - [x] **v1 – Tracker:** import, scenario list with PBs and play counts, score/accuracy charts with rolling average, sessions
-- [ ] **v2 – Analysis:** ~~scenario categories, per-category rating, skill radar~~ (done), accuracy vs TTK, sens/FOV impact, plateau detection
-- [ ] **v3 – Recommendations:** weakest-category suggestions, routines, warm-up detection, optional LLM coach
+- [x] **v2 – Analysis:** scenario categories, per-category rating, skill radar, accuracy vs TTK, sens/FOV impact, plateau detection
+- [x] **v3 – Recommendations:** weakest-category suggestions, routines, warm-up detection, optional LLM coach
+- [ ] Optional: global comparison via the unofficial KovaaK's leaderboard endpoints (undocumented, may break)
 - [x] Tauri desktop app that auto-detects and watches the stats folder
 
 ## Credits

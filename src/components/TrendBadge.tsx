@@ -17,7 +17,7 @@ export function TrendBadge({ trend, compact = false }: { trend: Trend; compact?:
       ? 'Play at least 10 runs to see a trend'
       : `${pct} over the last ${trend.window} runs · ${trend.runsSincePb === 0 ? 'PB on the latest run' : `${trend.runsSincePb} run${trend.runsSincePb === 1 ? '' : 's'} since PB`}`;
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${className}`} title={detail}>
+    <span className={`inline-flex flex-wrap items-center gap-x-1 ${compact ? 'whitespace-nowrap' : ''} ${className}`} title={detail}>
       <span aria-hidden>{icon}</span>
       {TREND_LABEL[trend.status]}
       {!compact && trend.status !== 'new' && <span className="text-ink-3">· {detail}</span>}

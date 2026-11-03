@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Analysis } from './components/Analysis';
 import { Benchmarks } from './components/Benchmarks';
+import { Coach } from './components/Coach';
 import { DesktopImportBar } from './components/DesktopImportBar';
 import { ImportBar } from './components/ImportBar';
 import { ScenarioDetail } from './components/ScenarioDetail';
@@ -23,7 +24,7 @@ export default function App() {
           Hone
         </a>
         {runs && runs.length > 0 && (
-          <nav className="flex gap-4 text-sm">
+          <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <NavLink active={route.page === 'scenarios' || route.page === 'scenario'} to={href({ page: 'scenarios' })}>
               Scenarios
             </NavLink>
@@ -39,6 +40,9 @@ export default function App() {
             <NavLink active={route.page === 'train'} to={href({ page: 'train' })}>
               Train
             </NavLink>
+            <NavLink active={route.page === 'coach'} to={href({ page: 'coach' })}>
+              Coach
+            </NavLink>
           </nav>
         )}
         <div className="sm:ml-auto">
@@ -51,6 +55,8 @@ export default function App() {
           <EmptyState />
         ) : route.page === 'scenario' ? (
           <ScenarioDetail name={route.name} runs={runs} />
+        ) : route.page === 'coach' ? (
+          <Coach runs={runs} />
         ) : route.page === 'train' ? (
           <Train runs={runs} />
         ) : route.page === 'analysis' ? (
