@@ -67,6 +67,21 @@ category, one score threshold per rank, and your personal best ranked against th
 - Sheet scenario names are matched to played ones ignoring case and extra spaces.
 - The sheet must be shared as "Anyone with the link can view".
 
+## Analysis
+
+The **Analysis** page rates you against a benchmark's rank thresholds:
+
+- Each scenario is placed on the rank ladder: reaching the first rank = 1, the top rank = number of
+  ranks, with progress towards the next rank in between (below the first rank: the fraction of
+  its threshold).
+- A subcategory counts its best scenario; categories and the overall rating average their
+  subcategories, with unplayed ones counting as 0.
+- Shows a skill radar (one axis per subcategory), category ratings, and the three weakest areas
+  with what to play next. Defaults to the benchmark tab you've played most.
+
+This is a generic rating; benchmarks with their own scoring (e.g. Voltaic energy, or Strafe
+scenarios that don't count) may rank you differently.
+
 ## Project layout
 
 | Path | What it does |
@@ -76,6 +91,8 @@ category, one score threshold per rank, and your personal best ranked against th
 | `src/lib/stats.ts` | Scenario summaries, rolling average, PB detection, session grouping |
 | `src/lib/db.ts` | Dexie (IndexedDB) schema |
 | `src/lib/importer.ts` | Folder upload and File System Access sync |
+| `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
+| `src/lib/categories.ts` | Maps played scenarios to benchmark categories |
 | `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |
 | `src/lib/desktop.ts` | Desktop bridge: folder detection, sync and live watching |
 | `src/components/` | Scenario list, scenario detail with charts, sessions |
@@ -97,7 +114,7 @@ Dropping real exported files in there and adding cases is the best way to harden
 ## Roadmap
 
 - [x] **v1 – Tracker:** import, scenario list with PBs and play counts, score/accuracy charts with rolling average, sessions
-- [ ] **v2 – Analysis:** scenario categories, per-category rating, skill radar, accuracy vs TTK, sens/FOV impact, plateau detection
+- [ ] **v2 – Analysis:** ~~scenario categories, per-category rating, skill radar~~ (done), accuracy vs TTK, sens/FOV impact, plateau detection
 - [ ] **v3 – Recommendations:** weakest-category suggestions, routines, warm-up detection, optional LLM coach
 - [x] Tauri desktop app that auto-detects and watches the stats folder
 
