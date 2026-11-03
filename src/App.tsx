@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Benchmarks } from './components/Benchmarks';
 import { DesktopImportBar } from './components/DesktopImportBar';
 import { ImportBar } from './components/ImportBar';
 import { ScenarioDetail } from './components/ScenarioDetail';
@@ -21,11 +22,14 @@ export default function App() {
         </a>
         {runs && runs.length > 0 && (
           <nav className="flex gap-4 text-sm">
-            <NavLink active={route.page !== 'sessions'} to={href({ page: 'scenarios' })}>
+            <NavLink active={route.page === 'scenarios' || route.page === 'scenario'} to={href({ page: 'scenarios' })}>
               Scenarios
             </NavLink>
             <NavLink active={route.page === 'sessions'} to={href({ page: 'sessions' })}>
               Sessions
+            </NavLink>
+            <NavLink active={route.page === 'benchmarks'} to={href({ page: 'benchmarks' })}>
+              Benchmarks
             </NavLink>
           </nav>
         )}
@@ -39,6 +43,8 @@ export default function App() {
           <EmptyState />
         ) : route.page === 'scenario' ? (
           <ScenarioDetail name={route.name} runs={runs} />
+        ) : route.page === 'benchmarks' ? (
+          <Benchmarks runs={runs} selectedId={route.id} />
         ) : route.page === 'sessions' ? (
           <Sessions runs={runs} />
         ) : (

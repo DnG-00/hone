@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import type { Benchmark } from './benchmark';
 import type { Run } from './types';
 
 interface Meta {
@@ -9,11 +10,15 @@ interface Meta {
 export const db = new Dexie('hone') as Dexie & {
   runs: EntityTable<Run, 'id'>;
   meta: EntityTable<Meta, 'key'>;
+  benchmarks: EntityTable<Benchmark, 'id'>;
 };
 
 db.version(1).stores({
   runs: 'id, scenario, playedAt, scenarioHash',
   meta: 'key',
+});
+db.version(2).stores({
+  benchmarks: 'id, sheetId',
 });
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

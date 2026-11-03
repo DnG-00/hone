@@ -1,0 +1,219 @@
+// Benchmarks imported from public Google Sheets (Viscose, Voltaic, ...).
+//
+// A benchmark tab is laid out as: category | subcategory | scenario | ... |
+// one threshold column per rank | (blank column) | reference players' scores.
+// Category cells are merged, so blank means "same as the row above".
+import Papa from 'papaparse';
+
+export interface BenchmarkScenario {
+  category: string;
+  subcategory: string;
+  name: string;
+  /** Score needed for each rank, in rank order (null when the cell is empty). */
+  thresholds: (number | null)[];
+  /** Scores of the reference players named in `Benchmark.references`. */
+  references: (number | null)[];
+}
+
+export interface Benchmark {
+  /** `${sheetId}:${gid}` */
+  id: string;
+  sheetId: string;
+  gid: string;
+  /** Tab title, e.g. "Viscose Hard Scenarios". */
+  title: string;
+  /** Spreadsheet title, e.g. "Viscose Benchmarks Beta". */
+  sheetTitle: string;
+  sourceUrl: string;
+  importedAt: Date;
+  ranks: string[];
+  references: string[];
+  scenarios: BenchmarkScenario[];
+}
+
+export type ParsedTab = Pick<Benchmark, 'ranks' | 'references' | 'scenarios'> & { title: string | null };
+
+// ---- Parsing -----------------------------------------------------------------
+
+/** "7,100" -> 7100; anything that is not a plain number (e.g. "0%") -> null. */
+export function parseNumber(cell: string | undefined): number | null {
+  const s = (cell ?? '').replace(/[,\s]/g, '');
+  return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null;
+}
+
+const clean = (s: string | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+/**
+ * Parse the rows of one benchmark tab. Returns null when the tab does not look
+ * like a benchmark (no "Scenario" header or no rank columns).
+ *
+ * @param headerOverride The header row fetched on its own. Google's CSV export
+ *   blanks text cells in mostly-numeric columns, which drops the rank names.
+ */
+export function parseBenchmarkRows(rows: string[][], headerOverride?: string[]): ParsedTab | null {
+  const h = rows.findIndex((r) => r.some((c) => clean(c).toLowerCase() === 'scenario'));
+  if (h < 0) return null;
+  const scenarioCol = rows[h].findIndex((c) => clean(c).toLowerCase() === 'scenario');
+  const header = (headerOverride ?? rows[h]).map(clean);
+  const body = rows.slice(h + 1).filter((r) => clean(r[scenarioCol]));
+  if (!body.length) return null;
+
+  const width = Math.max(...rows.map((r) => r.length));
+  const isNumericCol = (c: number) => body.filter((r) => parseNumber(r[c]) !== null).length >= body.length / 2;
+
+  // Columns the player fills in themselves, not rank thresholds.
+  const isPlayerCol = (name: string) => /high ?score|progress|personal best|^pb$|^\d*%?$/i.test(name);
+  const usable = (c: number) => header[c] !== '' && !isPlayerCol(header[c]) && isNumericCol(c);
+
+  // Ranks: the first run of usable columns after the scenario column.
+  // References: usable columns after that run (past the gap).
+  const rankCols: number[] = [];
+  const refCols: number[] = [];
+  let c = scenarioCol + 1;
+  while (c < width && !usable(c)) c++;
+  while (c < width && usable(c)) rankCols.push(c++);
+  for (; c < width; c++) if (usable(c)) refCols.push(c);
+  if (!rankCols.length) return null;
+
+  let category = '';
+  let subcategory = '';
+  const scenarios: BenchmarkScenario[] = [];
+  for (const r of rows.slice(h + 1)) {
+    if (scenarioCol >= 2 && clean(r[0])) {
+      category = clean(r[0]);
+      subcategory = '';
+    }
+    const sub = scenarioCol >= 2 ? clean(r[1]) : scenarioCol === 1 ? clean(r[0]) : '';
+    if (sub) subcategory = sub;
+    const name = clean(r[scenarioCol]);
+    if (!name) continue;
+    const thresholds = rankCols.map((c) => parseNumber(r[c]));
+    if (thresholds.every((t) => t === null)) continue;
+    scenarios.push({ category, subcategory, name, thresholds, references: refCols.map((c) => parseNumber(r[c])) });
+  }
+
+  const title = h > 0 ? clean(rows[0].find((c) => clean(c))) || null : null;
+  return { title, ranks: rankCols.map((c) => header[c]), references: refCols.map((c) => header[c]), scenarios };
+}
+
+// ---- Ranking -----------------------------------------------------------------
+
+export interface RankStatus {
+  /** Index into `ranks` of the highest rank reached, or -1. */
+  rank: number;
+  /** Progress from the current rank to the next, 0..1 (1 at the top rank). */
+  progress: number;
+  /** Score still needed for the next rank, or null at the top rank. */
+  toNext: number | null;
+}
+
+export function rankStatus(score: number, thresholds: (number | null)[]): RankStatus {
+  let rank = -1;
+  thresholds.forEach((t, i) => {
+    if (t !== null && score >= t) rank = i;
+  });
+  const next = thresholds.slice(rank + 1).find((t): t is number => t !== null);
+  if (next === undefined) return { rank, progress: 1, toNext: null };
+  const prev = rank >= 0 ? (thresholds[rank] ?? 0) : 0;
+  const progress = next > prev ? Math.min(1, Math.max(0, (score - prev) / (next - prev))) : 0;
+  return { rank, progress, toNext: next - score };
+}
+
+/** Normalise a scenario name for matching sheet names to played scenarios. */
+export const scenarioKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+
+// ---- Google Sheets -----------------------------------------------------------
+
+export function parseSheetUrl(url: string): { sheetId: string; gid: string | null } | null {
+  const m = /docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(url);
+  if (!m) return null;
+  const gid = /[#?&]gid=(\d+)/.exec(url)?.[1] ?? null;
+  return { sheetId: m[1], gid };
+}
+
+const sheetBase = (id: string) => `https://docs.google.com/spreadsheets/d/${id}`;
+
+async function fetchCsv(sheetId: string, gid: string, range?: string): Promise<string[][]> {
+  const url = `${sheetBase(sheetId)}/gviz/tq?tqx=out:csv&gid=${gid}${range ? `&range=${range}` : ''}`;
+  const res = await fetch(url);
+  if (!res.ok || !(res.headers.get('content-type') ?? '').includes('csv')) {
+    throw new Error('Could not read the sheet. Is it shared as “Anyone with the link can view”?');
+  }
+  return Papa.parse<string[]>(await res.text(), { skipEmptyLines: false }).data;
+}
+
+/** Spreadsheet title and tabs, read from the public HTML view. */
+export async function fetchSheetInfo(sheetId: string): Promise<{ title: string; tabs: { name: string; gid: string }[] }> {
+  try {
+    const html = await (await fetch(`${sheetBase(sheetId)}/htmlview`)).text();
+    const raw = /<title>(.*?)<\/title>/.exec(html)?.[1] ?? '';
+    const title = decodeEntities(raw)
+      .replace(/ - Google (Drive|Sheets)$/, '')
+      .replace(/\s*\([^)]*\)\s*$/, '')
+      .trim();
+    const tabs = [...html.matchAll(/\{name: "((?:[^"\\]|\\.)*)", pageUrl: "[^"]*", gid: "(\d+)"/g)].map((m) => ({
+      name: JSON.parse(`"${m[1]}"`) as string,
+      gid: m[2],
+    }));
+    return { title: title || 'Benchmark', tabs };
+  } catch {
+    return { title: 'Benchmark', tabs: [] };
+  }
+}
+
+function decodeEntities(s: string): string {
+  const el = document.createElement('textarea');
+  el.innerHTML = s;
+  return el.value;
+}
+
+/**
+ * Import every benchmark tab of a public Google Sheet. When the sheet's tabs
+ * can't be listed, only the tab in the URL (or the first tab) is imported.
+ */
+export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
+  const parsed = parseSheetUrl(url);
+  if (!parsed) throw new Error('That is not a Google Sheets link.');
+  const { sheetId } = parsed;
+  const info = await fetchSheetInfo(sheetId);
+  const tabs = info.tabs.length ? info.tabs : [{ name: '', gid: parsed.gid ?? '0' }];
+
+  const out: Benchmark[] = [];
+  let firstError: unknown;
+  for (const tab of tabs) {
+    let rows: string[][];
+    try {
+      rows = await fetchCsv(sheetId, tab.gid);
+    } catch (e) {
+      firstError ??= e; // one unreadable tab should not block the others
+      continue;
+    }
+    const h = rows.findIndex((r) => r.some((c) => clean(c).toLowerCase() === 'scenario'));
+    if (h < 0) continue;
+    // Gviz rows normally match sheet rows; only trust the header if it lines up.
+    let header: string[] | undefined;
+    try {
+      const [row] = await fetchCsv(sheetId, tab.gid, `${h + 1}:${h + 1}`);
+      if (row?.some((c) => clean(c).toLowerCase() === 'scenario')) header = row;
+    } catch {
+      /* fall back to the header as exported */
+    }
+    const tabData = parseBenchmarkRows(rows, header);
+    if (!tabData) continue;
+    out.push({
+      id: `${sheetId}:${tab.gid}`,
+      sheetId,
+      gid: tab.gid,
+      title: tabData.title || tab.name || info.title,
+      sheetTitle: info.title,
+      sourceUrl: url,
+      importedAt: new Date(),
+      ranks: tabData.ranks.map((r, i) => r || `Rank ${i + 1}`),
+      references: tabData.references,
+      scenarios: tabData.scenarios,
+    });
+  }
+  if (!out.length && firstError) throw firstError;
+  if (!out.length) throw new Error('No benchmark tabs found (looked for a “Scenario” column with rank scores).');
+  return out;
+}

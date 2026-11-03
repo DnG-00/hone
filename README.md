@@ -53,6 +53,20 @@ C:\Program Files (x86)\Steam\steamapps\common\FPSAimTrainer\FPSAimTrainer\stats
 
 Runs are deduplicated by filename, so re-importing is safe and only new files are parsed.
 
+## Benchmarks
+
+The **Benchmarks** page imports a public benchmark spreadsheet (Viscose, Voltaic, …) from its
+Google Sheets link. Every tab with a `Scenario` column becomes a benchmark: scenarios grouped by
+category, one score threshold per rank, and your personal best ranked against them.
+
+- Data comes from Google's `gviz` CSV endpoint, which allows cross-origin requests, so it works
+  in the browser and in the desktop app. The rank names are fetched as a separate header row,
+  because that export blanks text cells in mostly-numeric columns.
+- Rank columns are the first run of named numeric columns after the scenario column. Named
+  columns after a gap (e.g. "Viscose") are reference players' scores, not ranks.
+- Sheet scenario names are matched to played ones ignoring case and extra spaces.
+- The sheet must be shared as "Anyone with the link can view".
+
 ## Project layout
 
 | Path | What it does |
@@ -62,6 +76,7 @@ Runs are deduplicated by filename, so re-importing is safe and only new files ar
 | `src/lib/stats.ts` | Scenario summaries, rolling average, PB detection, session grouping |
 | `src/lib/db.ts` | Dexie (IndexedDB) schema |
 | `src/lib/importer.ts` | Folder upload and File System Access sync |
+| `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |
 | `src/lib/desktop.ts` | Desktop bridge: folder detection, sync and live watching |
 | `src/components/` | Scenario list, scenario detail with charts, sessions |
 | `src-tauri/src/steam.rs` | Steam library / stats folder detection |
