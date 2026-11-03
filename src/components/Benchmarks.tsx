@@ -380,6 +380,8 @@ function CategoryTable({
   ranks: string[];
   colors?: (CellColor | null)[];
 }) {
+  // Rank and progress share one column, and threshold cells are compact, so
+  // tabs with 8+ ranks fit the page width without scrolling.
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-surface">
       <table className="w-full text-sm">
@@ -388,9 +390,8 @@ function CategoryTable({
             <th className="px-3 py-2 font-semibold text-ink-2">{category || 'Scenarios'}</th>
             <th className="px-3 py-2 text-right font-medium">PB</th>
             <th className="px-3 py-2 font-medium">Rank</th>
-            <th className="hidden px-3 py-2 font-medium sm:table-cell">Next rank</th>
             {ranks.map((r, i) => (
-              <th key={r} className="hidden px-2 py-2 text-right font-medium normal-case tracking-normal lg:table-cell">
+              <th key={r} className="hidden px-1.5 py-2 text-right text-[11px] font-medium normal-case tracking-normal lg:table-cell">
                 <RankLabel name={r} index={i} ranks={ranks} colors={colors} />
               </th>
             ))}
@@ -413,31 +414,28 @@ function CategoryTable({
                   )}
                 </td>
                 <td className="px-3 py-2 text-right font-semibold">{row.pb !== null ? fmtScore(row.pb) : '—'}</td>
-                <td className="whitespace-nowrap px-3 py-2">
+                <td className="w-40 px-3 py-2">
                   {row.rank >= 0 ? (
                     <RankLabel name={ranks[row.rank]} index={row.rank} ranks={ranks} colors={colors} />
                   ) : (
                     <span className="text-ink-3">{row.pb !== null ? 'Unranked' : 'Not played'}</span>
                   )}
-                </td>
-                <td className="hidden min-w-40 px-3 py-2 sm:table-cell">
-                  {row.pb !== null && row.toNext !== null ? (
-                    <div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+                  {row.pb !== null && row.toNext !== null && (
+                    <div className="mt-1.5">
+                      <div className="h-1 overflow-hidden rounded-full bg-surface-2">
                         <div className="h-full rounded-full bg-accent" style={{ width: `${row.progress * 100}%` }} />
                       </div>
-                      <div className="mt-1 text-xs text-ink-3">
+                      <div className="mt-0.5 whitespace-nowrap text-[11px] text-ink-3">
                         +{fmtScore(Math.ceil(row.toNext))} to {ranks[nextRankIndex(s.thresholds, row.rank)]}
                       </div>
                     </div>
-                  ) : row.pb !== null ? (
-                    <span className="text-xs text-good">Top rank</span>
-                  ) : null}
+                  )}
+                  {row.pb !== null && row.toNext === null && <div className="mt-0.5 text-[11px] text-good">Top rank</div>}
                 </td>
                 {s.thresholds.map((t, j) => (
                   <td
                     key={j}
-                    className={`hidden px-2 py-2 text-right lg:table-cell ${row.rank >= j && t !== null ? 'font-medium text-ink' : 'text-ink-3'}`}
+                    className={`hidden px-1.5 py-2 text-right text-xs lg:table-cell ${row.rank >= j && t !== null ? 'font-medium text-ink' : 'text-ink-3'}`}
                   >
                     {t !== null ? fmtScore(t) : ''}
                   </td>

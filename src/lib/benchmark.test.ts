@@ -10,7 +10,7 @@ const DIR = join(import.meta.dirname, '__fixtures__', 'benchmarks');
 const csv = (name: string) => Papa.parse<string[]>(readFileSync(join(DIR, name), 'utf8')).data;
 
 describe('parseBenchmarkRows', () => {
-  const hard = parseBenchmarkRows(csv('viscose-hard.csv'), csv('viscose-hard-header.csv')[0])!;
+  const hard = parseBenchmarkRows(csv('viscose-hard.csv'), { row: csv('viscose-hard-header.csv')[0] })!;
 
   it('reads title, rank names and reference players', () => {
     expect(hard.title).toBe('Viscose Hard Scenarios');
@@ -36,7 +36,7 @@ describe('parseBenchmarkRows', () => {
   });
 
   it('handles more ranks and several reference columns', () => {
-    const medium = parseBenchmarkRows(csv('viscose-medium.csv'), csv('viscose-medium-header.csv')[0])!;
+    const medium = parseBenchmarkRows(csv('viscose-medium.csv'), { row: csv('viscose-medium-header.csv')[0] })!;
     expect(medium.ranks).toEqual(['Cinnabar', 'Vermillion', 'Saffron', 'Celadon', 'Cerulean', 'Lavender', 'Indigo', 'Fuchsia']);
     expect(medium.references).toEqual(['MissColourz', 'Viscose']);
     expect(medium.scenarios[0].thresholds).toHaveLength(8);
@@ -49,7 +49,32 @@ describe('parseBenchmarkRows', () => {
 
   it('ignores a filled-in High Score column', () => {
     const rows = csv('viscose-hard.csv').map((r, i) => (i >= 2 ? r.map((c, j) => (j === 4 ? '9,000' : c)) : r));
-    expect(parseBenchmarkRows(rows, csv('viscose-hard-header.csv')[0])!.ranks[0]).toBe('Wool');
+    expect(parseBenchmarkRows(rows, { row: csv('viscose-hard-header.csv')[0] })!.ranks[0]).toBe('Wool');
+  });
+
+  it('reads Voltaic: rank names above the header, energy in it', () => {
+    const [above, row] = csv('voltaic-s4-intermediate-header.csv');
+    const v = parseBenchmarkRows(csv('voltaic-s4-intermediate.csv'), { row, above })!;
+    expect(v.title).toBe('Voltaic KvKs Intermediate Benchmarks S4');
+    expect(v.ranks).toEqual(['Platinum', 'Diamond', 'Jade', 'Master']);
+    expect(v.rankPoints).toEqual([500, 600, 700, 800]);
+    expect(v.references).toEqual([]);
+    expect(v.scenarios[0]).toEqual({
+      category: 'Clicking',
+      subcategory: 'Dynamic',
+      name: 'VT Pasu Rasp Intermediate',
+      thresholds: [750, 850, 950, 1050],
+      references: [],
+    });
+    expect(v.scenarios.map((s) => s.subcategory)).toEqual([
+      'Dynamic', 'Dynamic', 'Static', 'Static', 'Strafe', 'Strafe', 'Precise', 'Precise', 'Reactive', 'Reactive', 'Strafe',
+    ]);
+    expect(v.scenarios.at(-1)).toMatchObject({ category: 'Tracking', name: 'VT PatStrafe Intermediate' });
+    expect(v.scenarios[6].category).toBe('Tracking');
+  });
+
+  it('has no rank points for Viscose', () => {
+    expect(hard.rankPoints).toBeUndefined();
   });
 
   it('rejects tabs without a Scenario column', () => {

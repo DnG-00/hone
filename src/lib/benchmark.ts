@@ -31,6 +31,8 @@ export interface Benchmark {
   sourceUrl: string;
   importedAt: Date;
   ranks: string[];
+  /** Points each rank is worth, when the sheet lists them (Voltaic energy). */
+  rankPoints?: (number | null)[];
   /** Each rank's colours as used in the sheet's header (null if not found). */
   rankColors?: (CellColor | null)[];
   references: string[];
@@ -42,7 +44,7 @@ export interface CellColor {
   text: string;
 }
 
-export type ParsedTab = Pick<Benchmark, 'ranks' | 'references' | 'scenarios'> & { title: string | null };
+export type ParsedTab = Pick<Benchmark, 'ranks' | 'rankPoints' | 'references' | 'scenarios'> & { title: string | null };
 
 // ---- Parsing -----------------------------------------------------------------
 
@@ -54,27 +56,50 @@ export function parseNumber(cell: string | undefined): number | null {
 
 const clean = (s: string | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
 
+/** Header rows fetched on their own (see `parseBenchmarkRows`). */
+export interface HeaderRows {
+  /** The row containing "Scenario". */
+  row: string[];
+  /** The row above it, where some sheets (Voltaic) put the rank names. */
+  above?: string[];
+}
+
 /**
  * Parse the rows of one benchmark tab. Returns null when the tab does not look
  * like a benchmark (no "Scenario" header or no rank columns).
  *
- * @param headerOverride The header row fetched on its own. Google's CSV export
+ * Rank names are read from the header row (Viscose: "Wool", "Linen", ...). When
+ * a header cell is a number and the cell above it is text, the text is the rank
+ * name and the number its points (Voltaic: "Platinum" over 500 energy).
+ *
+ * @param headers The header row(s) fetched on their own. Google's CSV export
  *   blanks text cells in mostly-numeric columns, which drops the rank names.
  */
-export function parseBenchmarkRows(rows: string[][], headerOverride?: string[]): ParsedTab | null {
+export function parseBenchmarkRows(rows: string[][], headers?: HeaderRows): ParsedTab | null {
   const h = rows.findIndex((r) => r.some((c) => clean(c).toLowerCase() === 'scenario'));
   if (h < 0) return null;
   const scenarioCol = rows[h].findIndex((c) => clean(c).toLowerCase() === 'scenario');
-  const header = (headerOverride ?? rows[h]).map(clean);
+  const header = (headers?.row ?? rows[h]).map(clean);
+  const above = (headers?.above ?? (h > 0 ? rows[h - 1] : [])).map(clean);
   const body = rows.slice(h + 1).filter((r) => clean(r[scenarioCol]));
   if (!body.length) return null;
 
-  const width = Math.max(...rows.map((r) => r.length));
+  const width = Math.max(...rows.map((r) => r.length), header.length);
   const isNumericCol = (c: number) => body.filter((r) => parseNumber(r[c]) !== null).length >= body.length / 2;
 
+  // Each column's name, and its points when the header holds a number.
+  const names = Array.from({ length: width }, (_, c) => {
+    const own = header[c] ?? '';
+    const points = parseNumber(own);
+    if (points === null) return { name: own, points: null };
+    const top = above[c] ?? '';
+    return top && parseNumber(top) === null ? { name: top, points } : { name: '', points: null };
+  });
+
   // Columns the player fills in themselves, not rank thresholds.
-  const isPlayerCol = (name: string) => /high ?score|progress|personal best|^pb$|^\d*%?$/i.test(name);
-  const usable = (c: number) => header[c] !== '' && !isPlayerCol(header[c]) && isNumericCol(c);
+  const isPlayerCol = (name: string) =>
+    /high ?score|avg ?score|average|progress|personal best|^pb$|energy|points|unranked|^\d*%?$/i.test(name);
+  const usable = (c: number) => names[c].name !== '' && !isPlayerCol(names[c].name) && isNumericCol(c);
 
   // Ranks: the first run of usable columns after the scenario column.
   // References: usable columns after that run (past the gap).
@@ -104,7 +129,14 @@ export function parseBenchmarkRows(rows: string[][], headerOverride?: string[]):
   }
 
   const title = h > 0 ? clean(rows[0].find((c) => clean(c))) || null : null;
-  return { title, ranks: rankCols.map((c) => header[c]), references: refCols.map((c) => header[c]), scenarios };
+  const rankPoints = rankCols.map((c) => names[c].points);
+  return {
+    title,
+    ranks: rankCols.map((c) => names[c].name),
+    rankPoints: rankPoints.some((p) => p !== null) ? rankPoints : undefined,
+    references: refCols.map((c) => names[c].name),
+    scenarios,
+  };
 }
 
 /**
@@ -267,15 +299,18 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
     }
     const h = rows.findIndex((r) => r.some((c) => clean(c).toLowerCase() === 'scenario'));
     if (h < 0) continue;
-    // Gviz rows normally match sheet rows; only trust the header if it lines up.
-    let header: string[] | undefined;
+    // Fetch the header row (and the one above it) on their own so text cells
+    // aren't blanked. Gviz rows normally match sheet rows; only trust the
+    // result if the "Scenario" row lines up.
+    let headers: HeaderRows | undefined;
     try {
-      const [row] = await fetchCsv(sheetId, tab.gid, `${h + 1}:${h + 1}`);
-      if (row?.some((c) => clean(c).toLowerCase() === 'scenario')) header = row;
+      const fetched = await fetchCsv(sheetId, tab.gid, h > 0 ? `${h}:${h + 1}` : '1:1');
+      const row = fetched[h > 0 ? 1 : 0];
+      if (row?.some((c) => clean(c).toLowerCase() === 'scenario')) headers = { row, above: h > 0 ? fetched[0] : undefined };
     } catch {
       /* fall back to the header as exported */
     }
-    const tabData = parseBenchmarkRows(rows, header);
+    const tabData = parseBenchmarkRows(rows, headers);
     if (!tabData) continue;
     const ranks = tabData.ranks.map((r, i) => r || `Rank ${i + 1}`);
     let rankColors: (CellColor | null)[] | undefined;
@@ -294,6 +329,7 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
       sourceUrl: url,
       importedAt: new Date(),
       ranks,
+      rankPoints: tabData.rankPoints,
       rankColors,
       references: tabData.references,
       scenarios: tabData.scenarios,
