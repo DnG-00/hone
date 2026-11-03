@@ -1,5 +1,5 @@
 import { db, getMeta, setMeta } from './db';
-import { isStatsFile, parseRun } from './parser';
+import { decodeStats, isStatsFile, parseRun } from './parser';
 import type { Run } from './types';
 
 export interface ImportResult {
@@ -15,6 +15,8 @@ export interface StatsText {
 
 /** Reads the contents of a batch of files, by name. */
 export type BatchReader = (names: string[]) => Promise<(StatsText | { name: string; error: string })[]>;
+
+const readFile = async (f: File) => decodeStats(new Uint8Array(await f.arrayBuffer()));
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const BATCH = 200;
@@ -57,7 +59,7 @@ export async function importByName(names: string[], read: BatchReader): Promise<
 export function importFiles(files: Iterable<File>): Promise<ImportResult> {
   const byName = new Map([...files].map((f) => [baseName(f.name), f]));
   return importByName([...byName.keys()], (names) =>
-    Promise.all(names.map(async (name) => ({ name, text: await byName.get(name)!.text() }))),
+    Promise.all(names.map(async (name) => ({ name, text: await readFile(byName.get(name)!) }))),
   );
 }
 
@@ -96,6 +98,6 @@ export async function syncDirectory(handle: FileSystemDirectoryHandle): Promise<
     if (entry.kind === 'file') files.set(entry.name, entry as FileSystemFileHandle);
   }
   return importByName([...files.keys()], (names) =>
-    Promise.all(names.map(async (name) => ({ name, text: await (await files.get(name)!.getFile()).text() }))),
+    Promise.all(names.map(async (name) => ({ name, text: await readFile(await files.get(name)!.getFile()) }))),
   );
 }

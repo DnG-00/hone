@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseFilename, parseRun, parseStatsCsv, ParseError } from './parser';
+import { decodeStats, parseFilename, parseRun, parseStatsCsv, ParseError } from './parser';
 
 const FIXTURES = join(import.meta.dirname, '__fixtures__');
 const load = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
@@ -47,6 +47,14 @@ describe('parseStatsCsv', () => {
     const p = parseStatsCsv(load(fixture('Whisphere')));
     expect(p.kills).toEqual([]);
     expect(p.weapons[0]['Weapon']).toBe('LG');
+  });
+
+  it('does not need blank lines between sections', () => {
+    const p = parseStatsCsv(load(fixture('1w4ts')).replace(/\n\n/g, '\n'));
+    expect(p.kills).toHaveLength(3);
+    expect(p.weapons).toHaveLength(1);
+    expect(p.values['Score']).toBe('312.5');
+    expect(p.values['Kills']).toBe('3');
   });
 
   it('handles CRLF line endings and a BOM', () => {
@@ -109,8 +117,42 @@ describe('parseRun', () => {
     expect(run.horizSens).toBe(27);
   });
 
+  it('explains what it found when there is no score', () => {
+    expect(() => parseRun(fixture('Whisphere'), 'Kills:,0\nDeaths:,0')).toThrow(/found Kills, Deaths/);
+    expect(() => parseRun(fixture('Whisphere'), 'garbage')).toThrow(/First line: "garbage"/);
+  });
+
   it('throws on bad input', () => {
     expect(() => parseRun('x.csv', '')).toThrow(ParseError);
-    expect(() => parseRun(fixture('Whisphere'), 'Kills:,0')).toThrow(/No score/);
+    expect(() => parseRun(fixture('Whisphere'), 'Kills:,0')).toThrow(/No "Score:" line/);
+  });
+});
+
+describe('decodeStats', () => {
+  const text = load(fixture('Whisphere')).replace(/\n/g, '\r\n');
+  const utf16 = (le: boolean, bom: boolean) => {
+    const out = new Uint8Array((text.length + (bom ? 1 : 0)) * 2);
+    const view = new DataView(out.buffer);
+    let o = 0;
+    if (bom) view.setUint16((o += 2) - 2, 0xfeff, le);
+    for (let i = 0; i < text.length; i++) view.setUint16((o += 2) - 2, text.charCodeAt(i), le);
+    return out;
+  };
+
+  it('decodes UTF-8, with or without BOM', () => {
+    const bytes = new TextEncoder().encode(text);
+    expect(decodeStats(bytes)).toBe(text);
+    expect(decodeStats(new Uint8Array([0xef, 0xbb, 0xbf, ...bytes]))).toBe(text);
+  });
+
+  it('decodes UTF-16 LE/BE, with or without BOM', () => {
+    expect(decodeStats(utf16(true, true))).toBe(text);
+    expect(decodeStats(utf16(false, true))).toBe(text);
+    expect(decodeStats(utf16(true, false))).toBe(text);
+  });
+
+  it('parses a UTF-16 file end to end', () => {
+    const name = fixture('Whisphere');
+    expect(parseRun(name, decodeStats(utf16(true, true))).score).toBe(7740);
   });
 });

@@ -47,13 +47,37 @@ pub fn read(dir: &Path, names: Vec<String>) -> Vec<StatsFile> {
             if !is_stats_file(&name) {
                 return StatsFile { name, text: None, error: Some("not a stats file".into()) };
             }
-            // KovaaK's writes UTF-8; fall back to a lossy decode instead of failing.
             match std::fs::read(dir.join(&name)) {
-                Ok(bytes) => StatsFile { text: Some(String::from_utf8_lossy(&bytes).into_owned()), name, error: None },
+                Ok(bytes) => StatsFile { text: Some(decode(&bytes)), name, error: None },
                 Err(e) => StatsFile { name, text: None, error: Some(e.to_string()) },
             }
         })
         .collect()
+}
+
+/// Decode a stats file. Unreal Engine may write UTF-8 or UTF-16, so detect the
+/// encoding from the BOM or the byte pattern. Invalid sequences are replaced.
+pub fn decode(bytes: &[u8]) -> String {
+    let utf16 = |b: &[u8], le: bool| {
+        let units = b.chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) });
+        char::decode_utf16(units).map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>()
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => return utf16(rest, true),
+        [0xfe, 0xff, rest @ ..] => return utf16(rest, false),
+        [0xef, 0xbb, 0xbf, rest @ ..] => return String::from_utf8_lossy(rest).into_owned(),
+        _ => {}
+    }
+    // No BOM: ASCII text in UTF-16 has a zero in every other byte.
+    let sample = &bytes[..bytes.len().min(200)];
+    let zeros_at = |parity: usize| sample.iter().enumerate().filter(|(i, b)| i % 2 == parity && **b == 0).count();
+    if zeros_at(1) > sample.len() / 4 {
+        utf16(bytes, true)
+    } else if zeros_at(0) > sample.len() / 4 {
+        utf16(bytes, false)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
 }
 
 /// Watch `dir` and emit [`CHANGED_EVENT`] once writes have settled.
@@ -86,6 +110,18 @@ mod tests {
         assert!(!is_stats_file("notes.txt"));
         assert!(!is_stats_file("../x Stats.csv"));
         assert!(!is_stats_file("..\\x Stats.csv"));
+    }
+
+    #[test]
+    fn decodes_utf8_and_utf16() {
+        let text = "Score:,7740.0\r\nScenario:,Ünïcode";
+        let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(decode(text.as_bytes()), text);
+        assert_eq!(decode(&[[0xef, 0xbb, 0xbf].as_slice(), text.as_bytes()].concat()), text);
+        assert_eq!(decode(&[[0xff, 0xfe].as_slice(), &le].concat()), text);
+        assert_eq!(decode(&[[0xfe, 0xff].as_slice(), &be].concat()), text);
+        assert_eq!(decode(&le), text);
     }
 
     #[test]

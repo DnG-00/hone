@@ -42,9 +42,36 @@ export interface ParsedStats {
   values: Record<string, string>;
 }
 
-/** Split a stats CSV into its three sections. */
+/**
+ * Decode a stats file. KovaaK's (Unreal Engine) may write UTF-8 or UTF-16,
+ * so detect the encoding from the BOM or the byte pattern instead of assuming UTF-8.
+ */
+export function decodeStats(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  // No BOM: ASCII text in UTF-16 has a zero in every other byte.
+  const sample = bytes.subarray(0, 200);
+  let oddZeros = 0;
+  let evenZeros = 0;
+  sample.forEach((b, i) => {
+    if (b !== 0) return;
+    if (i % 2) oddZeros++;
+    else evenZeros++;
+  });
+  if (oddZeros > sample.length / 4) return new TextDecoder('utf-16le').decode(bytes);
+  if (evenZeros > sample.length / 4) return new TextDecoder('utf-16be').decode(bytes);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/**
+ * Split a stats CSV into its three sections.
+ * Does not rely on blank lines between sections: a row whose first cell ends
+ * in ":" is always a summary value (kill rows start with a number, weapon rows
+ * with a weapon name).
+ */
 export function parseStatsCsv(text: string): ParsedStats {
-  const { data } = Papa.parse<string[]>(text.replace(/^﻿/, ''), {
+  const { data } = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), {
+    delimiter: ',',
     skipEmptyLines: false,
   });
 
@@ -63,6 +90,11 @@ export function parseStatsCsv(text: string): ParsedStats {
       section = 'none';
       continue;
     }
+    if (first.endsWith(':')) {
+      section = 'none';
+      values[first.slice(0, -1).trim()] = row[1] ?? '';
+      continue;
+    }
     if (first === 'Kill #') {
       section = 'kills';
       header = row;
@@ -71,10 +103,6 @@ export function parseStatsCsv(text: string): ParsedStats {
     if (first === 'Weapon') {
       section = 'weapons';
       header = row;
-      continue;
-    }
-    if (section === 'none' && first.endsWith(':')) {
-      values[first.slice(0, -1)] = row[1] ?? '';
       continue;
     }
     if (section === 'kills' || section === 'weapons') {
@@ -105,7 +133,14 @@ export function parseRun(filename: string, text: string): Run {
   const v = (k: string) => values[k];
 
   const score = num(v('Score'));
-  if (score === null) throw new ParseError(`No score in ${base}`);
+  if (score === null) {
+    const keys = Object.keys(values);
+    throw new ParseError(
+      keys.length
+        ? `No "Score:" line (found ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ', …' : ''})`
+        : `No "Key:,Value" lines found. First line: ${JSON.stringify(text.slice(0, 80))}`,
+    );
+  }
 
   // Prefer the summary counters; fall back to summing the weapon table.
   let hits = num(v('Hit Count'));

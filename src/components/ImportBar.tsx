@@ -97,14 +97,59 @@ export function ImportBar() {
 }
 
 export function StatusText({ status }: { status: Status }) {
+  const [open, setOpen] = useState(false);
   if (status.kind === 'error') return <span className="text-sm text-bad">{status.message}</span>;
   if (status.kind !== 'done') return null;
   const { added, skipped, failed } = status.result;
   return (
-    <span className="text-sm text-ink-2" title={failed.map((f) => `${f.name}: ${f.error}`).join('\n')}>
+    <span className="relative text-sm text-ink-2">
       {added ? `${added} new run${added === 1 ? '' : 's'}` : 'No new runs'}
       {skipped > 0 && ` · ${skipped} already imported`}
-      {failed.length > 0 && <span className="text-bad"> · {failed.length} failed</span>}
+      {failed.length > 0 && (
+        <>
+          {' · '}
+          <button className="text-bad underline decoration-dotted underline-offset-2" onClick={() => setOpen(!open)}>
+            {failed.length} failed
+          </button>
+        </>
+      )}
+      {open && failed.length > 0 && <FailureList failed={failed} onClose={() => setOpen(false)} />}
     </span>
+  );
+}
+
+/** Failures grouped by error message, so one systematic problem shows as one line. */
+function FailureList({ failed, onClose }: { failed: ImportResult['failed']; onClose: () => void }) {
+  const groups = new Map<string, string[]>();
+  for (const f of failed) {
+    const list = groups.get(f.error) ?? [];
+    list.push(f.name);
+    groups.set(f.error, list);
+  }
+  const text = failed.map((f) => `${f.name}: ${f.error}`).join('\n');
+  return (
+    <div className="absolute right-0 top-full z-10 mt-2 w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-line bg-surface p-3 text-left shadow-xl">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="font-medium text-ink">Files that could not be imported</span>
+        <span className="flex gap-3 text-xs">
+          <button className="text-accent" onClick={() => navigator.clipboard?.writeText(text)}>
+            Copy all
+          </button>
+          <button className="text-ink-3 hover:text-ink" onClick={onClose}>
+            Close
+          </button>
+        </span>
+      </div>
+      <ul className="max-h-72 space-y-2 overflow-y-auto">
+        {[...groups].map(([error, names]) => (
+          <li key={error} className="rounded-md bg-surface-2 px-2 py-1.5">
+            <div className="break-words font-mono text-xs text-bad">{error}</div>
+            <div className="mt-1 truncate text-xs text-ink-3" title={names.join('\n')}>
+              {names.length} file{names.length === 1 ? '' : 's'}, e.g. {names[0]}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
