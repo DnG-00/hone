@@ -57,6 +57,18 @@ describe('parseStatsCsv', () => {
     expect(p.values['Kills']).toBe('3');
   });
 
+  it('handles mixed CRLF and LF line endings in one file', () => {
+    // Real KovaaK's files end most lines with \r\n but part of the summary with \n.
+    const lines = load(fixture('Whisphere')).trimEnd().split('\n');
+    const start = lines.findIndex((l) => l.startsWith('Deaths:'));
+    const end = lines.findIndex((l) => l.startsWith('Input Lag:'));
+    const text = lines.map((l, i) => l + (i >= start - 1 && i < end - 1 ? '\n' : '\r\n')).join('');
+    const p = parseStatsCsv(text);
+    expect(p.values['Score']).toBe('7740.0');
+    expect(p.values['Deaths']).toBe('0');
+    expect(p.values['Input Lag']).toBe('0');
+  });
+
   it('handles CRLF line endings and a BOM', () => {
     const text = '\uFEFF' + load(fixture('Whisphere')).replace(/\n/g, '\r\n');
     expect(parseStatsCsv(text).values['Score']).toBe('7740.0');

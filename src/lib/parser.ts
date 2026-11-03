@@ -70,8 +70,12 @@ export function decodeStats(bytes: Uint8Array): string {
  * with a weapon name).
  */
 export function parseStatsCsv(text: string): ParsedStats {
-  const { data } = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), {
+  // KovaaK's mixes \r\n and \n line endings within one file, and PapaParse
+  // picks a single newline style, so normalise them first.
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const { data } = Papa.parse<string[]>(normalized, {
     delimiter: ',',
+    newline: '\n',
     skipEmptyLines: false,
   });
 
