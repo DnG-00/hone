@@ -6,6 +6,7 @@ import { ImportBar } from './components/ImportBar';
 import { ScenarioDetail } from './components/ScenarioDetail';
 import { ScenarioList } from './components/ScenarioList';
 import { Sessions } from './components/Sessions';
+import { Train } from './components/Train';
 import { db } from './lib/db';
 import { isDesktop } from './lib/desktop';
 import { href, useRoute } from './lib/router';
@@ -35,6 +36,9 @@ export default function App() {
             <NavLink active={route.page === 'analysis'} to={href({ page: 'analysis' })}>
               Analysis
             </NavLink>
+            <NavLink active={route.page === 'train'} to={href({ page: 'train' })}>
+              Train
+            </NavLink>
           </nav>
         )}
         <div className="sm:ml-auto">
@@ -47,6 +51,8 @@ export default function App() {
           <EmptyState />
         ) : route.page === 'scenario' ? (
           <ScenarioDetail name={route.name} runs={runs} />
+        ) : route.page === 'train' ? (
+          <Train runs={runs} />
         ) : route.page === 'analysis' ? (
           <Analysis runs={runs} selectedId={route.id} />
         ) : route.page === 'benchmarks' ? (

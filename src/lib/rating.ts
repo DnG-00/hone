@@ -103,3 +103,9 @@ export function bestScores(runs: { scenario: string; score: number }[]): Map<str
   }
   return m;
 }
+
+/** The benchmark tab with the most played scenarios (the sensible default). */
+export function mostPlayedBenchmark<T extends Benchmark>(benchmarks: T[], bests: Map<string, number>): T | undefined {
+  const played = (b: Benchmark) => b.scenarios.filter((s) => bests.has(scenarioKey(s.name))).length;
+  return [...benchmarks].sort((a, b) => played(b) - played(a))[0];
+}

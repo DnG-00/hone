@@ -10,11 +10,11 @@ import {
   Tooltip,
   type TooltipContentProps,
 } from 'recharts';
-import { rankStatus, scenarioKey, sheetName, tabNames, type Benchmark } from '../lib/benchmark';
+import { rankStatus, sheetName, tabNames, type Benchmark } from '../lib/benchmark';
 import { db } from '../lib/db';
 import { fmtScore } from '../lib/format';
 import { href } from '../lib/router';
-import { bestScores, rateBenchmark, valueRank, type SubcategoryRating } from '../lib/rating';
+import { bestScores, mostPlayedBenchmark, rateBenchmark, valueRank, type SubcategoryRating } from '../lib/rating';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { SettingsCard, TrendsCard } from './InsightCards';
@@ -27,9 +27,7 @@ export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: strin
   if (!benchmarks) return null;
 
   // Default to the tab where the most scenarios have been played.
-  const playedIn = (b: Benchmark) => b.scenarios.filter((s) => bests.has(scenarioKey(s.name))).length;
-  const selected =
-    benchmarks.find((b) => b.id === selectedId) ?? [...benchmarks].sort((a, b) => playedIn(b) - playedIn(a))[0];
+  const selected = benchmarks.find((b) => b.id === selectedId) ?? mostPlayedBenchmark(benchmarks, bests);
 
   return (
     <div className="space-y-6">
