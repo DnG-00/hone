@@ -1,6 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
-import { fetchBenchmarks, parseSheetUrl, rankStatus, scenarioKey, type Benchmark, type BenchmarkScenario } from '../lib/benchmark';
+import {
+  fetchBenchmarks,
+  parseSheetUrl,
+  rankStatus,
+  scenarioKey,
+  type Benchmark,
+  type BenchmarkScenario,
+  type CellColor,
+} from '../lib/benchmark';
 import { db } from '../lib/db';
 import { fmtDate, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
@@ -12,7 +20,28 @@ import { Tile } from './ScenarioList';
 // Ordinal ramp for ranks (one hue, light -> dark). Steps 250-600 keep >= 2:1
 // contrast on both the light and the dark surface.
 const RAMP = ['#86b6ef', '#6da7ec', '#5598e7', '#3987e5', '#2a78d6', '#256abf', '#1c5cab', '#184f95'];
-const rankColor = (i: number, n: number) => RAMP[n <= 1 ? RAMP.length - 1 : Math.round((i * (RAMP.length - 1)) / (n - 1))];
+const rampColor = (i: number, n: number) => RAMP[n <= 1 ? RAMP.length - 1 : Math.round((i * (RAMP.length - 1)) / (n - 1))];
+
+/**
+ * A rank name in the sheet's own colours (as a pill), or with a swatch from
+ * the fallback ramp when the sheet's colours are unknown.
+ */
+function RankLabel({ name, index, ranks, colors }: { name: string; index: number; ranks: string[]; colors?: (CellColor | null)[] }) {
+  const c = colors?.[index];
+  if (c) {
+    return (
+      <span className="inline-block rounded px-1.5 py-0.5 font-medium leading-tight" style={{ background: c.background, color: c.text }}>
+        {name}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="inline-block size-2.5 rounded-sm" style={{ background: rampColor(index, ranks.length) }} />
+      {name}
+    </span>
+  );
+}
 
 export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
@@ -190,20 +219,29 @@ function BenchmarkView({ benchmark: b, runs }: { benchmark: Benchmark; runs: Run
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2" aria-label="Ranks">
         {b.ranks.map((r, i) => (
           <li key={r} className="flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-sm" style={{ background: rankColor(i, b.ranks.length) }} />
-            {r} <span className="text-ink-3">({rows.filter((x) => x.rank === i).length})</span>
+            <RankLabel name={r} index={i} ranks={b.ranks} colors={b.rankColors} /> <span className="text-ink-3">({rows.filter((x) => x.rank === i).length})</span>
           </li>
         ))}
       </ul>
 
       {[...groupBy(rows, (r) => r.scenario.category)].map(([category, list]) => (
-        <CategoryTable key={category || '—'} category={category} rows={list} ranks={b.ranks} />
+        <CategoryTable key={category || '—'} category={category} rows={list} ranks={b.ranks} colors={b.rankColors} />
       ))}
     </div>
   );
 }
 
-function CategoryTable({ category, rows, ranks }: { category: string; rows: Row[]; ranks: string[] }) {
+function CategoryTable({
+  category,
+  rows,
+  ranks,
+  colors,
+}: {
+  category: string;
+  rows: Row[];
+  ranks: string[];
+  colors?: (CellColor | null)[];
+}) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-surface">
       <table className="w-full text-sm">
@@ -213,9 +251,9 @@ function CategoryTable({ category, rows, ranks }: { category: string; rows: Row[
             <th className="px-3 py-2 text-right font-medium">PB</th>
             <th className="px-3 py-2 font-medium">Rank</th>
             <th className="hidden px-3 py-2 font-medium sm:table-cell">Next rank</th>
-            {ranks.map((r) => (
-              <th key={r} className="hidden px-2 py-2 text-right font-medium normal-case lg:table-cell">
-                {r}
+            {ranks.map((r, i) => (
+              <th key={r} className="hidden px-2 py-2 text-right font-medium normal-case tracking-normal lg:table-cell">
+                <RankLabel name={r} index={i} ranks={ranks} colors={colors} />
               </th>
             ))}
           </tr>
@@ -239,10 +277,7 @@ function CategoryTable({ category, rows, ranks }: { category: string; rows: Row[
                 <td className="px-3 py-2 text-right font-semibold">{row.pb !== null ? fmtScore(row.pb) : '—'}</td>
                 <td className="whitespace-nowrap px-3 py-2">
                   {row.rank >= 0 ? (
-                    <span className="flex items-center gap-1.5">
-                      <span className="inline-block size-2.5 rounded-sm" style={{ background: rankColor(row.rank, ranks.length) }} />
-                      {ranks[row.rank]}
-                    </span>
+                    <RankLabel name={ranks[row.rank]} index={row.rank} ranks={ranks} colors={colors} />
                   ) : (
                     <span className="text-ink-3">{row.pb !== null ? 'Unranked' : 'Not played'}</span>
                   )}

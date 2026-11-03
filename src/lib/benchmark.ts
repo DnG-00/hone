@@ -27,8 +27,15 @@ export interface Benchmark {
   sourceUrl: string;
   importedAt: Date;
   ranks: string[];
+  /** Each rank's colours as used in the sheet's header (null if not found). */
+  rankColors?: (CellColor | null)[];
   references: string[];
   scenarios: BenchmarkScenario[];
+}
+
+export interface CellColor {
+  background: string;
+  text: string;
 }
 
 export type ParsedTab = Pick<Benchmark, 'ranks' | 'references' | 'scenarios'> & { title: string | null };
@@ -94,6 +101,36 @@ export function parseBenchmarkRows(rows: string[][], headerOverride?: string[]):
 
   const title = h > 0 ? clean(rows[0].find((c) => clean(c))) || null : null;
   return { title, ranks: rankCols.map((c) => header[c]), references: refCols.map((c) => header[c]), scenarios };
+}
+
+/**
+ * Find the colours of the header cells named `names` in a sheet's HTML view
+ * (htmlview/sheet). Cells are styled through classes like
+ * `.ritz .waffle .s7{background-color:#f1eceb;...;color:#928583;...}`.
+ */
+export function parseCellColors(html: string, names: string[]): (CellColor | null)[] {
+  const styles = new Map<string, string>();
+  for (const m of html.matchAll(/\.ritz \.waffle \.(s\d+)\{([^}]*)\}/g)) styles.set(m[1], m[2]);
+  const cells: { text: string; cls: string }[] = [];
+  for (const m of html.matchAll(/<td\b[^>]*class="(s\d+)"[^>]*>(.*?)<\/td>/gs)) {
+    cells.push({ cls: m[1], text: clean(decodeBasicEntities(m[2].replace(/<[^>]+>/g, ''))) });
+  }
+  return names.map((name) => {
+    const style = styles.get(cells.find((c) => c.text === clean(name))?.cls ?? '');
+    const background = /background-color:\s*(#[0-9a-f]{3,8})/i.exec(style ?? '')?.[1];
+    const text = /(?:^|;)\s*color:\s*(#[0-9a-f]{3,8})/i.exec(style ?? '')?.[1];
+    return background && text ? { background, text } : null;
+  });
+}
+
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
 }
 
 // ---- Ranking -----------------------------------------------------------------
@@ -200,6 +237,14 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
     }
     const tabData = parseBenchmarkRows(rows, header);
     if (!tabData) continue;
+    const ranks = tabData.ranks.map((r, i) => r || `Rank ${i + 1}`);
+    let rankColors: (CellColor | null)[] | undefined;
+    try {
+      const html = await (await fetch(`${sheetBase(sheetId)}/htmlview/sheet?headers=false&gid=${tab.gid}`)).text();
+      rankColors = parseCellColors(html, ranks);
+    } catch {
+      /* colours are optional */
+    }
     out.push({
       id: `${sheetId}:${tab.gid}`,
       sheetId,
@@ -208,7 +253,8 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
       sheetTitle: info.title,
       sourceUrl: url,
       importedAt: new Date(),
-      ranks: tabData.ranks.map((r, i) => r || `Rank ${i + 1}`),
+      ranks,
+      rankColors,
       references: tabData.references,
       scenarios: tabData.scenarios,
     });

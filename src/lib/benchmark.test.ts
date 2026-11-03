@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Papa from 'papaparse';
 import { describe, expect, it } from 'vitest';
-import { parseBenchmarkRows, parseNumber, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
+import { parseBenchmarkRows, parseCellColors, parseNumber, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
 
 // Excerpts of the public Viscose benchmark sheet, as returned by Google's gviz CSV export.
 const DIR = join(import.meta.dirname, '__fixtures__', 'benchmarks');
@@ -53,6 +53,19 @@ describe('parseBenchmarkRows', () => {
 
   it('rejects tabs without a Scenario column', () => {
     expect(parseBenchmarkRows([['hi!'], ['welcome']])).toBeNull();
+  });
+});
+
+describe('parseCellColors', () => {
+  const html = readFileSync(join(DIR, 'viscose-hard-sheet.html'), 'utf8');
+  it('reads each rank header cell colours', () => {
+    const colors = parseCellColors(html, ['Wool', 'Linen', 'Velvet', 'Chiffon', 'Satin', 'Silk']);
+    expect(colors[0]).toEqual({ background: '#f1eceb', text: '#928583' });
+    expect(colors[5]).toEqual({ background: '#468da3', text: '#beecfa' });
+    expect(colors.every(Boolean)).toBe(true);
+  });
+  it('returns null for names not in the sheet', () => {
+    expect(parseCellColors(html, ['Nope'])).toEqual([null]);
   });
 });
 
