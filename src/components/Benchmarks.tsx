@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   fetchBenchmarks,
   keepLabels,
+  missingTabs,
   parseSheetUrl,
   sheetName,
   tabNames,
@@ -24,6 +25,8 @@ import { Tile } from './ScenarioList';
 export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
   const [adding, setAdding] = useState(false);
+  // Tabs a refresh/re-import no longer found in the sheet, awaiting the user's decision.
+  const [missing, setMissing] = useState<Benchmark[]>([]);
   if (!benchmarks) return null;
 
   const selected = benchmarks.find((b) => b.id === selectedId) ?? benchmarks[0];
@@ -53,16 +56,68 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
           {adding ? 'Cancel' : '+ Add benchmark'}
         </button>
       </div>
-      {adding && <ImportForm onDone={() => setAdding(false)} />}
-      <BenchmarkView benchmark={selected} tabs={tabs} tabNames={names} runs={runs} />
+      {adding && <ImportForm onDone={() => setAdding(false)} onMissing={setMissing} />}
+      {missing.length > 0 && (
+        <MissingTabsNotice
+          missing={missing}
+          names={tabNames(benchmarks.filter((b) => b.sheetId === missing[0].sheetId))}
+          onDone={() => setMissing([])}
+        />
+      )}
+      <BenchmarkView benchmark={selected} tabs={tabs} tabNames={names} runs={runs} onMissing={setMissing} />
     </section>
   );
 }
 
-/** Store freshly imported tabs, keeping the user's renames. */
-async function storeBenchmarks(imported: Benchmark[]) {
+/**
+ * Store freshly imported tabs, keeping the user's renames. Returns stored tabs
+ * the sheet no longer has; they are kept until the user decides.
+ */
+async function storeBenchmarks(imported: Benchmark[]): Promise<Benchmark[]> {
   const existing = await db.benchmarks.where('sheetId').equals(imported[0].sheetId).toArray();
   await db.benchmarks.bulkPut(keepLabels(imported, existing));
+  return missingTabs(imported, existing);
+}
+
+/** Asks whether to remove tabs that are no longer in the sheet. */
+function MissingTabsNotice({ missing, names, onDone }: { missing: Benchmark[]; names: Map<string, string>; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const list = missing.map((b) => `“${names.get(b.id) ?? b.title}”`).join(', ');
+
+  async function removeTabs() {
+    setBusy(true);
+    await db.benchmarks.bulkDelete(missing.map((b) => b.id));
+    // If the open tab was removed, go to the spreadsheet's first remaining tab.
+    const current = decodeURIComponent(location.hash.split('/')[2] ?? '');
+    if (missing.some((b) => b.id === current)) {
+      const left = await db.benchmarks.where('sheetId').equals(missing[0].sheetId).first();
+      location.hash = href({ page: 'benchmarks', id: left?.id });
+    }
+    onDone();
+  }
+
+  return (
+    <div role="alert" className="rounded-lg border border-line border-l-4 border-l-accent bg-surface p-4">
+      <p className="text-sm">
+        <span className="font-medium">
+          {missing.length === 1 ? 'This tab is' : `These ${missing.length} tabs are`} no longer in the sheet:
+        </span>{' '}
+        {list}.
+      </p>
+      <p className="mt-1 text-xs text-ink-3">
+        The author may have deleted, replaced or reorganised {missing.length === 1 ? 'it' : 'them'}, or {missing.length === 1 ? 'it' : 'they'}{' '}
+        couldn’t be read this time. Your runs aren’t affected either way.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <button className={primary} disabled={busy} onClick={removeTabs}>
+          Remove {missing.length === 1 ? 'tab' : 'tabs'}
+        </button>
+        <button className={secondary} disabled={busy} onClick={onDone}>
+          Keep {missing.length === 1 ? 'it' : 'them'}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 async function renameSheet(sheetId: string, name: string) {
@@ -161,7 +216,7 @@ function ImportCard() {
   );
 }
 
-function ImportForm({ onDone }: { onDone?: () => void }) {
+function ImportForm({ onDone, onMissing }: { onDone?: () => void; onMissing?: (tabs: Benchmark[]) => void }) {
   const [url, setUrl] = useState('');
   const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
 
@@ -170,7 +225,7 @@ function ImportForm({ onDone }: { onDone?: () => void }) {
     setState({ busy: true });
     try {
       const imported = await fetchBenchmarks(url.trim());
-      await storeBenchmarks(imported);
+      onMissing?.(await storeBenchmarks(imported));
       setUrl('');
       setState({ busy: false });
       // Open the tab the link pointed at, if it was imported.
@@ -219,11 +274,13 @@ function BenchmarkView({
   tabs,
   tabNames: names,
   runs,
+  onMissing,
 }: {
   benchmark: Benchmark;
   tabs: Benchmark[];
   tabNames: Map<string, string>;
   runs: Run[];
+  onMissing: (tabs: Benchmark[]) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -252,7 +309,7 @@ function BenchmarkView({
     setBusy(true);
     setError(undefined);
     try {
-      await storeBenchmarks(await fetchBenchmarks(b.sourceUrl));
+      onMissing(await storeBenchmarks(await fetchBenchmarks(b.sourceUrl)));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

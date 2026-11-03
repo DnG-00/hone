@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import Papa from 'papaparse';
 import type { Benchmark } from './benchmark';
 import { describe, expect, it } from 'vitest';
-import { keepLabels, parseBenchmarkRows, parseCellColors, parseNumber, tabNames, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
+import { keepLabels, missingTabs, parseBenchmarkRows, parseCellColors, parseNumber, tabNames, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
 
 // Excerpts of the public Viscose benchmark sheet, as returned by Google's gviz CSV export.
 const DIR = join(import.meta.dirname, '__fixtures__', 'benchmarks');
@@ -160,6 +160,12 @@ describe('names', () => {
   it('prefers the user label', () => {
     const tabs = [tab('1', 'Viscose Easier Scenarios', { label: 'Warm-up' }), tab('2', 'Viscose Hard Scenarios')];
     expect([...tabNames(tabs).values()]).toEqual(['Warm-up', 'Hard']);
+  });
+
+  it('finds tabs a re-import no longer contains', () => {
+    const existing = [tab('1', 'A'), tab('2', 'B'), tab('9', 'Other', { sheetId: 'other' })];
+    expect(missingTabs([tab('1', 'A'), tab('3', 'C')], existing).map((b) => b.id)).toEqual(['2']);
+    expect(missingTabs([tab('1', 'A'), tab('2', 'B')], existing)).toEqual([]);
   });
 
   it('keeps renames across a re-import', () => {

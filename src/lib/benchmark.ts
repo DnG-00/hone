@@ -194,6 +194,16 @@ export function tabNames(tabs: Benchmark[]): Map<string, string> {
   );
 }
 
+/**
+ * Stored tabs of the same spreadsheet that a fresh import no longer contains
+ * (deleted or replaced in the sheet, or no longer readable as a benchmark).
+ */
+export function missingTabs(imported: Benchmark[], existing: Benchmark[]): Benchmark[] {
+  const ids = new Set(imported.map((b) => b.id));
+  const sheets = new Set(imported.map((b) => b.sheetId));
+  return existing.filter((b) => sheets.has(b.sheetId) && !ids.has(b.id));
+}
+
 /** Keep the user's renames when a re-import replaces stored benchmarks. */
 export function keepLabels(imported: Benchmark[], existing: Benchmark[]): Benchmark[] {
   const byId = new Map(existing.map((b) => [b.id, b]));
