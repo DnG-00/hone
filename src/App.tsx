@@ -1,9 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { DesktopImportBar } from './components/DesktopImportBar';
 import { ImportBar } from './components/ImportBar';
 import { ScenarioDetail } from './components/ScenarioDetail';
 import { ScenarioList } from './components/ScenarioList';
 import { Sessions } from './components/Sessions';
 import { db } from './lib/db';
+import { isDesktop } from './lib/desktop';
 import { href, useRoute } from './lib/router';
 
 export default function App() {
@@ -28,7 +30,7 @@ export default function App() {
           </nav>
         )}
         <div className="sm:ml-auto">
-          <ImportBar />
+          {isDesktop ? <DesktopImportBar /> : <ImportBar />}
         </div>
       </header>
 
@@ -60,8 +62,8 @@ function EmptyState() {
     <div className="mt-8 rounded-lg border border-line bg-surface p-6 sm:p-8">
       <h1 className="text-2xl font-semibold">Track your KovaaK's progress</h1>
       <p className="mt-2 max-w-prose text-ink-2">
-        KovaaK's writes one CSV file per finished run. Import the folder and Hone shows your personal bests, score
-        trends and sessions. Everything stays in your browser.
+        KovaaK's writes one CSV file per finished run. {isDesktop ? 'Hone reads that folder and shows' : 'Import the folder and Hone shows'} your personal bests, score
+        trends and sessions. {isDesktop ? 'Everything stays on your computer.' : 'Everything stays in your browser.'}
       </p>
       <h2 className="mt-6 text-sm font-medium uppercase tracking-wide text-ink-3">Where is the stats folder?</h2>
       <code className="mt-2 block overflow-x-auto rounded-md bg-surface-2 px-3 py-2 text-sm">
@@ -72,7 +74,9 @@ function EmptyState() {
         <span className="font-medium">FPSAimTrainer → stats</span>.
       </p>
       <p className="mt-4 text-sm text-ink-3">
-        In Chrome or Edge, “Choose stats folder” remembers the folder so you can press Sync after each session.
+        {isDesktop
+          ? 'Hone looks for the folder through Steam and imports new runs automatically after each challenge.'
+          : 'In Chrome or Edge, “Choose stats folder” remembers the folder so you can press Sync after each session.'}
       </p>
     </div>
   );

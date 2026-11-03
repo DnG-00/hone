@@ -1,0 +1,27 @@
+[package]
+name = "hone"
+version = "0.1.0"
+description = "KovaaK's aim trainer tracker"
+authors = ["Dng"]
+license = ""
+repository = "https://github.com/DnG-00/hone"
+edition = "2024"
+rust-version = "1.90"
+
+[lib]
+name = "hone_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2.12.5", features = [] }
+tauri-plugin-dialog = "2"
+notify-debouncer-mini = "0.7"
+dirs = "6"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"

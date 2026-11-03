@@ -8,42 +8,57 @@ export interface ImportResult {
   failed: { name: string; error: string }[];
 }
 
-interface Source {
+export interface StatsText {
   name: string;
-  read: () => Promise<string>;
+  text: string;
 }
 
-const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+/** Reads the contents of a batch of files, by name. */
+export type BatchReader = (names: string[]) => Promise<(StatsText | { name: string; error: string })[]>;
 
-/** Parse every stats file not yet in the database and store it. */
-async function importSources(sources: Source[]): Promise<ImportResult> {
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const BATCH = 200;
+
+/**
+ * Import the stats files among `names` that are not in the database yet.
+ * Already-imported files are skipped before they are read.
+ */
+export async function importByName(names: string[], read: BatchReader): Promise<ImportResult> {
   const existing = new Set(await db.runs.toCollection().primaryKeys());
   const result: ImportResult = { added: 0, skipped: 0, failed: [] };
-  const fresh: Run[] = [];
+  const todo: string[] = [];
 
-  for (const src of sources) {
-    const name = baseName(src.name);
+  for (const name of new Set(names.map(baseName))) {
     if (!isStatsFile(name)) continue;
-    if (existing.has(name)) {
-      result.skipped++;
-      continue;
-    }
-    try {
-      fresh.push(parseRun(name, await src.read()));
-      existing.add(name);
-    } catch (e) {
-      result.failed.push({ name, error: e instanceof Error ? e.message : String(e) });
-    }
+    if (existing.has(name)) result.skipped++;
+    else todo.push(name);
   }
 
-  await db.runs.bulkPut(fresh);
-  result.added = fresh.length;
+  for (let i = 0; i < todo.length; i += BATCH) {
+    const fresh: Run[] = [];
+    for (const file of await read(todo.slice(i, i + BATCH))) {
+      if ('error' in file) {
+        result.failed.push({ name: file.name, error: file.error });
+        continue;
+      }
+      try {
+        fresh.push(parseRun(file.name, file.text));
+      } catch (e) {
+        result.failed.push({ name: file.name, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    await db.runs.bulkPut(fresh);
+    result.added += fresh.length;
+  }
   return result;
 }
 
 /** Import from a FileList (folder picker / <input webkitdirectory>). */
 export function importFiles(files: Iterable<File>): Promise<ImportResult> {
-  return importSources([...files].map((f) => ({ name: f.name, read: () => f.text() })));
+  const byName = new Map([...files].map((f) => [baseName(f.name), f]));
+  return importByName([...byName.keys()], (names) =>
+    Promise.all(names.map(async (name) => ({ name, text: await byName.get(name)!.text() }))),
+  );
 }
 
 // ---- File System Access API (Chrome / Edge) --------------------------------
@@ -76,11 +91,11 @@ async function ensurePermission(handle: FileSystemDirectoryHandle): Promise<bool
 /** Rescan a remembered folder. Only files not yet imported are read. */
 export async function syncDirectory(handle: FileSystemDirectoryHandle): Promise<ImportResult> {
   if (!(await ensurePermission(handle))) throw new Error('Permission to read the folder was denied.');
-  const sources: Source[] = [];
+  const files = new Map<string, FileSystemFileHandle>();
   for await (const entry of handle.values()) {
-    if (entry.kind !== 'file') continue;
-    const fileHandle = entry as FileSystemFileHandle;
-    sources.push({ name: entry.name, read: async () => (await fileHandle.getFile()).text() });
+    if (entry.kind === 'file') files.set(entry.name, entry as FileSystemFileHandle);
   }
-  return importSources(sources);
+  return importByName([...files.keys()], (names) =>
+    Promise.all(names.map(async (name) => ({ name, text: await (await files.get(name)!.getFile()).text() }))),
+  );
 }

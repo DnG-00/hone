@@ -9,12 +9,12 @@ import {
   type ImportResult,
 } from '../lib/importer';
 
-type Status = { kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; result: ImportResult } | { kind: 'error'; message: string };
+export type Status = { kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; result: ImportResult } | { kind: 'error'; message: string };
 
-const btn =
+export const btn =
   'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50';
-const primary = `${btn} bg-accent text-white hover:brightness-110`;
-const secondary = `${btn} border border-line bg-surface text-ink hover:bg-surface-2`;
+export const primary = `${btn} bg-accent text-white hover:brightness-110`;
+export const secondary = `${btn} border border-line bg-surface text-ink hover:bg-surface-2`;
 
 export function ImportBar() {
   const [dir, setDir] = useState<FileSystemDirectoryHandle>();
@@ -96,7 +96,7 @@ export function ImportBar() {
   );
 }
 
-function StatusText({ status }: { status: Status }) {
+export function StatusText({ status }: { status: Status }) {
   if (status.kind === 'error') return <span className="text-sm text-bad">{status.message}</span>;
   if (status.kind !== 'done') return null;
   const { added, skipped, failed } = status.result;
