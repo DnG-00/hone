@@ -76,18 +76,20 @@ category, one score threshold per rank, and your personal best ranked against th
 
 ## Analysis
 
-The **Analysis** page rates you against a benchmark's rank thresholds:
+The **Analysis** page rates you with the selected benchmark's **own method** (the same rules as
+"Current rank" on the Benchmarks page):
 
-- Each scenario is placed on the rank ladder: reaching the first rank = 1, the top rank = number of
-  ranks, with progress towards the next rank in between (below the first rank: the fraction of
-  its threshold).
-- A subcategory counts its best scenario; categories and the overall rating average their
-  subcategories, with unplayed ones counting as 0.
-- Shows a skill radar (one axis per subcategory), category ratings, and the three weakest areas
-  with what to play next. Defaults to the benchmark tab you've played most.
+- **Energy benchmarks** (the sheet lists energy per rank, e.g. Voltaic): each subcategory is your
+  best energy in it; categories and your overall energy are the harmonic mean of their
+  subcategories (Strafe doesn't count); your rank is the highest whose energy you meet.
+- **Other benchmarks** (e.g. Viscose): each subcategory is the best rank you've reached in it;
+  categories and your current rank are the lowest rank across their subcategories.
+- Either way a rank needs a score in every counted subcategory.
+- Shows your current rank, strongest and weakest category, a skill radar (one axis per counted
+  subcategory, rings in the sheet's rank colours), a category breakdown, and the three weakest
+  subcategories with what to play next. Defaults to the benchmark tab you've played most.
 
-This is a generic rating; benchmarks with their own scoring (e.g. Voltaic energy, or Strafe
-scenarios that don't count) may rank you differently.
+The Train page's focus blocks and the AI coach's summary use the same method.
 
 Also on the Analysis page, and elsewhere:
 

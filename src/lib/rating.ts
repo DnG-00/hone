@@ -1,42 +1,80 @@
-// Skill ratings on a benchmark's rank ladder.
+// Benchmark ratings, computed with each benchmark's own method.
 //
-// A scenario's value is its position on the ladder: reaching rank i (0-based)
-// gives i + 1, plus the progress towards the next rank. Below the first rank
-// it is the fraction of the first threshold. The top rank gives ranks.length.
+// - "energy" (sheets that list energy per rank, e.g. Voltaic): a score earns
+//   the energy of the rank it reaches plus progress towards the next rank;
+//   only the best score per subcategory counts; scores are combined with the
+//   harmonic mean (overall excludes subcategories that don't count, e.g.
+//   Strafe); the rank is the highest whose energy is met.
+// - "lowest" (sheets without energy, e.g. Viscose): a subcategory is the best
+//   rank reached in it; scores are combined by taking the lowest.
+// Either way a rank needs a score in every counted subcategory.
+//
+// For display (radar, bars) every result is also placed on the rank ladder:
+// reaching rank i (0-based) = i + 1 plus progress to the next; the top rank = ranks.length.
 import { rankStatus, scenarioKey, type Benchmark } from './benchmark';
+
+export type RatingMethod = 'energy' | 'lowest';
 
 export interface ScenarioRating {
   name: string;
   pb: number | null;
+  /** Position on the rank ladder (0 when not played). */
   value: number;
+  /** Energy (energy method only). */
+  energy?: number;
 }
 
 export interface SubcategoryRating {
   category: string;
   subcategory: string;
-  /** Best scenario value in the subcategory (0 when none are played). */
+  /** Ladder position of the subcategory's best scenario (0 when none are played). */
   value: number;
-  /** The scenario that gives `value`, if any were played. */
+  /** Best energy in the subcategory (energy method only). */
+  energy?: number;
   best: ScenarioRating | null;
   scenarios: ScenarioRating[];
   played: number;
+  /** Whether it counts toward the rank (Voltaic: Strafe doesn't). */
+  counted: boolean;
 }
 
 export interface CategoryRating {
   category: string;
-  /** Mean of the category's subcategory values. */
+  /** Ladder position of the combined counted subcategories. */
   value: number;
+  energy?: number;
   subcategories: SubcategoryRating[];
 }
 
+export interface CurrentRank {
+  method: RatingMethod;
+  /** Index into `ranks`, or -1 when unranked. */
+  rank: number;
+  /** Counted subcategories with no score yet. */
+  missing: string[];
+  /** Overall energy (energy method). */
+  energy?: number;
+  /** Lowest method: counted subcategories still below the next rank. */
+  belowNext?: number;
+}
+
 export interface BenchmarkRating {
+  method: RatingMethod;
   categories: CategoryRating[];
+  /** Counted and non-counted subcategories, in sheet order. */
   subcategories: SubcategoryRating[];
-  /** Mean over all subcategories; unplayed ones count as 0. */
+  /** Overall ladder position (0 while any counted subcategory is unplayed). */
   overall: number;
+  current: CurrentRank;
   played: number;
   total: number;
 }
+
+/** Subcategories that don't count toward rank on energy benchmarks (Voltaic: Strafe). */
+const NOT_COUNTED = /strafe/i;
+
+export const ratingMethod = (b: Benchmark): RatingMethod =>
+  b.rankPoints && b.rankPoints.some((p) => p !== null) ? 'energy' : 'lowest';
 
 export function scenarioValue(pb: number | null, thresholds: (number | null)[]): number {
   if (pb === null) return 0;
@@ -44,50 +82,131 @@ export function scenarioValue(pb: number | null, thresholds: (number | null)[]):
   return st.rank + 1 + (st.toNext === null ? 0 : st.progress);
 }
 
-const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
-
 /**
- * Rate a benchmark tab from the player's personal bests.
- * `bests` maps `scenarioKey(name)` to the best score.
+ * Energy of one score: the points of the highest rank reached plus the
+ * progress towards the next rank's points; capped at the top rank. Below the
+ * first rank, energy rises linearly from 0 to the first rank's points.
  */
+export function scenarioEnergy(pb: number, thresholds: (number | null)[], points: (number | null)[]): number {
+  const st = rankStatus(pb, thresholds);
+  const pts = points.map((p) => p ?? 0);
+  if (st.rank < 0) {
+    const first = thresholds.find((t): t is number => t !== null) ?? 1;
+    return Math.max(0, Math.min(1, pb / first)) * pts[0];
+  }
+  if (st.toNext === null) return pts[pts.length - 1];
+  const next = pts[st.rank + 1] ?? pts[st.rank];
+  return pts[st.rank] + st.progress * (next - pts[st.rank]);
+}
+
+/** Place an energy value on the rank ladder (rank i reached at points[i]). */
+export function energyToLadder(energy: number, points: (number | null)[]): number {
+  const pts = points.map((p) => p ?? 0);
+  if (!pts.length || energy <= 0) return 0;
+  if (energy < pts[0]) return energy / pts[0];
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (energy < pts[i + 1]) return i + 1 + (energy - pts[i]) / (pts[i + 1] - pts[i]);
+  }
+  return pts.length;
+}
+
+export const harmonicMean = (xs: number[]) =>
+  xs.length && xs.every((x) => x > 0) ? xs.length / xs.reduce((a, x) => a + 1 / x, 0) : 0;
+
+/** Rate a benchmark tab from personal bests (`bests`: scenarioKey -> best score). */
 export function rateBenchmark(b: Benchmark, bests: Map<string, number>): BenchmarkRating {
+  const method = ratingMethod(b);
+  const points = b.rankPoints ?? [];
   const subs = new Map<string, SubcategoryRating>();
   for (const s of b.scenarios) {
     const key = `${s.category}\u0000${s.subcategory}`;
     let sub = subs.get(key);
     if (!sub) {
-      sub = { category: s.category, subcategory: s.subcategory, value: 0, best: null, scenarios: [], played: 0 };
+      sub = {
+        category: s.category,
+        subcategory: s.subcategory,
+        value: 0,
+        best: null,
+        scenarios: [],
+        played: 0,
+        counted: !(method === 'energy' && NOT_COUNTED.test(s.subcategory)),
+      };
       subs.set(key, sub);
     }
     const pb = bests.get(scenarioKey(s.name)) ?? null;
-    const rating = { name: s.name, pb, value: scenarioValue(pb, s.thresholds) };
+    const rating: ScenarioRating = { name: s.name, pb, value: scenarioValue(pb, s.thresholds) };
+    if (method === 'energy') rating.energy = pb === null ? 0 : scenarioEnergy(pb, s.thresholds, points);
     sub.scenarios.push(rating);
     if (pb !== null) {
       sub.played++;
-      if (!sub.best || rating.value > sub.best.value) sub.best = rating;
+      const better = method === 'energy' ? (rating.energy ?? 0) > (sub.best?.energy ?? -1) : rating.value > (sub.best?.value ?? -1);
+      if (!sub.best || better) sub.best = rating;
     }
   }
-  for (const sub of subs.values()) sub.value = sub.best?.value ?? 0;
-
   const subcategories = [...subs.values()];
+  for (const sub of subcategories) {
+    if (method === 'energy') {
+      sub.energy = sub.best?.energy ?? 0;
+      sub.value = energyToLadder(sub.energy, points);
+    } else {
+      sub.value = sub.best?.value ?? 0;
+    }
+  }
+
+  // Combine with the benchmark's own rule: harmonic mean of energy, or the lowest rank.
+  const combine = (list: SubcategoryRating[]): { value: number; energy?: number } => {
+    const counted = list.filter((x) => x.counted);
+    if (!counted.length) return { value: 0 };
+    if (method === 'energy') {
+      const energy = counted.some((x) => !x.played) ? 0 : harmonicMean(counted.map((x) => x.energy ?? 0));
+      return { value: energyToLadder(energy, points), energy };
+    }
+    return { value: Math.min(...counted.map((x) => (x.played ? x.value : 0))) };
+  };
+
   const categories: CategoryRating[] = [];
   for (const sub of subcategories) {
     let cat = categories.find((c) => c.category === sub.category);
     if (!cat) categories.push((cat = { category: sub.category, value: 0, subcategories: [] }));
     cat.subcategories.push(sub);
   }
-  for (const cat of categories) cat.value = mean(cat.subcategories.map((s) => s.value));
+  for (const cat of categories) Object.assign(cat, combine(cat.subcategories));
+
+  const counted = subcategories.filter((x) => x.counted);
+  const missing = counted.filter((x) => !x.played).map((x) => x.subcategory || x.category);
+  const overall = combine(subcategories);
+  let rank = -1;
+  if (!missing.length) {
+    if (method === 'energy') {
+      points.forEach((p, i) => {
+        if (p !== null && (overall.energy ?? 0) >= p) rank = i;
+      });
+    } else {
+      rank = valueRank(overall.value, b.ranks.length).rank;
+    }
+  }
+  const current: CurrentRank = { method, rank, missing };
+  if (method === 'energy') current.energy = overall.energy ?? 0;
+  else if (!missing.length) {
+    const subRanks = counted.map((x) => valueRank(x.value, b.ranks.length).rank);
+    current.belowNext = rank < b.ranks.length - 1 ? subRanks.filter((r) => r <= rank).length : 0;
+  }
 
   return {
+    method,
     categories,
     subcategories,
-    overall: mean(subcategories.map((s) => s.value)),
+    overall: overall.value,
+    current,
     played: b.scenarios.filter((s) => bests.has(scenarioKey(s.name))).length,
     total: b.scenarios.length,
   };
 }
 
-/** The rank a rating value falls in (-1 below the first rank) and the progress within it. */
+/** Current rank by the benchmark's own rules. */
+export const currentRank = (b: Benchmark, bests: Map<string, number>): CurrentRank => rateBenchmark(b, bests).current;
+
+/** The rank a ladder value falls in (-1 below the first rank) and the progress within it. */
 export function valueRank(value: number, rankCount: number): { rank: number; progress: number } {
   if (value >= rankCount) return { rank: rankCount - 1, progress: 1 };
   const rank = Math.floor(value) - 1;
@@ -110,76 +229,3 @@ export function mostPlayedBenchmark<T extends Benchmark>(benchmarks: T[], bests:
   return [...benchmarks].sort((a, b) => played(b) - played(a))[0];
 }
 
-// ---- Current rank (benchmark rules) --------------------------------------------
-
-export interface CurrentRank {
-  /**
-   * `energy`: the sheet lists energy per rank (Voltaic) - overall energy is the
-   * harmonic mean of the best energy per subcategory.
-   * `lowest`: no energy values (Viscose) - the lowest rank reached across subcategories.
-   */
-  method: 'energy' | 'lowest';
-  /** Index into `ranks`, or -1 when unranked. */
-  rank: number;
-  /** Counted subcategories with no score yet (a rank needs one in each). */
-  missing: string[];
-  /** Overall energy (energy method only). */
-  energy?: number;
-  /** For the lowest-rank method: counted subcategories still below the next rank. */
-  belowNext?: number;
-}
-
-/** Subcategories that don't count toward rank (Voltaic: Strafe). */
-const NOT_COUNTED = /strafe/i;
-
-/**
- * Energy of one score: the points of the highest rank reached plus the
- * progress towards the next rank's points; capped at the top rank. Below the
- * first rank, energy rises linearly from 0 to the first rank's points.
- */
-export function scenarioEnergy(pb: number, thresholds: (number | null)[], points: (number | null)[]): number {
-  const st = rankStatus(pb, thresholds);
-  const pts = points.map((p) => p ?? 0);
-  if (st.rank < 0) {
-    const first = thresholds.find((t): t is number => t !== null) ?? 1;
-    return Math.max(0, Math.min(1, pb / first)) * pts[0];
-  }
-  if (st.toNext === null) return pts[pts.length - 1];
-  const next = pts[st.rank + 1] ?? pts[st.rank];
-  return pts[st.rank] + st.progress * (next - pts[st.rank]);
-}
-
-const harmonicMean = (xs: number[]) => (xs.length && xs.every((x) => x > 0) ? xs.length / xs.reduce((a, x) => a + 1 / x, 0) : 0);
-
-export function currentRank(b: Benchmark, bests: Map<string, number>): CurrentRank {
-  const subs = new Map<string, (typeof b.scenarios)[number][]>();
-  for (const s of b.scenarios) {
-    const key = `${s.category} › ${s.subcategory}`;
-    subs.set(key, [...(subs.get(key) ?? []), s]);
-  }
-  const energyMethod = !!b.rankPoints && b.rankPoints.some((p) => p !== null);
-  const counted = [...subs].filter(([, list]) => !(energyMethod && NOT_COUNTED.test(list[0].subcategory)));
-  const label = (key: string, list: (typeof b.scenarios)[number][]) => list[0].subcategory || key;
-  const missing = counted.filter(([, list]) => !list.some((s) => bests.has(scenarioKey(s.name)))).map(([k, l]) => label(k, l));
-
-  if (energyMethod) {
-    const points = b.rankPoints!;
-    const energies = counted.map(([, list]) =>
-      Math.max(0, ...list.map((s) => (bests.has(scenarioKey(s.name)) ? scenarioEnergy(bests.get(scenarioKey(s.name))!, s.thresholds, points) : 0))),
-    );
-    const energy = missing.length ? 0 : harmonicMean(energies);
-    let rank = -1;
-    points.forEach((p, i) => {
-      if (p !== null && energy >= p) rank = i;
-    });
-    return { method: 'energy', rank: missing.length ? -1 : rank, missing, energy };
-  }
-
-  // Lowest rank reached across subcategories.
-  const bestRanks = counted.map(([, list]) =>
-    Math.max(-1, ...list.map((s) => (bests.has(scenarioKey(s.name)) ? rankStatus(bests.get(scenarioKey(s.name))!, s.thresholds).rank : -1))),
-  );
-  const rank = missing.length ? -1 : Math.min(...bestRanks);
-  const belowNext = bestRanks.filter((r) => r <= rank).length;
-  return { method: 'lowest', rank, missing, belowNext: rank < b.ranks.length - 1 ? belowNext : 0 };
-}

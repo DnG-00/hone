@@ -1,0 +1,36 @@
+import type { Benchmark } from '../lib/benchmark';
+import type { CurrentRank } from '../lib/rating';
+import { RankLabel } from './RankLabel';
+
+/** The benchmark's own rank rule applied to your PBs (see `currentRank`). */
+export function CurrentRankTile({ current: c, b, label = 'Current rank' }: { current: CurrentRank; b: Benchmark; label?: string }) {
+  const next = c.rank + 1 < b.ranks.length ? c.rank + 1 : null;
+  let detail: string;
+  if (c.missing.length) {
+    detail = `Needs a score in ${c.missing.length === 1 ? '' : 'each of '}${c.missing.slice(0, 3).join(', ')}${c.missing.length > 3 ? ` +${c.missing.length - 3} more` : ''}`;
+  } else if (c.method === 'energy') {
+    const nextPts = next !== null ? b.rankPoints?.[next] : null;
+    detail = `Energy ${Math.floor(c.energy ?? 0)}${nextPts != null ? ` · ${b.ranks[next!]} at ${nextPts}` : ''}`;
+  } else {
+    detail =
+      next === null
+        ? 'Top rank in every subcategory'
+        : `Lowest subcategory · ${c.belowNext} below ${b.ranks[next]}`;
+  }
+  return (
+    <div
+      className="rounded-lg border border-line bg-surface px-4 py-3"
+      title={
+        c.method === 'energy'
+          ? 'Harmonic mean of your best energy per subcategory (Strafe excluded), as in Voltaic.'
+          : 'The lowest rank you have reached across all subcategories; a rank needs a score in each.'
+      }
+    >
+      <div className="text-xs uppercase tracking-wide text-ink-3">{label}</div>
+      <div className="mt-1 text-xl font-semibold">
+        {c.rank >= 0 ? <RankLabel name={b.ranks[c.rank]} index={c.rank} ranks={b.ranks} colors={b.rankColors} /> : 'Unranked'}
+      </div>
+      <div className="num mt-0.5 truncate text-xs text-ink-3">{detail}</div>
+    </div>
+  );
+}

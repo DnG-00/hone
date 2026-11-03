@@ -96,7 +96,11 @@ export function generateRoutine(
     const b = opts.benchmark;
     const bests = bestScores(runs);
     const rating = rateBenchmark(b, bests);
-    const weakest = [...rating.subcategories].sort((x, y) => x.value - y.value).slice(0, 3);
+    // Weakest by the benchmark's own method; only subcategories that count toward rank.
+    const weakest = rating.subcategories
+      .filter((x) => x.counted)
+      .sort((x, y) => x.value - y.value)
+      .slice(0, 3);
     for (const sub of weakest) {
       const options = b.scenarios.filter((s) => s.category === sub.category && s.subcategory === sub.subcategory);
       // Played scenario closest (relatively) to its next rank, else an unplayed one.

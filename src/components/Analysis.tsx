@@ -19,6 +19,7 @@ import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { SettingsCard, TrendsCard } from './InsightCards';
 import { rankColor } from '../lib/rankColors';
+import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
 import { Tile } from './ScenarioList';
 
@@ -62,20 +63,27 @@ function AnalysisView({
   bests: Map<string, number>;
 }) {
   const rating = useMemo(() => rateBenchmark(b, bests), [b, bests]);
-  const n = b.ranks.length;
   const sheets = [...groupBy(benchmarks, (x) => x.sheetId)];
 
-  const rated = rating.categories.filter((c) => c.subcategories.some((s) => s.played));
+  // Only subcategories that count toward the rank (Voltaic: not Strafe).
+  const counted = rating.subcategories.filter((x) => x.counted);
+  const countedCats = rating.categories.filter((c) => c.subcategories.some((x) => x.counted));
+  const rated = countedCats.filter((c) => c.subcategories.some((x) => x.counted && x.played));
   const strongest = [...rated].sort((x, y) => y.value - x.value)[0];
-  const weakest = [...rating.categories].sort((x, y) => x.value - y.value)[0];
-  const focus = [...rating.subcategories].sort((x, y) => x.value - y.value).slice(0, 3);
+  const weakest = [...countedCats].sort((x, y) => x.value - y.value)[0];
+  const focus = [...counted].sort((x, y) => x.value - y.value).slice(0, 3);
+  const energy = rating.method === 'energy';
+  const catText = (c: (typeof rating.categories)[number]) =>
+    energy ? `${rankText(c.value, b.ranks)} · ${Math.floor(c.energy ?? 0)} energy` : rankText(c.value, b.ranks);
 
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div>
           <h2 className="text-2xl font-semibold">Skill analysis</h2>
-          <p className="text-sm text-ink-3">Rated against the rank thresholds of the selected benchmark.</p>
+          <p className="text-sm text-ink-3">
+            Rated with {energy ? 'this benchmark’s energy system' : 'this benchmark’s rank rules'}.
+          </p>
         </div>
         <select
           className="ml-auto rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
@@ -99,17 +107,17 @@ function AnalysisView({
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile label="Overall" value={rankText(rating.overall, b.ranks)} sub={`${rating.overall.toFixed(2)} / ${n}`} />
+        <CurrentRankTile current={rating.current} b={b} />
         <Tile label="Played" value={`${rating.played} / ${rating.total}`} sub="scenarios" />
-        <Tile label="Strongest" value={strongest?.category ?? '—'} sub={strongest ? rankText(strongest.value, b.ranks) : undefined} />
-        <Tile label="Weakest" value={weakest?.category ?? '—'} sub={weakest ? rankText(weakest.value, b.ranks) : undefined} />
+        <Tile label="Strongest" value={strongest?.category ?? '—'} sub={strongest ? catText(strongest) : undefined} />
+        <Tile label="Weakest" value={weakest?.category ?? '—'} sub={weakest ? catText(weakest) : undefined} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="rounded-lg border border-line bg-surface p-4 lg:col-span-3">
           <h3 className="text-base font-medium text-ink-2">Skill radar</h3>
-          {rating.subcategories.length >= 3 ? (
-            <SkillRadar subs={rating.subcategories} b={b} />
+          {counted.length >= 3 ? (
+            <SkillRadar subs={counted} b={b} />
           ) : (
             <p className="py-10 text-center text-sm text-ink-3">A radar needs at least three subcategories.</p>
           )}
@@ -122,14 +130,25 @@ function AnalysisView({
               <li key={c.category}>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-base font-semibold">{c.category}</span>
-                  <RatingBadge value={c.value} b={b} />
+                  {c.subcategories.some((x) => x.counted) ? (
+                    <RatingBadge value={c.value} b={b} energy={energy ? c.energy : undefined} />
+                  ) : (
+                    <span className="text-sm text-ink-3">Doesn’t count toward rank</span>
+                  )}
                 </div>
-                <RatingBar value={c.value} b={b} />
+                {c.subcategories.some((x) => x.counted) && <RatingBar value={c.value} b={b} />}
                 <ul className="mt-2 space-y-1">
                   {c.subcategories.map((s) => (
                     <li key={s.subcategory} className="num flex items-center justify-between gap-2 text-sm text-ink-2">
-                      <span>{s.subcategory || '—'}</span>
-                      {s.played ? <RatingBadge value={s.value} b={b} small /> : <span className="text-ink-3">Not played</span>}
+                      <span>
+                        {s.subcategory || '—'}
+                        {!s.counted && <span className="ml-1 text-xs text-ink-3">(not counted)</span>}
+                      </span>
+                      {s.played ? (
+                        <RatingBadge value={s.value} b={b} small energy={energy ? s.energy : undefined} />
+                      ) : (
+                        <span className="text-ink-3">Not played</span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -149,10 +168,9 @@ function AnalysisView({
       </div>
 
       <p className="text-xs text-ink-3">
-        Each scenario is placed on the rank ladder (reaching the first rank = 1, the top rank = {n}, with progress in
-        between). A subcategory counts its best scenario; categories and the overall rating average their
-        subcategories, with unplayed ones as 0. Benchmarks with their own scoring (such as Voltaic energy) may rank you
-        differently.
+        {energy
+          ? 'Energy system (as in Voltaic): each score earns the energy of the rank it reaches plus progress towards the next. Only your best score per subcategory counts. Categories and your overall energy are the harmonic mean of their subcategories (Strafe doesn’t count), and you hold the highest rank whose energy you meet. A rank needs a score in every counted subcategory.'
+          : 'Rank rules: each subcategory is the best rank you’ve reached in it, and categories and your current rank are the lowest rank across their subcategories. A rank needs a score in every subcategory.'}
       </p>
     </section>
   );
@@ -165,13 +183,26 @@ function rankText(value: number, ranks: string[]): string {
   return rank === ranks.length - 1 && progress >= 1 ? ranks[rank] : `${ranks[rank]} +${Math.round(progress * 100)}%`;
 }
 
-function RatingBadge({ value, b, small = false }: { value: number; b: Benchmark; small?: boolean }) {
+function RatingBadge({ value, b, small = false, energy }: { value: number; b: Benchmark; small?: boolean; energy?: number }) {
   const { rank, progress } = valueRank(value, b.ranks.length);
-  if (rank < 0) return <span className="text-sm text-ink-3">{value > 0 ? 'Unranked' : 'Not played'}</span>;
+  if (rank < 0) {
+    return (
+      <span className="num text-sm text-ink-3">
+        {value > 0 ? 'Unranked' : 'Not played'}
+        {energy !== undefined && energy > 0 && ` · ${Math.floor(energy)}`}
+      </span>
+    );
+  }
   return (
     <span className={`num flex items-center gap-1.5 ${small ? 'text-xs' : 'text-sm'}`}>
       <RankLabel name={b.ranks[rank]} index={rank} ranks={b.ranks} colors={b.rankColors} />
-      {progress < 1 && <span className="min-w-9 text-right text-ink-3">+{Math.round(progress * 100)}%</span>}
+      {energy !== undefined ? (
+        <span className="min-w-9 text-right text-ink-3" title="Energy">
+          {Math.floor(energy)}
+        </span>
+      ) : (
+        progress < 1 && <span className="min-w-9 text-right text-ink-3">+{Math.round(progress * 100)}%</span>
+      )}
     </span>
   );
 }
@@ -334,7 +365,10 @@ function RadarTooltip({ active, payload, ranks }: Pick<TooltipContentProps, 'act
     <div className="rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
       <div className="text-ink-3">{sub.category}</div>
       <div className="font-medium text-ink">{sub.subcategory || sub.category}</div>
-      <div className="num mt-1 text-ink-2">{sub.played ? rankText(sub.value, ranks) : 'Not played'}</div>
+      <div className="num mt-1 text-ink-2">
+        {sub.played ? rankText(sub.value, ranks) : 'Not played'}
+        {sub.energy !== undefined && sub.played && ` · ${Math.floor(sub.energy)} energy`}
+      </div>
       {sub.best && (
         <div className="num text-ink-3">
           Best: {sub.best.name} ({fmtScore(sub.best.pb!)})

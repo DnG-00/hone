@@ -54,13 +54,29 @@ describe('rateBenchmark', () => {
     expect(dyn.played).toBe(2);
   });
 
-  it('averages subcategories into categories and overall', () => {
+  it('combines subcategories with the lowest-rank rule when the sheet has no energy', () => {
+    expect(r.method).toBe('lowest');
     expect(r.categories.map((c) => [c.category, c.value])).toEqual([
-      ['Clicking', 1.5], // (2.5 + 0.5) / 2
+      ['Clicking', 0.5], // lowest of Dynamic 2.5 and Static 0.5
       ['Tracking', 0], // nothing played
     ]);
-    expect(r.overall).toBe(1); // (2.5 + 0.5 + 0) / 3
+    expect(r.overall).toBe(0);
+    expect(r.current).toMatchObject({ rank: -1, missing: ['Precise'] });
     expect([r.played, r.total]).toEqual([3, 4]);
+  });
+
+  it('uses energy and the harmonic mean when the sheet lists energy', () => {
+    const v = rateBenchmark({ ...bench, rankPoints: [500, 600, 700] }, bestScores([
+      { scenario: 'Pasu', score: 250 }, // 650 energy
+      { scenario: 'Wall', score: 2500 }, // 650 energy
+      { scenario: 'Smooth', score: 55 }, // 550 energy
+    ]));
+    expect(v.method).toBe('energy');
+    const clicking = v.categories.find((c) => c.category === 'Clicking')!;
+    expect(clicking.energy).toBeCloseTo(650);
+    expect(clicking.value).toBeCloseTo(2.5); // 650 is halfway between B (600) and C (700)
+    expect(v.current.energy).toBeCloseTo(3 / (2 / 650 + 1 / 550));
+    expect(v.current.rank).toBe(1); // ~613 energy -> B
   });
 });
 

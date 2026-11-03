@@ -79,14 +79,31 @@ export function buildCoachContext(runs: Run[], benchmarks: Benchmark[], now = ne
   const b = mostPlayedBenchmark(benchmarks, bests);
   if (b) {
     const rating = rateBenchmark(b, bests);
+    const energy = rating.method === 'energy';
     const rankName = (v: number) => {
       const { rank, progress } = valueRank(v, b.ranks.length);
       return rank < 0 ? (v > 0 ? 'unranked' : 'not played') : `${b.ranks[rank]} +${Math.round(progress * 100)}%`;
     };
+    const withEnergy = (v: number, e?: number) => (energy && e !== undefined ? `${rankName(v)} (${Math.floor(e)} energy)` : rankName(v));
+    const cur = rating.current;
     lines.push('', `Benchmark: ${sheetName(b)} - ${b.title}. Ranks low to high: ${b.ranks.join(', ')}.`);
-    lines.push(`Overall: ${rankName(rating.overall)}; ${rating.played}/${rating.total} benchmark scenarios played.`);
+    lines.push(
+      energy
+        ? `Rank method: energy (rank energy ${b.rankPoints!.map((p, i) => `${b.ranks[i]} ${p}`).join(', ')}); best score per subcategory; overall = harmonic mean of subcategory energy; Strafe doesn't count.`
+        : 'Rank method: a subcategory is the best rank reached in it; the current rank is the lowest rank across subcategories.',
+    );
+    lines.push(
+      `Current rank: ${cur.rank >= 0 ? b.ranks[cur.rank] : 'unranked'}` +
+        (energy ? `, overall energy ${Math.floor(cur.energy ?? 0)}` : '') +
+        (cur.missing.length ? `; needs a score in: ${cur.missing.join(', ')}` : '') +
+        `. ${rating.played}/${rating.total} benchmark scenarios played.`,
+    );
     for (const c of rating.categories) {
-      lines.push(`- ${c.category}: ${rankName(c.value)} (${c.subcategories.map((s) => `${s.subcategory || '-'} ${rankName(s.value)}`).join(', ')})`);
+      lines.push(
+        `- ${c.category}: ${withEnergy(c.value, c.energy)} (${c.subcategories
+          .map((s) => `${s.subcategory || '-'} ${s.played ? withEnergy(s.value, s.energy) : 'not played'}${s.counted ? '' : ' [not counted]'}`)
+          .join(', ')})`,
+      );
     }
     if (benchmarks.length > 1) lines.push(`(${benchmarks.length - 1} other benchmark tabs imported.)`);
   } else {

@@ -16,10 +16,11 @@ import {
 import { db } from '../lib/db';
 import { fmtDate, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
-import { bestScores, currentRank, type CurrentRank } from '../lib/rating';
+import { bestScores, currentRank } from '../lib/rating';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { btn, primary, secondary } from './ImportBar';
+import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
 import { Tile } from './ScenarioList';
 
@@ -478,39 +479,6 @@ function CategoryTable({
           })}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-/** The benchmark's own rank rule applied to your PBs (see `currentRank`). */
-function CurrentRankTile({ current: c, b }: { current: CurrentRank; b: Benchmark }) {
-  const next = c.rank + 1 < b.ranks.length ? c.rank + 1 : null;
-  let detail: string;
-  if (c.missing.length) {
-    detail = `Needs a score in ${c.missing.length === 1 ? '' : 'each of '}${c.missing.slice(0, 3).join(', ')}${c.missing.length > 3 ? ` +${c.missing.length - 3} more` : ''}`;
-  } else if (c.method === 'energy') {
-    const nextPts = next !== null ? b.rankPoints?.[next] : null;
-    detail = `Energy ${Math.floor(c.energy ?? 0)}${nextPts != null ? ` · ${b.ranks[next!]} at ${nextPts}` : ''}`;
-  } else {
-    detail =
-      next === null
-        ? 'Top rank in every subcategory'
-        : `Lowest subcategory · ${c.belowNext} below ${b.ranks[next]}`;
-  }
-  return (
-    <div
-      className="rounded-lg border border-line bg-surface px-4 py-3"
-      title={
-        c.method === 'energy'
-          ? 'Harmonic mean of your best energy per subcategory (Strafe excluded), as in Voltaic.'
-          : 'The lowest rank you have reached across all subcategories; a rank needs a score in each.'
-      }
-    >
-      <div className="text-xs uppercase tracking-wide text-ink-3">Current rank</div>
-      <div className="mt-1 text-xl font-semibold">
-        {c.rank >= 0 ? <RankLabel name={b.ranks[c.rank]} index={c.rank} ranks={b.ranks} colors={b.rankColors} /> : 'Unranked'}
-      </div>
-      <div className="num mt-0.5 truncate text-xs text-ink-3">{detail}</div>
     </div>
   );
 }
