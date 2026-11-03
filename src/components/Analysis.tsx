@@ -19,6 +19,7 @@ import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { SettingsCard, TrendsCard } from './InsightCards';
 import { rankColor } from '../lib/rankColors';
+import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
 import { Tile } from './ScenarioList';
@@ -63,6 +64,7 @@ function AnalysisView({
   bests: Map<string, number>;
 }) {
   const rating = useMemo(() => rateBenchmark(b, bests), [b, bests]);
+  const current = useCurrentRank(b, bests);
   const sheets = [...groupBy(benchmarks, (x) => x.sheetId)];
 
   // Only subcategories that count toward the rank (Voltaic: not Strafe).
@@ -107,7 +109,7 @@ function AnalysisView({
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <CurrentRankTile current={rating.current} b={b} />
+        <CurrentRankTile current={current} b={b} />
         <Tile label="Played" value={`${rating.played} / ${rating.total}`} sub="scenarios" />
         <Tile label="Strongest" value={strongest?.category ?? '—'} sub={strongest ? catText(strongest) : undefined} />
         <Tile label="Weakest" value={weakest?.category ?? '—'} sub={weakest ? catText(weakest) : undefined} />

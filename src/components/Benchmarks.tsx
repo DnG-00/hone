@@ -16,7 +16,8 @@ import {
 import { db } from '../lib/db';
 import { fmtDate, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
-import { bestScores, currentRank } from '../lib/rating';
+import { bestScores } from '../lib/rating';
+import { useCurrentRank } from '../lib/sheetRank';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { btn, primary, secondary } from './ImportBar';
@@ -305,7 +306,8 @@ function BenchmarkView({
   });
   const played = rows.filter((r) => r.pb !== null).length;
   const ranked = rows.filter((r) => r.rank >= 0).length;
-  const current = useMemo(() => currentRank(b, bestScores(runs)), [b, runs]);
+  const bests = useMemo(() => bestScores(runs), [runs]);
+  const current = useCurrentRank(b, bests);
 
   async function refresh() {
     setBusy(true);

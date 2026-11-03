@@ -66,13 +66,22 @@ category, one score threshold per rank, and your personal best ranked against th
   columns after a gap (e.g. "Viscose") are reference players' scores, not ranks.
 - Sheet scenario names are matched to played ones ignoring case and extra spaces.
 - The sheet must be shared as "Anyone with the link can view".
-- **Current rank** follows the benchmark's own rule:
-  - Sheets that list energy per rank (Voltaic): each score earns the energy of the rank it
-    reaches plus progress towards the next; only the best score per subcategory counts; overall
-    energy is the harmonic mean of those (Strafe excluded); you hold the highest rank whose
-    energy you meet. A rank needs a score in every counted subcategory.
-  - Other sheets (Viscose): the lowest rank reached across all subcategories, which also needs
-    a score in each subcategory.
+- **Current rank is calculated with the sheet's own formulas.** At import Hone also downloads
+  the sheet as .xlsx (which keeps formulas), finds the cells where scores are entered and the
+  cell that shows the rank (plus the overall energy cell, if any), and stores the formulas the
+  rank depends on. Your PBs are written into those score cells and the rank cell is evaluated,
+  so the result matches the sheet, including tags like "Complete", and follows formula
+  changes after a Refresh.
+  - Evaluation uses fast-formula-parser (MIT) plus Hone's additions: `CHOOSE`, `MATCH`,
+    `MIN`/`MAX`, Google's `{0, L3:O3}` array literals, element-wise array comparisons,
+    and `IMPORTRANGE` (fetched from public sheets at import).
+  - Google-only functions arrive in the export as `__xludf.DUMMYFUNCTION("…")` wrappers; the
+    original formula is evaluated when possible, otherwise the sheet's last value is used.
+  - If the layout isn't recognised or a formula can't be evaluated, Hone falls back to its
+    built-in method (energy as in Voltaic, or the lowest rank across subcategories as in
+    Viscose). The Current rank tile says which was used.
+- The per-subcategory breakdown (radar, categories, Focus next, Train) uses the built-in method,
+  since sheets don't consistently calculate it.
 
 ## Analysis
 
@@ -144,6 +153,8 @@ The **Coach** page answers questions about your training with Claude (`claude-op
 | `src/lib/insights.ts` | Trends/plateaus, warm-up, settings periods and changes, correlation |
 | `src/lib/routine.ts` | Training routine generator |
 | `src/lib/coach.ts` | AI coach: stats summary and streaming Claude requests |
+| `src/lib/sheetFormulas.ts` | .xlsx reader, formula evaluation and discovery of score/rank cells |
+| `src/lib/sheetRank.ts` | Current rank from sheet formulas with built-in fallback |
 | `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
 | `src/lib/categories.ts` | Maps played scenarios to benchmark categories |
 | `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |

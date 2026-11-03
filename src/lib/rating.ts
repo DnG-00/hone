@@ -59,6 +59,10 @@ export interface CurrentRank {
   belowNext?: number;
   /** Every scenario (including uncounted ones) reaches the current rank: the sheet's "Complete" tag. */
   complete?: boolean;
+  /** Where rank/energy/complete came from: the sheet's own formulas, or Hone's built-in method. */
+  source?: 'sheet' | 'built-in';
+  /** Why the sheet's formulas weren't used (built-in source only). */
+  sourceNote?: string;
 }
 
 export interface BenchmarkRating {

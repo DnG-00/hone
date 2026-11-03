@@ -4,6 +4,7 @@
 // one threshold column per rank | (blank column) | reference players' scores.
 // Category cells are merged, so blank means "same as the row above".
 import Papa from 'papaparse';
+import type { FormulaModel } from './sheetFormulas';
 
 export interface BenchmarkScenario {
   category: string;
@@ -41,6 +42,12 @@ export interface Benchmark {
    */
   energyFloor?: number;
   energyCap?: number;
+  /** The tab's name in the spreadsheet (needed to find it in the .xlsx export). */
+  tabName?: string;
+  /** The sheet's own rank formulas, read from its .xlsx export at import. */
+  formula?: FormulaModel;
+  /** Why the sheet's formulas couldn't be used, if they couldn't. */
+  formulaError?: string;
   /** Each rank's colours as used in the sheet's header (null if not found). */
   rankColors?: (CellColor | null)[];
   references: string[];
@@ -312,6 +319,49 @@ export function linkEnergyTabs(tabs: Benchmark[]): void {
   });
 }
 
+/** Values of a range in a public sheet, for IMPORTRANGE (numbers parsed, blanks as null). */
+async function fetchRange(url: string, range: string): Promise<(string | number | null)[][]> {
+  const id = /\/d\/([A-Za-z0-9_-]+)/.exec(url)?.[1];
+  if (!id) throw new Error('Not a Google Sheets link');
+  const [sheet, a1] = range.includes('!') ? range.split('!') : ['', range];
+  const q = `${sheetBase(id)}/gviz/tq?tqx=out:csv&headers=0${sheet ? `&sheet=${encodeURIComponent(sheet.replace(/^'|'$/g, ''))}` : ''}&range=${a1}`;
+  const res = await fetch(q);
+  if (!res.ok || !(res.headers.get('content-type') ?? '').includes('csv')) throw new Error('Range not readable');
+  return Papa.parse<string[]>((await res.text()).trim()).data.map((row) =>
+    row.map((c) => (c === '' ? null : parseNumber(c) ?? c)),
+  );
+}
+
+/**
+ * Read the sheet's own formulas from its .xlsx export and attach, per tab, the
+ * cells its rank depends on. Failures are recorded, not thrown: ranks then use
+ * Hone's built-in method for that benchmark.
+ */
+async function attachFormulas(sheetId: string, tabs: Benchmark[]): Promise<void> {
+  try {
+    const { readXlsx, buildFormulaModel } = await import('./sheetFormulas');
+    const res = await fetch(`${sheetBase(sheetId)}/export?format=xlsx`);
+    if (!res.ok) throw new Error(`download failed (${res.status})`);
+    const book = readXlsx(new Uint8Array(await res.arrayBuffer()));
+    for (const t of tabs) {
+      if (!t.tabName) {
+        t.formulaError = 'tab name unknown';
+        continue;
+      }
+      try {
+        const model = await buildFormulaModel(book, t.tabName, t.scenarios.map((s) => s.name), t.ranks, fetchRange);
+        if (model) t.formula = model;
+        else t.formulaError = 'couldn’t find the score column or rank cell';
+      } catch (e) {
+        t.formulaError = e instanceof Error ? e.message : String(e);
+      }
+    }
+  } catch (e) {
+    const msg = `couldn’t read the sheet’s formulas: ${e instanceof Error ? e.message : String(e)}`;
+    for (const t of tabs) t.formulaError = msg;
+  }
+}
+
 /**
  * Import every benchmark tab of a public Google Sheet. When the sheet's tabs
  * can't be listed, only the tab in the URL (or the first tab) is imported.
@@ -369,9 +419,11 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
       rankColors,
       references: tabData.references,
       scenarios: tabData.scenarios,
+      tabName: tab.name || undefined,
     });
   }
   linkEnergyTabs(out);
+  await attachFormulas(sheetId, out);
   if (!out.length && firstError) throw firstError;
   if (!out.length) throw new Error('No benchmark tabs found (looked for a “Scenario” column with rank scores).');
   return out;

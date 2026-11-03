@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Benchmark } from '../lib/benchmark';
-import { buildCoachContext, describeCoachError, streamCoachReply, COACH_MODEL, type CoachMessage } from '../lib/coach';
+import { buildCoachContext, buildCoachContextWithSheetRank, describeCoachError, streamCoachReply, COACH_MODEL, type CoachMessage } from '../lib/coach';
 import { db } from '../lib/db';
 import type { Run } from '../lib/types';
 import { btn, primary, secondary } from './ImportBar';
@@ -122,6 +122,20 @@ function Chat({
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [turns, streaming]);
 
+  // Swap in the summary with the sheet-formula rank before the first question
+  // (the summary stays fixed during a conversation so its cache stays valid).
+  const [contextVersion, setContextVersion] = useState(0);
+  const started = history.length > 0 || streaming !== null;
+  useEffect(() => {
+    if (started) return;
+    let live = true;
+    buildCoachContextWithSheetRank(runs, benchmarks).then((c) => live && setContext(c), () => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runs, benchmarks, contextVersion]);
+
   async function ask(question: string) {
     const q = question.trim();
     if (!q || streaming !== null) return;
@@ -161,6 +175,7 @@ function Chat({
     setHistory([]);
     setTurns([]);
     setContext(buildCoachContext(runs, benchmarks));
+    setContextVersion((v) => v + 1);
   }
 
   function forget() {

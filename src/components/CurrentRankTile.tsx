@@ -22,8 +22,8 @@ export function CurrentRankTile({ current: c, b, label = 'Current rank' }: { cur
       className="rounded-lg border border-line bg-surface px-4 py-3"
       title={
         c.method === 'energy'
-          ? 'As the sheet calculates it: whole-number harmonic mean of your best energy per subcategory (Strafe not counted).'
-          : 'As the sheet calculates it: the lowest rank you have reached across all subcategories.'
+          ? 'Energy system: whole-number harmonic mean of your best energy per subcategory (Strafe not counted).'
+          : 'Rank rules: the lowest rank you have reached across all subcategories.'
       }
     >
       <div className="text-xs uppercase tracking-wide text-ink-3">{label}</div>
@@ -42,6 +42,14 @@ export function CurrentRankTile({ current: c, b, label = 'Current rank' }: { cur
         )}
       </div>
       <div className="num mt-0.5 truncate text-xs text-ink-3">{detail}</div>
+      {c.source && (
+        <div
+          className="mt-1 truncate text-[11px] text-ink-3"
+          title={c.source === 'sheet' ? 'Calculated with the benchmark sheet’s own formulas' : `Hone’s built-in method: ${c.sourceNote ?? ''}`}
+        >
+          {c.source === 'sheet' ? '✓ Sheet’s own formulas' : `Built-in method · ${c.sourceNote ?? ''}`}
+        </div>
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { sheetName, type Benchmark } from './benchmark';
 import { categoryLookup } from './categories';
 import { scenarioTrend, settingsChanges, settingsPeriods, warmup, TREND_LABEL } from './insights';
-import { bestScores, mostPlayedBenchmark, rateBenchmark, valueRank } from './rating';
+import { bestScores, mostPlayedBenchmark, rateBenchmark, valueRank, type CurrentRank } from './rating';
 import { generateRoutine, routineText } from './routine';
 import { groupSessions, summarizeScenarios } from './stats';
 import type { Run } from './types';
@@ -24,7 +24,13 @@ const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
 /** A compact, plain-text summary of everything Hone knows about the player. */
-export function buildCoachContext(runs: Run[], benchmarks: Benchmark[], now = new Date()): string {
+export function buildCoachContext(
+  runs: Run[],
+  benchmarks: Benchmark[],
+  now = new Date(),
+  /** Current rank from the sheet's formulas for the most-played benchmark, if evaluated. */
+  rankOverride?: CurrentRank,
+): string {
   if (!runs.length) return 'The player has not imported any runs yet.';
   const summaries = summarizeScenarios(runs);
   const sessions = groupSessions(runs);
@@ -85,7 +91,7 @@ export function buildCoachContext(runs: Run[], benchmarks: Benchmark[], now = ne
       return rank < 0 ? (v > 0 ? 'unranked' : 'not played') : `${b.ranks[rank]} +${Math.round(progress * 100)}%`;
     };
     const withEnergy = (v: number, e?: number) => (energy && e !== undefined ? `${rankName(v)} (${Math.floor(e)} energy)` : rankName(v));
-    const cur = rating.current;
+    const cur = rankOverride ?? rating.current;
     lines.push('', `Benchmark: ${sheetName(b)} - ${b.title}. Ranks low to high: ${b.ranks.join(', ')}.`);
     lines.push(
       energy
@@ -96,6 +102,8 @@ export function buildCoachContext(runs: Run[], benchmarks: Benchmark[], now = ne
       `Current rank: ${cur.rank >= 0 ? b.ranks[cur.rank] : 'unranked'}` +
         (energy ? `, overall energy ${Math.floor(cur.energy ?? 0)}` : '') +
         (cur.missing.length ? `; needs a score in: ${cur.missing.join(', ')}` : '') +
+        (cur.complete ? ' (Complete)' : '') +
+        (cur.source === 'sheet' ? ' [calculated with the sheet’s own formulas]' : '') +
         `. ${rating.played}/${rating.total} benchmark scenarios played.`,
     );
     for (const c of rating.categories) {
@@ -113,6 +121,14 @@ export function buildCoachContext(runs: Run[], benchmarks: Benchmark[], now = ne
   // Routine
   lines.push('', 'Hone’s suggested 30-minute routine:', routineText(generateRoutine(runs, { minutes: 30, benchmark: b, now })));
   return lines.join('\n');
+}
+
+/** The coach context with the most-played benchmark's rank from the sheet's own formulas. */
+export async function buildCoachContextWithSheetRank(runs: Run[], benchmarks: Benchmark[]): Promise<string> {
+  const b = mostPlayedBenchmark(benchmarks, bestScores(runs));
+  if (!b) return buildCoachContext(runs, benchmarks);
+  const { sheetCurrentRank } = await import('./sheetRank');
+  return buildCoachContext(runs, benchmarks, new Date(), await sheetCurrentRank(b, bestScores(runs)));
 }
 
 export type CoachMessage = Anthropic.Beta.BetaMessageParam;
