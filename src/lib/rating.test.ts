@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Benchmark, BenchmarkScenario } from './benchmark';
-import { bestScores, rateBenchmark, scenarioValue, valueRank } from './rating';
+import { bestScores, currentRank, rateBenchmark, scenarioEnergy, scenarioValue, valueRank } from './rating';
 
 const sc = (category: string, subcategory: string, name: string, thresholds: number[]): BenchmarkScenario => ({
   category,
@@ -69,5 +69,54 @@ describe('valueRank', () => {
     expect(valueRank(0.4, 3)).toEqual({ rank: -1, progress: 0.4 });
     expect(valueRank(2.25, 3)).toEqual({ rank: 1, progress: 0.25 });
     expect(valueRank(3, 3)).toEqual({ rank: 2, progress: 1 });
+  });
+});
+
+describe('scenarioEnergy (Voltaic-style)', () => {
+  const t = [100, 200, 300];
+  const pts = [500, 600, 700];
+  it('interpolates energy between rank thresholds', () => {
+    expect(scenarioEnergy(50, t, pts)).toBe(250); // half of the first threshold
+    expect(scenarioEnergy(100, t, pts)).toBe(500);
+    expect(scenarioEnergy(150, t, pts)).toBe(550);
+    expect(scenarioEnergy(999, t, pts)).toBe(700); // capped at the top rank
+  });
+});
+
+describe('currentRank', () => {
+  const voltaic: Benchmark = {
+    ...bench,
+    ranks: ['Platinum', 'Diamond', 'Jade'],
+    rankPoints: [500, 600, 700],
+    scenarios: [
+      sc('Clicking', 'Dynamic', 'Pasu', [100, 200, 300]),
+      sc('Clicking', 'Static', 'Wall', [100, 200, 300]),
+      sc('Clicking', 'Strafe', 'Arc', [100, 200, 300]),
+    ],
+  };
+
+  it('needs a score in every counted subcategory (Strafe excluded)', () => {
+    const r = currentRank(voltaic, bestScores([{ scenario: 'Pasu', score: 250 }]));
+    expect(r).toMatchObject({ method: 'energy', rank: -1, missing: ['Static'] });
+  });
+
+  it('ranks by the harmonic mean of subcategory energy', () => {
+    // Dynamic 650 energy, Static 550: harmonic mean ~595.8 -> Platinum (needs 600 for Diamond).
+    const r = currentRank(voltaic, bestScores([{ scenario: 'Pasu', score: 250 }, { scenario: 'Wall', score: 150 }]));
+    expect(r.rank).toBe(0);
+    expect(r.energy).toBeCloseTo(2 / (1 / 650 + 1 / 550), 5);
+    // Both at 250 (650 energy each) -> Diamond.
+    expect(currentRank(voltaic, bestScores([{ scenario: 'Pasu', score: 250 }, { scenario: 'Wall', score: 250 }])).rank).toBe(1);
+  });
+
+  it('uses the lowest subcategory rank when there are no energy values', () => {
+    // bench: Dynamic best = Bounce 25 (rank B), Static = Wall 1500 (rank A), Precise = Smooth 65 (rank B)
+    const r = currentRank(bench, bestScores([
+      { scenario: 'Bounce', score: 25 },
+      { scenario: 'Wall', score: 1500 },
+      { scenario: 'Smooth', score: 65 },
+    ]));
+    expect(r).toMatchObject({ method: 'lowest', rank: 0, missing: [], belowNext: 1 });
+    expect(currentRank(bench, bestScores([{ scenario: 'Wall', score: 1500 }])).missing).toEqual(['Dynamic', 'Precise']);
   });
 });

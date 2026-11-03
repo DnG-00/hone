@@ -66,6 +66,13 @@ category, one score threshold per rank, and your personal best ranked against th
   columns after a gap (e.g. "Viscose") are reference players' scores, not ranks.
 - Sheet scenario names are matched to played ones ignoring case and extra spaces.
 - The sheet must be shared as "Anyone with the link can view".
+- **Current rank** follows the benchmark's own rule:
+  - Sheets that list energy per rank (Voltaic): each score earns the energy of the rank it
+    reaches plus progress towards the next; only the best score per subcategory counts; overall
+    energy is the harmonic mean of those (Strafe excluded); you hold the highest rank whose
+    energy you meet. A rank needs a score in every counted subcategory.
+  - Other sheets (Viscose): the lowest rank reached across all subcategories, which also needs
+    a score in each subcategory.
 
 ## Analysis
 

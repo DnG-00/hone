@@ -16,6 +16,7 @@ import {
 import { db } from '../lib/db';
 import { fmtDate, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
+import { bestScores, currentRank, type CurrentRank } from '../lib/rating';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { btn, primary, secondary } from './ImportBar';
@@ -303,7 +304,7 @@ function BenchmarkView({
   });
   const played = rows.filter((r) => r.pb !== null).length;
   const ranked = rows.filter((r) => r.rank >= 0).length;
-  const top = Math.max(-1, ...rows.map((r) => r.rank));
+  const current = useMemo(() => currentRank(b, bestScores(runs)), [b, runs]);
 
   async function refresh() {
     setBusy(true);
@@ -383,7 +384,7 @@ function BenchmarkView({
       <div className="grid grid-cols-3 gap-3">
         <Tile label="Played" value={`${played} / ${rows.length}`} />
         <Tile label="Ranked" value={`${ranked} / ${rows.length}`} />
-        <Tile label="Highest rank" value={top >= 0 ? b.ranks[top] : '—'} />
+        <CurrentRankTile current={current} b={b} />
       </div>
 
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2" aria-label="Ranks">
@@ -477,6 +478,39 @@ function CategoryTable({
           })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** The benchmark's own rank rule applied to your PBs (see `currentRank`). */
+function CurrentRankTile({ current: c, b }: { current: CurrentRank; b: Benchmark }) {
+  const next = c.rank + 1 < b.ranks.length ? c.rank + 1 : null;
+  let detail: string;
+  if (c.missing.length) {
+    detail = `Needs a score in ${c.missing.length === 1 ? '' : 'each of '}${c.missing.slice(0, 3).join(', ')}${c.missing.length > 3 ? ` +${c.missing.length - 3} more` : ''}`;
+  } else if (c.method === 'energy') {
+    const nextPts = next !== null ? b.rankPoints?.[next] : null;
+    detail = `Energy ${Math.floor(c.energy ?? 0)}${nextPts != null ? ` · ${b.ranks[next!]} at ${nextPts}` : ''}`;
+  } else {
+    detail =
+      next === null
+        ? 'Top rank in every subcategory'
+        : `Lowest subcategory · ${c.belowNext} below ${b.ranks[next]}`;
+  }
+  return (
+    <div
+      className="rounded-lg border border-line bg-surface px-4 py-3"
+      title={
+        c.method === 'energy'
+          ? 'Harmonic mean of your best energy per subcategory (Strafe excluded), as in Voltaic.'
+          : 'The lowest rank you have reached across all subcategories; a rank needs a score in each.'
+      }
+    >
+      <div className="text-xs uppercase tracking-wide text-ink-3">Current rank</div>
+      <div className="mt-1 text-xl font-semibold">
+        {c.rank >= 0 ? <RankLabel name={b.ranks[c.rank]} index={c.rank} ranks={b.ranks} colors={b.rankColors} /> : 'Unranked'}
+      </div>
+      <div className="num mt-0.5 truncate text-xs text-ink-3">{detail}</div>
     </div>
   );
 }

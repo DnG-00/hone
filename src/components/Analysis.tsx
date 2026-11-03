@@ -261,76 +261,68 @@ function SkillRadar({ subs, b }: { subs: SubcategoryRating[]; b: Benchmark }) {
   };
 
   return (
-    <ResponsiveContainer width="100%" height={420}>
-      <RadarChart data={data} outerRadius="68%" margin={{ top: 8, right: 48, bottom: 8, left: 48 }}>
-        {/* Rank bands in the sheet's colours, drawn outside-in so each ring keeps its own colour. */}
+    <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+      <div className="min-w-0 flex-1">
+        <ResponsiveContainer width="100%" height={420}>
+          <RadarChart data={data} outerRadius="70%" margin={{ top: 8, right: 40, bottom: 8, left: 40 }}>
+            {/* Rank bands in the sheet's colours, drawn outside-in so each ring keeps its own colour. */}
+            {ranks
+              .map((r, k) => (
+                <Radar
+                  key={r}
+                  dataKey={() => k + 1}
+                  stroke="none"
+                  fill={`color-mix(in srgb, ${rankColor(k, ranks, rankColors).background} 32%, var(--surface))`}
+                  fillOpacity={1}
+                  isAnimationActive={false}
+                  legendType="none"
+                  tooltipType="none"
+                  activeDot={false}
+                />
+              ))
+              .reverse()}
+            <PolarGrid stroke="var(--border)" />
+            <PolarAngleAxis dataKey="axis" tick={{ fill: 'var(--ink-2)', fontSize: 13 }} />
+            <PolarRadiusAxis domain={[0, n]} tickCount={n + 1} angle={90} axisLine={false} tick={false} />
+            <Radar
+              dataKey="value"
+              stroke="var(--ink)"
+              strokeWidth={2}
+              fill="var(--ink)"
+              fillOpacity={0.08}
+              dot={(p) => {
+                const point = p.payload as RadarPoint;
+                const c = colorAt(point.value);
+                return (
+                  <circle
+                    key={p.index}
+                    cx={p.cx}
+                    cy={p.cy}
+                    r={4.5}
+                    fill={c?.background ?? 'var(--surface-2)'}
+                    stroke="var(--ink)"
+                    strokeWidth={1.5}
+                  />
+                );
+              }}
+              activeDot={{ r: 6, stroke: 'var(--surface)', strokeWidth: 2 }}
+              isAnimationActive={false}
+            />
+            <Tooltip content={(p) => <RadarTooltip active={p.active} payload={p.payload} ranks={ranks} />} />
+          </RadarChart>
+        </ResponsiveContainer>
+      </div>
+      {/* Rank legend beside the chart (top rank first), matching the ring colours. */}
+      <ul className="flex flex-wrap justify-center gap-1.5 text-xs sm:flex-col sm:flex-nowrap sm:justify-start" aria-label="Ranks">
         {ranks
           .map((r, k) => (
-            <Radar
-              key={r}
-              dataKey={() => k + 1}
-              stroke="none"
-              fill={`color-mix(in srgb, ${rankColor(k, ranks, rankColors).background} 32%, var(--surface))`}
-              fillOpacity={1}
-              isAnimationActive={false}
-              legendType="none"
-              tooltipType="none"
-              activeDot={false}
-            />
+            <li key={r}>
+              <RankLabel name={r} index={k} ranks={ranks} colors={rankColors} />
+            </li>
           ))
           .reverse()}
-        <PolarGrid stroke="var(--border)" />
-        <PolarAngleAxis dataKey="axis" tick={{ fill: 'var(--ink-2)', fontSize: 13 }} />
-        <PolarRadiusAxis
-          domain={[0, n]}
-          tickCount={n + 1}
-          angle={90}
-          axisLine={false}
-          tick={(p) => {
-            const v = Number(p.payload.value);
-            const x = Number(p.x);
-            const y = Number(p.y);
-            if (v < 1) return <g />;
-            const c = rankColor(v - 1, ranks, rankColors);
-            const name = ranks[v - 1];
-            const w = name.length * 6.4 + 10;
-            return (
-              <g>
-                <rect x={x + 4} y={y - 8} width={w} height={16} rx={3} fill={c.background} />
-                <text x={x + 9} y={y + 4} fontSize={11} fontWeight={500} fill={c.text}>
-                  {name}
-                </text>
-              </g>
-            );
-          }}
-        />
-        <Radar
-          dataKey="value"
-          stroke="var(--ink)"
-          strokeWidth={2}
-          fill="var(--ink)"
-          fillOpacity={0.08}
-          dot={(p) => {
-            const point = p.payload as RadarPoint;
-            const c = colorAt(point.value);
-            return (
-              <circle
-                key={p.index}
-                cx={p.cx}
-                cy={p.cy}
-                r={4.5}
-                fill={c?.background ?? 'var(--surface-2)'}
-                stroke="var(--ink)"
-                strokeWidth={1.5}
-              />
-            );
-          }}
-          activeDot={{ r: 6, stroke: 'var(--surface)', strokeWidth: 2 }}
-          isAnimationActive={false}
-        />
-        <Tooltip content={(p) => <RadarTooltip active={p.active} payload={p.payload} ranks={ranks} />} />
-      </RadarChart>
-    </ResponsiveContainer>
+      </ul>
+    </div>
   );
 }
 
