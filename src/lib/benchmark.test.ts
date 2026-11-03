@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Papa from 'papaparse';
+import type { Benchmark } from './benchmark';
 import { describe, expect, it } from 'vitest';
-import { parseBenchmarkRows, parseCellColors, parseNumber, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
+import { keepLabels, parseBenchmarkRows, parseCellColors, parseNumber, tabNames, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
 
 // Excerpts of the public Viscose benchmark sheet, as returned by Google's gviz CSV export.
 const DIR = join(import.meta.dirname, '__fixtures__', 'benchmarks');
@@ -99,5 +100,50 @@ describe('helpers', () => {
 
   it('matches scenario names loosely', () => {
     expect(scenarioKey('Whisphere  ')).toBe(scenarioKey('whisphere'));
+  });
+});
+
+describe('names', () => {
+  const tab = (id: string, title: string, extra: Partial<Benchmark> = {}): Benchmark => ({
+    id,
+    sheetId: 'sheet',
+    gid: id,
+    title,
+    sheetTitle: 'Viscose Benchmarks Beta',
+    sourceUrl: '',
+    importedAt: new Date(0),
+    ranks: [],
+    references: [],
+    scenarios: [],
+    ...extra,
+  });
+
+  it('drops words shared by every tab title', () => {
+    const tabs = [tab('1', 'Viscose Easier Scenarios'), tab('2', 'Viscose Medium Scenarios'), tab('3', 'Viscose Hard Scenarios')];
+    expect([...tabNames(tabs).values()]).toEqual(['Easier', 'Medium', 'Hard']);
+  });
+
+  it('keeps full titles for a single tab or nothing in common', () => {
+    expect([...tabNames([tab('1', 'Viscose Hard Scenarios')]).values()]).toEqual(['Viscose Hard Scenarios']);
+    expect([...tabNames([tab('1', 'Clicking'), tab('2', 'Tracking')]).values()]).toEqual(['Clicking', 'Tracking']);
+  });
+
+  it('never shortens a title to nothing', () => {
+    expect([...tabNames([tab('1', 'Voltaic S5'), tab('2', 'Voltaic S5 Advanced')]).values()]).toEqual(['S5', 'S5 Advanced']);
+  });
+
+  it('prefers the user label', () => {
+    const tabs = [tab('1', 'Viscose Easier Scenarios', { label: 'Warm-up' }), tab('2', 'Viscose Hard Scenarios')];
+    expect([...tabNames(tabs).values()]).toEqual(['Warm-up', 'Hard']);
+  });
+
+  it('keeps renames across a re-import', () => {
+    const existing = [tab('1', 'A', { label: 'Mine', sheetLabel: 'My Viscose' }), tab('2', 'B')];
+    const merged = keepLabels([tab('1', 'A'), tab('2', 'B'), tab('3', 'C')], existing);
+    expect(merged.map((b) => [b.label, b.sheetLabel])).toEqual([
+      ['Mine', 'My Viscose'],
+      [undefined, 'My Viscose'],
+      [undefined, 'My Viscose'],
+    ]);
   });
 });

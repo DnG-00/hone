@@ -24,6 +24,10 @@ export interface Benchmark {
   title: string;
   /** Spreadsheet title, e.g. "Viscose Benchmarks Beta". */
   sheetTitle: string;
+  /** User's name for the whole spreadsheet (shared by all its tabs). */
+  sheetLabel?: string;
+  /** User's name for this tab. */
+  label?: string;
   sourceUrl: string;
   importedAt: Date;
   ranks: string[];
@@ -131,6 +135,42 @@ function decodeBasicEntities(s: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&nbsp;/g, ' ');
+}
+
+// ---- Names -------------------------------------------------------------------
+
+/** The spreadsheet's display name: the user's rename, else its title. */
+export const sheetName = (b: Benchmark) => b.sheetLabel || b.sheetTitle;
+
+/**
+ * Display names for the tabs of one spreadsheet. Words shared by the start or
+ * end of every tab title are dropped ("Viscose Easier Scenarios", "Viscose Hard
+ * Scenarios" -> "Easier", "Hard"); a user's rename always wins.
+ */
+export function tabNames(tabs: Benchmark[]): Map<string, string> {
+  const words = tabs.map((t) => t.title.split(/\s+/).filter(Boolean));
+  let head = 0;
+  let tail = 0;
+  if (tabs.length > 1) {
+    const min = Math.min(...words.map((w) => w.length));
+    const same = (pick: (w: string[]) => string) => words.every((w) => pick(w).toLowerCase() === pick(words[0]).toLowerCase());
+    while (head < min - 1 && same((w) => w[head])) head++;
+    while (tail < min - 1 - head && same((w) => w[w.length - 1 - tail])) tail++;
+  }
+  return new Map(
+    tabs.map((t, i) => [t.id, t.label || words[i].slice(head, words[i].length - tail).join(' ') || t.title]),
+  );
+}
+
+/** Keep the user's renames when a re-import replaces stored benchmarks. */
+export function keepLabels(imported: Benchmark[], existing: Benchmark[]): Benchmark[] {
+  const byId = new Map(existing.map((b) => [b.id, b]));
+  const sheetLabels = new Map(existing.filter((b) => b.sheetLabel).map((b) => [b.sheetId, b.sheetLabel]));
+  return imported.map((b) => ({
+    ...b,
+    sheetLabel: sheetLabels.get(b.sheetId) ?? b.sheetLabel,
+    label: byId.get(b.id)?.label ?? b.label,
+  }));
 }
 
 // ---- Ranking -----------------------------------------------------------------

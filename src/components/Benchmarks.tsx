@@ -1,8 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   fetchBenchmarks,
+  keepLabels,
   parseSheetUrl,
+  sheetName,
+  tabNames,
   rankStatus,
   scenarioKey,
   type Benchmark,
@@ -51,29 +54,120 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
   const selected = benchmarks.find((b) => b.id === selectedId) ?? benchmarks[0];
   if (!selected) return <ImportCard />;
 
+  // One tab per imported spreadsheet; its sheets become sub-tabs.
+  const sheets = [...groupBy(benchmarks, (b) => b.sheetId)];
+  const tabs = sheets.find(([id]) => id === selected.sheetId)![1];
+  const names = tabNames(tabs);
+
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        {[...groupBy(benchmarks, (b) => b.sheetTitle)].map(([sheet, tabs]) => (
-          <div key={sheet} className="flex flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-0.5">
-            {tabs.map((b) => (
-              <a
-                key={b.id}
-                href={href({ page: 'benchmarks', id: b.id })}
-                className={`rounded px-2.5 py-1 text-sm ${b.id === selected.id ? 'bg-surface-2 font-medium text-ink' : 'text-ink-3 hover:text-ink'}`}
-              >
-                {b.title}
-              </a>
-            ))}
-          </div>
-        ))}
+        <nav className="flex flex-wrap gap-1 rounded-md border border-line bg-surface p-0.5" aria-label="Benchmarks">
+          {sheets.map(([id, group]) => (
+            <a
+              key={id}
+              href={href({ page: 'benchmarks', id: group[0].id })}
+              aria-current={id === selected.sheetId ? 'page' : undefined}
+              className={`rounded px-3 py-1 text-sm ${id === selected.sheetId ? 'bg-surface-2 font-medium text-ink' : 'text-ink-3 hover:text-ink'}`}
+            >
+              {sheetName(group[0])}
+            </a>
+          ))}
+        </nav>
         <button className={`${btn} ml-auto text-ink-3 hover:text-ink`} onClick={() => setAdding(!adding)}>
           {adding ? 'Cancel' : '+ Add benchmark'}
         </button>
       </div>
       {adding && <ImportForm onDone={() => setAdding(false)} />}
-      <BenchmarkView benchmark={selected} runs={runs} />
+      <BenchmarkView benchmark={selected} tabs={tabs} tabNames={names} runs={runs} />
     </section>
+  );
+}
+
+/** Store freshly imported tabs, keeping the user's renames. */
+async function storeBenchmarks(imported: Benchmark[]) {
+  const existing = await db.benchmarks.where('sheetId').equals(imported[0].sheetId).toArray();
+  await db.benchmarks.bulkPut(keepLabels(imported, existing));
+}
+
+async function renameSheet(sheetId: string, name: string) {
+  await db.benchmarks.where('sheetId').equals(sheetId).modify({ sheetLabel: name || undefined });
+}
+
+async function renameTab(id: string, name: string) {
+  await db.benchmarks.update(id, { label: name || undefined });
+}
+
+/**
+ * Text that turns into an input when "Rename" is clicked. Enter saves,
+ * Escape cancels; saving an empty name restores the original.
+ */
+function EditableName({
+  value,
+  original,
+  onSave,
+  className,
+  buttonLabel = 'Rename',
+  showValue = true,
+}: {
+  value: string;
+  original: string;
+  onSave: (name: string) => Promise<void>;
+  className?: string;
+  buttonLabel?: string;
+  /** Show only the button until editing (when the name is visible elsewhere). */
+  showValue?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  async function save() {
+    const name = input.current?.value.trim() ?? '';
+    await onSave(name === original ? '' : name);
+    setEditing(false);
+  }
+
+  if (!editing) {
+    return (
+      <span className="group inline-flex items-baseline gap-2">
+        {showValue && <span className={className}>{value}</span>}
+        <button
+          className="text-xs font-normal text-ink-3 hover:text-ink"
+          onClick={() => setEditing(true)}
+          title={value !== original ? `Original name: ${original}` : undefined}
+        >
+          {buttonLabel}
+        </button>
+      </span>
+    );
+  }
+
+  return (
+    <form
+      className="inline-flex flex-wrap items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <input
+        ref={input}
+        defaultValue={value}
+        autoFocus
+        aria-label={buttonLabel}
+        onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+        className="min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-base outline-none focus:border-accent"
+      />
+      <button className={primary}>Save</button>
+      <button type="button" className={`${btn} text-ink-3 hover:text-ink`} onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+      {value !== original && (
+        <button type="button" className={`${btn} text-ink-3 hover:text-ink`} onClick={() => onSave('').then(() => setEditing(false))}>
+          Reset to “{original}”
+        </button>
+      )}
+    </form>
   );
 }
 
@@ -101,7 +195,7 @@ function ImportForm({ onDone }: { onDone?: () => void }) {
     setState({ busy: true });
     try {
       const imported = await fetchBenchmarks(url.trim());
-      await db.benchmarks.bulkPut(imported);
+      await storeBenchmarks(imported);
       setUrl('');
       setState({ busy: false });
       // Open the tab the link pointed at, if it was imported.
@@ -145,7 +239,17 @@ interface Row {
   toNext: number | null;
 }
 
-function BenchmarkView({ benchmark: b, runs }: { benchmark: Benchmark; runs: Run[] }) {
+function BenchmarkView({
+  benchmark: b,
+  tabs,
+  tabNames: names,
+  runs,
+}: {
+  benchmark: Benchmark;
+  tabs: Benchmark[];
+  tabNames: Map<string, string>;
+  runs: Run[];
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -173,7 +277,7 @@ function BenchmarkView({ benchmark: b, runs }: { benchmark: Benchmark; runs: Run
     setBusy(true);
     setError(undefined);
     try {
-      await db.benchmarks.bulkPut(await fetchBenchmarks(b.sourceUrl));
+      await storeBenchmarks(await fetchBenchmarks(b.sourceUrl));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -182,7 +286,7 @@ function BenchmarkView({ benchmark: b, runs }: { benchmark: Benchmark; runs: Run
   }
 
   async function remove() {
-    if (!confirm(`Remove all tabs of “${b.sheetTitle}”?`)) return;
+    if (!confirm(`Remove “${sheetName(b)}” and all its tabs?`)) return;
     await db.benchmarks.where('sheetId').equals(b.sheetId).delete();
     location.hash = href({ page: 'benchmarks' });
   }
@@ -190,10 +294,17 @@ function BenchmarkView({ benchmark: b, runs }: { benchmark: Benchmark; runs: Run
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <div>
-          <h2 className="text-2xl font-semibold">{b.title}</h2>
+        <div className="min-w-0">
+          <h2 className="text-2xl font-semibold">
+            <EditableName
+              key={b.sheetId}
+              value={sheetName(b)}
+              original={b.sheetTitle}
+              onSave={(name) => renameSheet(b.sheetId, name)}
+            />
+          </h2>
           <p className="text-sm text-ink-3">
-            {b.sheetTitle} · imported {fmtDate(b.importedAt)}
+            {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'} · imported {fmtDate(b.importedAt)}
           </p>
         </div>
         <div className="ml-auto flex gap-2">
@@ -209,6 +320,33 @@ function BenchmarkView({ benchmark: b, runs }: { benchmark: Benchmark; runs: Run
         </div>
       </div>
       {error && <p className="text-sm text-bad">{error}</p>}
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line">
+        {tabs.length > 1 && (
+          <nav className="-mb-px flex flex-wrap" aria-label="Benchmark tabs">
+            {tabs.map((t) => (
+              <a
+                key={t.id}
+                href={href({ page: 'benchmarks', id: t.id })}
+                aria-current={t.id === b.id ? 'page' : undefined}
+                className={`border-b-2 px-3 py-2 text-sm ${t.id === b.id ? 'border-accent font-medium text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}
+              >
+                {names.get(t.id)}
+              </a>
+            ))}
+          </nav>
+        )}
+        <span className="ml-auto pb-2 text-sm">
+          <EditableName
+            key={b.id}
+            value={names.get(b.id) ?? b.title}
+            original={tabNames(tabs.map((t) => (t.id === b.id ? { ...t, label: undefined } : t))).get(b.id) ?? b.title}
+            onSave={(name) => renameTab(b.id, name)}
+            buttonLabel="Rename tab"
+            showValue={tabs.length === 1}
+          />
+        </span>
+      </div>
 
       <div className="grid grid-cols-3 gap-3">
         <Tile label="Played" value={`${played} / ${rows.length}`} />
