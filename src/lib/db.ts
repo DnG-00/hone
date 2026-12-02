@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import type { AimRecording } from './aim/store';
 import type { Benchmark } from './benchmark';
 import type { Run } from './types';
 
@@ -11,6 +12,7 @@ export const db = new Dexie('hone') as Dexie & {
   runs: EntityTable<Run, 'id'>;
   meta: EntityTable<Meta, 'key'>;
   benchmarks: EntityTable<Benchmark, 'id'>;
+  aimRecordings: EntityTable<AimRecording, 'id'>;
 };
 
 db.version(1).stores({
@@ -19,6 +21,9 @@ db.version(1).stores({
 });
 db.version(2).stores({
   benchmarks: 'id, sheetId',
+});
+db.version(3).stores({
+  aimRecordings: 'id, game, startedAt, runId',
 });
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
