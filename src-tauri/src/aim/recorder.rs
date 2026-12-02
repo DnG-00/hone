@@ -26,6 +26,7 @@ pub struct Click {
 
 /// What the frontend receives when it drains the buffer.
 #[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Batch {
     pub frames: Vec<Frame>,
     pub clicks: Vec<Click>,
