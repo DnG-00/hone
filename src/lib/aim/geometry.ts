@@ -43,8 +43,9 @@ function median(xs: number[]): number {
 /**
  * Estimate screen pixels per mouse count from the recording itself: when the
  * mouse moves, targets near the crosshair shift the opposite way. Median of
- * the per-frame ratios, so moving targets and frame timing average out.
- * Returns null without enough movement.
+ * the per-frame ratios, so frame timing averages out. Only frames with two or
+ * more targets count: a lone target you are tracking moves with your mouse,
+ * which would make the estimate far too low. Returns null without enough data.
  */
 export function estimatePxPerCount(frames: readonly AimFrame[], screenW: number): number | null {
   const ratios: number[] = [];
@@ -52,7 +53,7 @@ export function estimatePxPerCount(frames: readonly AimFrame[], screenW: number)
   for (let i = 1; i < frames.length; i++) {
     const f = frames[i];
     const prev = frames[i - 1];
-    if (f.t - prev.t > 100) continue;
+    if (f.t - prev.t > 100 || f.targets.length < 2) continue;
     for (const [d, key] of [
       [f.dx, 'x'],
       [f.dy, 'y'],

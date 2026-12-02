@@ -97,8 +97,35 @@ export function shotPositions(r: Replay, shots: readonly Shot[], start: number) 
   });
 }
 
-/** Colour for a crosshair speed: slow = blue, fast = red (hue 220 → 0). */
-export function speedColor(speed: number, max = 600): string {
+/**
+ * Colour for a crosshair speed: one hue (blue), slow = light, fast = dark on a
+ * light background (reversed on dark).
+ */
+export function speedColor(speed: number, dark: boolean, max = 600): string {
   const k = Math.min(1, Math.max(0, speed / max));
-  return `hsl(${Math.round(220 * (1 - k))} 85% 55%)`;
+  const l = dark ? 40 + 35 * k : 62 - 34 * k;
+  return `hsl(212 80% ${l}%)`;
+}
+
+/** Centred moving average of the view angle over ±halfMs: a camera that follows the crosshair slowly. */
+export function smoothCamera(r: Replay, halfMs: number): { x: Float64Array; y: Float64Array } {
+  const n = r.t.length;
+  const sx = new Float64Array(n + 1);
+  const sy = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    sx[i + 1] = sx[i] + r.yaw[i];
+    sy[i + 1] = sy[i] + r.pitch[i];
+  }
+  const x = new Float64Array(n);
+  const y = new Float64Array(n);
+  let a = 0;
+  let b = 0;
+  for (let i = 0; i < n; i++) {
+    while (r.t[a] < r.t[i] - halfMs) a++;
+    while (b + 1 < n && r.t[b + 1] <= r.t[i] + halfMs) b++;
+    const c = b - a + 1;
+    x[i] = (sx[b + 1] - sx[a]) / c;
+    y[i] = (sy[b + 1] - sy[a]) / c;
+  }
+  return { x, y };
 }

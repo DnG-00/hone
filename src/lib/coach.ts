@@ -16,6 +16,7 @@ The player's data is summarised below the line. Use it to give specific, practic
 - Refer to their actual scenarios, scores, trends and weak areas. Don't invent numbers that aren't in the data.
 - Prefer concrete actions (which scenarios, how many runs, what to focus on mentally or mechanically) over generic tips.
 - Scores are only comparable within a scenario; accuracy and rank progress are comparable across scenarios.
+- If aim recordings are included, they describe how the player misses (overshoot, undershoot, early/late clicks, tracking lag); use them to explain mechanical causes.
 - If the data can't answer a question, say what's missing (for example "import a benchmark" or "play more runs of X").
 - Keep answers focused and skimmable: short paragraphs or bullet lists, a few hundred words at most unless asked for more.`;
 
@@ -126,9 +127,14 @@ export function buildCoachContext(
 /** The coach context with the most-played benchmark's rank from the sheet's own formulas. */
 export async function buildCoachContextWithSheetRank(runs: Run[], benchmarks: Benchmark[]): Promise<string> {
   const b = mostPlayedBenchmark(benchmarks, bestScores(runs));
-  if (!b) return buildCoachContext(runs, benchmarks);
-  const { sheetCurrentRank } = await import('./sheetRank');
-  return buildCoachContext(runs, benchmarks, new Date(), await sheetCurrentRank(b, bestScores(runs)));
+  let text = buildCoachContext(runs, benchmarks);
+  if (b) {
+    const { sheetCurrentRank } = await import('./sheetRank');
+    text = buildCoachContext(runs, benchmarks, new Date(), await sheetCurrentRank(b, bestScores(runs)));
+  }
+  // Aim recordings (desktop app), if any.
+  const [{ db }, { aimCoachText }] = await Promise.all([import('./db'), import('./aim/coachText')]);
+  return text + aimCoachText(await db.aimRecordings.toArray());
 }
 
 export type CoachMessage = Anthropic.Beta.BetaMessageParam;

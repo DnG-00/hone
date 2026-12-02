@@ -7,7 +7,9 @@ export type Route =
   | { page: 'benchmarks'; id?: string }
   | { page: 'analysis'; id?: string }
   | { page: 'train' }
-  | { page: 'coach' };
+  | { page: 'coach' }
+  | { page: 'aim' }
+  | { page: 'aimRecording'; id: string };
 
 export function parseHash(hash: string): Route {
   const [, page, arg] = hash.replace(/^#/, '').split('/');
@@ -15,6 +17,7 @@ export function parseHash(hash: string): Route {
   if (page === 'sessions') return { page: 'sessions' };
   if (page === 'train') return { page: 'train' };
   if (page === 'coach') return { page: 'coach' };
+  if (page === 'aim') return arg ? { page: 'aimRecording', id: decodeURIComponent(arg) } : { page: 'aim' };
   if (page === 'analysis') return { page: 'analysis', id: arg ? decodeURIComponent(arg) : undefined };
   if (page === 'benchmarks') return { page: 'benchmarks', id: arg ? decodeURIComponent(arg) : undefined };
   return { page: 'scenarios' };
@@ -30,6 +33,10 @@ export function href(route: Route): string {
       return '#/train';
     case 'coach':
       return '#/coach';
+    case 'aim':
+      return '#/aim';
+    case 'aimRecording':
+      return `#/aim/${encodeURIComponent(route.id)}`;
     case 'analysis':
       return route.id ? `#/analysis/${encodeURIComponent(route.id)}` : '#/analysis';
     case 'benchmarks':

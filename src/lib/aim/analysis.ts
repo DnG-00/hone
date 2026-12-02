@@ -17,6 +17,16 @@ export const MISS_LABELS: Record<MissKind, string> = {
   static: 'Still, off target',
 };
 
+/** CSS colour per miss type (tokens in index.css; always shown with a label). */
+export const MISS_COLORS: Record<MissKind, string> = {
+  overshoot: 'var(--miss-1)',
+  undershoot: 'var(--miss-2)',
+  early: 'var(--miss-3)',
+  late: 'var(--miss-4)',
+  'off-axis': 'var(--miss-5)',
+  static: 'var(--miss-6)',
+};
+
 export const MISS_HELP: Record<MissKind, string> = {
   overshoot: 'You moved past the target before clicking.',
   undershoot: 'You stopped short of the target and clicked.',
@@ -28,8 +38,11 @@ export const MISS_HELP: Record<MissKind, string> = {
 
 /** Speed above which a click towards the target counts as early (deg/s). */
 const EARLY_SPEED = 40;
-/** Window for the movement direction before a click (ms). */
-const DIRECTION_MS = 80;
+/**
+ * Window for the movement direction before a click (ms): the net movement of
+ * the flick, so a click made after stopping still knows which way you came.
+ */
+const DIRECTION_MS = 300;
 /** A click this soon after being on target counts as late (ms). */
 const LATE_MS = 150;
 /** A target that disappears this soon after a click was hit (ms). */
@@ -78,7 +91,7 @@ export interface TrackingStats {
   onTarget: number;
   /** Mean error along the target's movement, degrees (+ = behind the target, - = ahead). */
   lagDeg: number;
-  /** The same as time, ms (median). */
+  /** The same as time, ms (median); null when the sensitivity is unknown. */
   lagMs: number | null;
   /** RMS of the error after removing its slow part (shakiness), degrees. */
   jitterDeg: number;
@@ -224,9 +237,8 @@ export function analyseShots(frames: readonly AimFrame[], clicks: readonly AimCl
       my += frames[j].dy;
       j--;
     }
-    const span = Math.max(16, f.t - frames[j].t);
     const moved = Math.hypot(mx, my) * u.degPerCount;
-    const speed = (moved / span) * 1000;
+    const speed = sp[i];
     const errX = deg(tg.x);
     const errY = deg(tg.y);
     const still = moved < 0.3;
@@ -371,14 +383,31 @@ export function analyseTracking(
       vy: (pitch[s.i] + s.ey - (pitch[b.i] + b.ey)) / dt,
     };
   });
+  const sensKnown = u.sensSource !== 'assumed';
   samples.forEach((s, n) => {
-    const v = vel[n];
-    if (!v) return;
-    const speed = Math.hypot(v.vx, v.vy);
-    if (speed < 5) return;
-    const lag = (s.ex * v.vx + s.ey * v.vy) / speed;
-    lags.push(lag);
-    lagMs.push((lag / speed) * 1000);
+    if (sensKnown) {
+      const v = vel[n];
+      if (!v) return;
+      const speed = Math.hypot(v.vx, v.vy);
+      if (speed < 5) return;
+      const lag = (s.ex * v.vx + s.ey * v.vy) / speed;
+      lags.push(lag);
+      lagMs.push((lag / speed) * 1000);
+    } else {
+      // Without a sensitivity the target's own speed is unknown; while tracking
+      // you move with it, so your movement direction stands in for its direction.
+      const f = frames[s.i];
+      const b = frames[Math.max(0, s.i - 4)];
+      let mx = 0;
+      let my = 0;
+      for (let k = Math.max(1, s.i - 3); k <= s.i; k++) {
+        mx += frames[k].dx;
+        my += frames[k].dy;
+      }
+      const m = Math.hypot(mx, my);
+      if (m < 4 || f.t - b.t <= 0) return;
+      lags.push((s.ex * mx + s.ey * my) / m);
+    }
   });
 
   // Jitter: error minus its moving average over ±3 samples of the same target.
@@ -401,7 +430,7 @@ export function analyseTracking(
   let lastId = -1;
   samples.forEach((s, n) => {
     const v = vel[n];
-    if (!v || Math.abs(v.vx) < 10) return;
+    if (!sensKnown || !v || Math.abs(v.vx) < 10) return;
     const sign = Math.sign(v.vx);
     if (s.id === lastId && lastSign !== 0 && sign !== lastSign) {
       const t0 = frames[s.i].t;
@@ -520,6 +549,12 @@ export function findings(s: AimSummary): string[] {
   }
   const t = s.tracking;
   if (t) {
+    if (t.lagMs === null && Math.abs(t.lagDeg) >= 0.3)
+      out.push(
+        t.lagDeg > 0
+          ? `While tracking you trail the target by about ${t.lagDeg.toFixed(1)}°; anticipate its movement more.`
+          : `While tracking you run ahead of the target by about ${(-t.lagDeg).toFixed(1)}°.`,
+      );
     if (t.lagMs !== null && Math.abs(t.lagMs) >= 15)
       out.push(
         t.lagMs > 0

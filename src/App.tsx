@@ -1,4 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { AimPage } from './components/aim/AimPage';
+import { AimRecordingPage } from './components/aim/AimRecordingPage';
+import { AimStatusDot } from './components/aim/AimStatusDot';
 import { Analysis } from './components/Analysis';
 import { Benchmarks } from './components/Benchmarks';
 import { Coach } from './components/Coach';
@@ -23,7 +26,7 @@ export default function App() {
           <img src="/favicon.svg" alt="" className="size-6" />
           Hone
         </a>
-        {runs && runs.length > 0 && (
+        {runs && (runs.length > 0 || isDesktop) && (
           <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <NavLink active={route.page === 'scenarios' || route.page === 'scenario'} to={href({ page: 'scenarios' })}>
               Scenarios
@@ -43,15 +46,23 @@ export default function App() {
             <NavLink active={route.page === 'coach'} to={href({ page: 'coach' })}>
               Coach
             </NavLink>
+            <NavLink active={route.page === 'aim' || route.page === 'aimRecording'} to={href({ page: 'aim' })}>
+              Aim
+            </NavLink>
           </nav>
         )}
-        <div className="sm:ml-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          {isDesktop && <AimStatusDot />}
           {isDesktop ? <DesktopImportBar /> : <ImportBar />}
         </div>
       </header>
 
       <main>
-        {runs === undefined ? null : runs.length === 0 ? (
+        {runs === undefined ? null : route.page === 'aim' ? (
+          <AimPage />
+        ) : route.page === 'aimRecording' ? (
+          <AimRecordingPage id={route.id} />
+        ) : runs.length === 0 ? (
           <EmptyState />
         ) : route.page === 'scenario' ? (
           <ScenarioDetail name={route.name} runs={runs} />

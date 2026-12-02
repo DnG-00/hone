@@ -142,6 +142,43 @@ The **Coach** page answers questions about your training with Claude (`claude-op
   so a falsely declined request is retried on a fallback model.
 - The SDK is loaded only when the coach is used.
 
+## Aim analysis (desktop app, Windows)
+
+Stats files say how well you scored, not *how* you missed. The **Aim** page measures that from
+recordings of your aim trainer: any trainer (KovaaK's, Aim Lab, Aimbeast, …), since it works from the
+screen rather than the game's files.
+
+- **Opt-in, automatic:** once turned on, Hone records while one of the configured programs is the
+  focused window (games list with "Add from running programs"). A recording starts when targets
+  appear and ends after 3 s without targets; KovaaK's recordings are linked to their run, which
+  provides the scenario name, FOV and sensitivity.
+- **Capture:** DXGI Desktop Duplication of the monitor the game is on (like OBS "Display
+  Capture"), so it works while the game runs fullscreen with fullscreen optimisations (true
+  exclusive fullscreen gives black frames, and Hone says so). Only the centre of the game area is
+  copied, on the GPU, into a ring of small staging textures; detection reads every 2nd pixel at
+  60 frames/s by default on a below-normal-priority thread and lowers the rate if it runs over
+  budget. Mouse movement and left clicks come from Raw Input (the keyboard is never read). Nothing
+  touches the game's memory.
+- **Detection:** targets are found by colour (picked automatically or set per game), as compact
+  blobs, and tracked between frames.
+- **Analysis (no AI; deterministic maths in `src/lib/aim`):** each miss is classified as
+  overshoot, undershoot, early click, late click, off-axis or still, from the error at the click
+  relative to the direction of the flick. Flicks get reaction time, flick time, peak speed,
+  corrections and settle time; tracking gets time on target, lag/lead, jitter, horizontal vs
+  vertical error and reaction to direction changes. Errors are in degrees (from the FOV) and
+  target radii; sensitivity comes from the run, the game's settings, or is estimated from how
+  targets move with the mouse. Findings are written in plain language.
+- **Replay:** a reconstruction from the recorded numbers (no video): mouse movement integrated
+  into view angles with the targets placed in the same space, a fading mouse trail shaded by speed,
+  click markers by miss type, world/crosshair/whole-path views, 0.25–1× speed, frame stepping and
+  jumping between misses.
+- **Storage:** screen frames are analysed in memory and discarded. Recordings (target positions,
+  mouse movement, clicks; about 150–400 KB per minute) and their summaries are kept in the app's
+  local database. Replays are removed after 30 days by default (7/30/90 days or forever); findings
+  stay. Nothing is uploaded; the optional coach receives only summary numbers.
+- "Save debug frames" writes a few captured crops with the detections to the app data folder, for
+  checking detection on a new game.
+
 ## Project layout
 
 | Path | What it does |
@@ -163,6 +200,9 @@ The **Coach** page answers questions about your training with Claude (`claude-op
 | `src/components/` | Scenario list, scenario detail with charts, sessions |
 | `src-tauri/src/steam.rs` | Steam library / stats folder detection |
 | `src-tauri/src/stats.rs` | Listing, reading and watching stats files |
+| `src-tauri/src/aim/` | Aim capture: colour detection and tracking, frame buffer, Windows focus/capture/raw input |
+| `src/lib/aim/` | Recordings: splitting, units, miss/flick/tracking analysis, replay, storage, capture service |
+| `src/components/aim/` | Aim page, recording page with replay, settings, header status |
 
 ### Parsing notes
 
@@ -183,6 +223,7 @@ Dropping real exported files in there and adding cases is the best way to harden
 - [x] **v3 – Recommendations:** weakest-category suggestions, routines, warm-up detection, optional LLM coach
 - [ ] Optional: global comparison via the unofficial KovaaK's leaderboard endpoints (undocumented, may break)
 - [x] Tauri desktop app that auto-detects and watches the stats folder
+- [x] Aim analysis from screen capture: miss types, flicks, tracking, replays (Windows)
 
 ## Credits
 

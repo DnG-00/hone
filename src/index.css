@@ -16,6 +16,14 @@
   --series-3: #1baf7a; /* personal best */
   --good: #008300;
   --bad: #c43a39;
+  --warn: #b7791f;
+  /* miss types: overshoot, undershoot, early, late, off-axis, still */
+  --miss-1: #257de0;
+  --miss-2: #f47230;
+  --miss-3: #00b894;
+  --miss-4: #f2a600;
+  --miss-5: #ee7fac;
+  --miss-6: #6a4ce2;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -33,6 +41,13 @@
     --series-3: #199e70;
     --good: #3fb950;
     --bad: #e66767;
+    --warn: #e0a040;
+    --miss-1: #338ced;
+    --miss-2: #e76624;
+    --miss-3: #00a888;
+    --miss-4: #d28e05;
+    --miss-5: #e24d8b;
+    --miss-6: #9887ef;
   }
 }
 
@@ -47,6 +62,7 @@
   --color-accent: var(--accent);
   --color-good: var(--good);
   --color-bad: var(--bad);
+  --color-warn: var(--warn);
 }
 
 body {

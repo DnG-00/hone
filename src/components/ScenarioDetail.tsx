@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { fmtDate, fmtDateTime, fmtPct, fmtScore } from '../lib/format';
+import { ScenarioAimCard } from './aim/ScenarioAimCard';
 import { href } from '../lib/router';
 import { scenarioTrend, settingsKey } from '../lib/insights';
 import { mean, personalBestIds, rollingAverage, sortByTime } from '../lib/stats';
@@ -112,6 +113,7 @@ export function ScenarioDetail({ name, runs }: { name: string; runs: Run[] }) {
       </ChartCard>
 
       <SpeedAccuracy runs={sorted} />
+      <ScenarioAimCard scenario={name} />
 
       <RunTable runs={[...sorted].reverse()} pbIds={pbIds} />
     </section>

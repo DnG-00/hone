@@ -122,6 +122,12 @@ describe('shots and miss types', () => {
     expect(s.along).toBeLessThan(0);
   });
 
+  it('stopping past the target and clicking later is still an overshoot', () => {
+    const s = flickShot(ease(0, 11.2, 100, 300), 450);
+    expect(s.kind).toBe('overshoot');
+    expect(s.speed).toBeLessThan(1);
+  });
+
   it('stopping short is an undershoot', () => {
     const s = flickShot(ease(0, 8.8, 100, 300), 330);
     expect(s.kind).toBe('undershoot');
@@ -199,6 +205,12 @@ describe('analyse', () => {
     expect(tr.onTarget).toBeGreaterThan(0.9);
     expect(tr.jitterDeg).toBeLessThan(0.1);
     expect(tr.reversalMs!).toBeGreaterThan(20);
+    // A lone tracked target moves with the mouse: no sensitivity estimate from it.
+    expect(estimatePxPerCount(frames, W)).toBeNull();
+    // Without a sensitivity, lag is given in degrees only.
+    const unknown = analyseTracking(frames, clicks, { ...UNITS, degPerCount: 0.05, sensSource: 'assumed' }, true)!;
+    expect(unknown.lagMs).toBeNull();
+    expect(unknown.lagDeg).toBeCloseTo(1.5, 0);
     const { summary } = analyse(frames, clicks, UNITS);
     expect(summary.kind).toBe('tracking');
     expect(findings(summary).join(' ')).toMatch(/trail the target by about 5\d ms/);
