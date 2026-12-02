@@ -1,0 +1,214 @@
+//! Aim analysis capture: while a configured aim trainer is the focused window,
+//! capture the centre of the screen, detect targets by colour and record raw
+//! mouse movement and clicks. Only derived numbers are kept (in memory);
+//! frames are discarded after detection. Windows only; other platforms report
+//! "unsupported".
+
+pub mod detect;
+pub mod recorder;
+#[cfg(windows)]
+mod win;
+
+use detect::ColorRange;
+use recorder::{Batch, Recorder};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
+
+/// One aim trainer to record.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameConfig {
+    /// Process image name, e.g. "FPSAimTrainer-Win64-Shipping.exe" (case-insensitive).
+    pub exe: String,
+    /// Target colour; None = pick automatically.
+    pub color: Option<ColorRange>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AimConfig {
+    pub enabled: bool,
+    pub games: Vec<GameConfig>,
+    /// Frames processed per second (60 by default).
+    pub rate_hz: u32,
+    /// Share of the game area (width and height) captured around the centre.
+    pub crop: f32,
+}
+
+impl Default for AimConfig {
+    fn default() -> Self {
+        Self { enabled: false, games: Vec::new(), rate_hz: 60, crop: 0.5 }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AimStatus {
+    /// "off" | "idle" | "recording" | "warning" | "unsupported"
+    pub state: String,
+    pub game: Option<String>,
+    pub message: Option<String>,
+    /// Frames processed per second over the last second.
+    pub fps: f32,
+    /// Average processing time per frame, ms.
+    pub process_ms: f32,
+    /// The target colour in use (manual or picked automatically).
+    pub color: Option<ColorRange>,
+}
+
+/// A visible top-level window, for "pick from running programs".
+#[derive(Clone, Debug, Serialize)]
+pub struct WindowInfo {
+    pub exe: String,
+    pub title: String,
+}
+
+/// Shared between the commands and the capture worker.
+pub struct AimShared {
+    pub config: Mutex<AimConfig>,
+    pub recorder: Mutex<Recorder>,
+    pub status: Mutex<AimStatus>,
+    /// Size of the area the crosshair is centred in, and the game being captured.
+    pub screen: Mutex<(u32, u32, Option<String>)>,
+    /// Number of debug frames still to save.
+    pub debug_frames: AtomicU32,
+    pub debug_dir: Mutex<Option<std::path::PathBuf>>,
+    pub running: AtomicBool,
+    pub app: Mutex<Option<AppHandle>>,
+}
+
+impl AimShared {
+    pub fn new() -> Self {
+        Self {
+            config: Mutex::new(AimConfig::default()),
+            recorder: Mutex::new(Recorder::new(10.0 * 60.0 * 1000.0)),
+            status: Mutex::new(AimStatus { state: "off".into(), ..Default::default() }),
+            screen: Mutex::new((0, 0, None)),
+            debug_frames: AtomicU32::new(0),
+            debug_dir: Mutex::new(None),
+            running: AtomicBool::new(false),
+            app: Mutex::new(None),
+        }
+    }
+
+    /// Update the status and notify the frontend when it changed meaningfully.
+    pub fn set_status(&self, s: AimStatus) {
+        let mut cur = self.status.lock().unwrap();
+        let changed = cur.state != s.state || cur.game != s.game || cur.message != s.message || cur.color != s.color;
+        *cur = s.clone();
+        drop(cur);
+        if changed {
+            if let Some(app) = self.app.lock().unwrap().as_ref() {
+                let _ = app.emit("aim-status", s);
+            }
+        }
+    }
+}
+
+pub type Aim = Arc<AimShared>;
+
+/// Apply settings; starts or stops the background worker.
+#[tauri::command]
+pub fn aim_configure(app: AppHandle, aim: State<Aim>, config: AimConfig) -> AimStatus {
+    *aim.app.lock().unwrap() = Some(app);
+    let enabled = config.enabled;
+    *aim.config.lock().unwrap() = config;
+    if !cfg!(windows) {
+        aim.set_status(AimStatus {
+            state: "unsupported".into(),
+            message: Some("Aim analysis capture is only available on Windows.".into()),
+            ..Default::default()
+        });
+        return aim.status.lock().unwrap().clone();
+    }
+    if !enabled {
+        aim.running.store(false, Ordering::SeqCst);
+        aim.recorder.lock().unwrap().clear();
+        aim.set_status(AimStatus { state: "off".into(), ..Default::default() });
+    } else if !aim.running.swap(true, Ordering::SeqCst) {
+        aim.set_status(AimStatus { state: "idle".into(), ..Default::default() });
+        #[cfg(windows)]
+        win::start(aim.inner().clone());
+    }
+    aim.status.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn aim_status(aim: State<Aim>) -> AimStatus {
+    aim.status.lock().unwrap().clone()
+}
+
+/// Frames and clicks recorded after `since` (ms since epoch).
+#[tauri::command]
+pub fn aim_take(aim: State<Aim>, since: f64) -> Batch {
+    let (frames, clicks) = aim.recorder.lock().unwrap().since(since);
+    let (screen_w, screen_h, game) = aim.screen.lock().unwrap().clone();
+    Batch { frames, clicks, screen_w, screen_h, game }
+}
+
+/// Visible windows and their process names.
+#[tauri::command]
+pub fn aim_list_windows() -> Vec<WindowInfo> {
+    #[cfg(windows)]
+    return win::list_windows();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Save the next `count` captured crops (with detections) for tuning. Returns the folder.
+#[tauri::command]
+pub fn aim_save_debug(app: AppHandle, aim: State<Aim>, count: u32) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("aim-debug");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    *aim.debug_dir.lock().unwrap() = Some(dir.clone());
+    aim.debug_frames.store(count.min(30), Ordering::SeqCst);
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Write a BGRA crop as a 32-bit BMP (no image crate needed).
+pub fn write_bmp(path: &std::path::Path, img: &detect::Image) -> std::io::Result<()> {
+    let (w, h) = (img.width as u32, img.height as u32);
+    let size = 54 + w * h * 4;
+    let mut out = Vec::with_capacity(size as usize);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(-(h as i32)).to_le_bytes()); // top-down
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&[0; 24]);
+    for y in 0..img.height {
+        out.extend_from_slice(&img.data[y * img.stride..y * img.stride + img.width * 4]);
+    }
+    std::fs::write(path, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_a_bmp() {
+        let data = vec![10u8; 4 * 3 * 2];
+        let img = detect::Image { data: &data, width: 3, height: 2, stride: 12 };
+        let path = std::env::temp_dir().join(format!("hone-bmp-{}.bmp", std::process::id()));
+        write_bmp(&path, &img).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..2], b"BM");
+        assert_eq!(bytes.len(), 54 + 24);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn config_round_trips_as_camel_case() {
+        let json = r#"{"enabled":true,"games":[{"exe":"a.exe","color":null}],"rateHz":60,"crop":0.5}"#;
+        let c: AimConfig = serde_json::from_str(json).unwrap();
+        assert!(c.enabled && c.games[0].exe == "a.exe" && c.rate_hz == 60);
+    }
+}

@@ -1,3 +1,4 @@
+mod aim;
 mod stats;
 mod steam;
 
@@ -42,11 +43,17 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Watcher::default())
+        .manage(std::sync::Arc::new(aim::AimShared::new()))
         .invoke_handler(tauri::generate_handler![
             detect_stats_dir,
             list_stats_files,
             read_stats_files,
-            watch_stats_dir
+            watch_stats_dir,
+            aim::aim_configure,
+            aim::aim_status,
+            aim::aim_take,
+            aim::aim_list_windows,
+            aim::aim_save_debug
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hone");
