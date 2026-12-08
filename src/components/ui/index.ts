@@ -13,6 +13,6 @@ export { Segmented } from './segmented';
 export { Badge, Stat } from './stat';
 export { ImportSummary } from './status';
 export { Switch } from './switch';
-export { TabList, TabPanel, Tabs } from './tabs';
+export { TabLinks, TabList, TabPanel, Tabs } from './tabs';
 export { Tooltip, TooltipProvider } from './tooltip';
 
