@@ -1,8 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Gauge, Route, Star, Target, TrendingUp } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts';
-import { ADVICE_WINDOW_DAYS, adviceFor, type Advice } from '../lib/advice';
 import { MISS_COLORS, MISS_LABELS } from '../lib/aim/analysis';
 import { closestRankUps, missesByCategory, rankHistory } from '../lib/analysis';
 import type { Benchmark } from '../lib/benchmark';
@@ -245,50 +244,3 @@ export function MissesByCategory({ b }: { b: Benchmark }) {
   );
 }
 
-const ADVICE_ICONS: Record<Advice['kind'], typeof Target> = {
-  'habit-clicking': Target,
-  'habit-tracking': Route,
-  plateau: TrendingUp,
-  speed: Gauge,
-};
-
-/** Short tips from the last two weeks of runs and recordings, each with the numbers behind it. */
-export function AdviceCard({ b, benchmarks, runs }: { b: Benchmark; benchmarks: Benchmark[]; runs: Run[] }) {
-  const recordings = useLiveQuery(() => db.aimRecordings.toArray(), []);
-  const [now] = useState(() => Date.now());
-  const tips = useMemo(() => (recordings ? adviceFor({ benchmark: b, benchmarks, runs, recordings, now }) : []), [recordings, b, benchmarks, runs, now]);
-  if (!recordings) return null;
-
-  return (
-    <Card>
-      <CardHeader
-        title="Advice"
-        description={`From your last ${ADVICE_WINDOW_DAYS} days of runs and aim capture recordings of this benchmark. Each tip shows the numbers it's based on.`}
-      />
-      <CardBody className="pt-1">
-        {tips.length ? (
-          <ul className="divide-y divide-line">
-            {tips.map((t) => {
-              const Icon = ADVICE_ICONS[t.kind];
-              return (
-                <li key={t.id} className="flex items-start gap-3 py-3 first:pt-1 last:pb-0">
-                  <Icon className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-ink">{t.title}</p>
-                    <p className="text-sm text-ink-2">{t.text}</p>
-                    <p className="num mt-0.5 text-xs text-ink-3">{t.evidence}</p>
-                  </div>
-                  <a href={href({ page: 'aimScenario', name: t.scenario })} className="shrink-0 whitespace-nowrap text-xs text-accent hover:underline">
-                    See data →
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="py-2 text-sm text-ink-3">No recent data to advise on. Play and record this benchmark's scenarios.</p>
-        )}
-      </CardBody>
-    </Card>
-  );
-}

@@ -84,10 +84,11 @@ function tracking(o: Partial<TrackingStats>): AimSummary {
   });
 }
 
-const rec = (scenario: string, d: number, s: AimSummary): AdviceRecording => ({ scenario, label: null, startedAt: day(d), summary: s });
+let recN = 0;
+const rec = (scenario: string | null, d: number, s: AimSummary): AdviceRecording => ({ id: `a${recN++}`, scenario, label: null, startedAt: day(d), summary: s });
 
-const advise = (o: { runs?: Run[]; recordings?: AdviceRecording[]; benchmarks?: Benchmark[]; b?: Benchmark }) =>
-  adviceFor({ benchmark: o.b ?? B, benchmarks: o.benchmarks ?? [o.b ?? B], runs: o.runs ?? [], recordings: o.recordings ?? [], now: NOW });
+const advise = (o: { runs?: Run[]; recordings?: AdviceRecording[]; benchmarks?: Benchmark[] }) =>
+  adviceFor({ benchmarks: o.benchmarks ?? [B], runs: o.runs ?? [], recordings: o.recordings ?? [], now: NOW });
 
 describe('advice: habits', () => {
   it('flags a miss kind that shows up in most recent recordings, with its numbers', () => {
@@ -108,10 +109,52 @@ describe('advice: habits', () => {
     expect(advise({ recordings: [1, 2, 3].map((i) => rec('Pasu', 20 + i, overshooting())) })).toEqual([]);
   });
 
-  it('ignores recordings older than the window and other scenarios', () => {
+  it('ignores recordings older than the window and unnamed ones', () => {
     const old = Array.from({ length: 6 }, (_, i) => rec('Pasu', 1 + i, overshooting()));
+    const unnamed = Array.from({ length: 6 }, (_, i) => rec(null, 20 + i, overshooting()));
+    expect(advise({ recordings: [...old, ...unnamed] })).toEqual([]);
+  });
+
+  it('counts scenarios in no benchmark toward clicking habits only', () => {
     const other = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, overshooting()));
-    expect(advise({ recordings: [...old, ...other] })).toEqual([]);
+    expect(advise({ recordings: other })[0].id).toBe('habit:miss-overshoot');
+    const shaky = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, tracking({ jitterDeg: 1.2 })));
+    expect(advise({ recordings: shaky })).toEqual([]);
+  });
+
+  it('covers every benchmark; a scenario in two uses the first', () => {
+    const T = bench([sc('Tracking', 'Smooth', 'Glide'), sc('Clicking', 'Static', 'Pasu')], { id: 'y:0', gid: '1', title: 'Other' });
+    const shaky = tracking({ jitterDeg: 1.2 });
+    const glide = Array.from({ length: 5 }, (_, i) => rec('Glide', 20 + i, shaky));
+    expect(advise({ benchmarks: [B, T], recordings: glide })[0].id).toBe('habit:shaky-tracking');
+    // Pasu is Clicking in B (first) and in T: tracking stats from it never count.
+    const pasu = Array.from({ length: 5 }, (_, i) => rec('Pasu', 20 + i, shaky));
+    expect(advise({ benchmarks: [B, T], recordings: pasu })).toEqual([]);
+  });
+
+  it('gives the trend, newest examples and why', () => {
+    // Week before (days 16–21): 1 of 3; this week (days 23–28): 4 of 5.
+    const recordings = [
+      rec('Pasu', 16, overshooting()),
+      rec('Pasu', 17, summary()),
+      rec('Pasu', 18, summary()),
+      ...[23, 24, 25, 26].map((d) => rec('Pasu', d, overshooting())),
+      rec('Pasu', 27, summary()),
+    ];
+    const [tip] = advise({ recordings });
+    expect(tip.id).toBe('habit:miss-overshoot');
+    expect(tip.group).toBe('miss-overshoot');
+    expect(tip.trend).toEqual({ thisWeek: [4, 5], lastWeek: [1, 3] });
+    expect(tip.examples?.map((e) => e.date)).toEqual([26, 25, 24, 23, 16].map(day)); // newest first, capped at 5
+    expect(tip.examples?.[0].scenario).toBe('Pasu');
+    expect(tip.examples?.[0].value).toMatch(/\d/);
+    expect(tip.why.length).toBeGreaterThan(10);
+  });
+
+  it('leaves the trend out when a week has too few recordings', () => {
+    const recordings = [rec('Pasu', 16, overshooting()), ...[23, 24, 25, 26].map((d) => rec('Pasu', d, overshooting()))];
+    const [tip] = advise({ recordings });
+    expect(tip.trend).toBeUndefined();
   });
 
   it('counts a tracking habit only over tracking recordings', () => {
@@ -145,7 +188,7 @@ describe('advice: plateau', () => {
     const easy = bench([sc('Clicking', 'Dynamic', 'Pasu Easy'), sc('Clicking', 'Static', 'Wall Easy')], { id: 'x:1', gid: '1', title: 'Easier' });
     const hard = bench([sc('Clicking', 'Dynamic', 'Pasu Hard'), sc('Clicking', 'Static', 'Wall Hard')], { id: 'x:2', gid: '2', title: 'Hard' });
     const runs = [run('Pasu Easy', 1000, 2), ...flat('Pasu Easy', 20, 14)];
-    const [tip] = advise({ b: easy, benchmarks: [hard, easy], runs });
+    const [tip] = advise({ benchmarks: [hard, easy], runs });
     expect(tip.kind).toBe('plateau');
     expect(tip.title).toBe('Stuck on Pasu Easy');
     expect(tip.text).toBe('Play Pasu Hard (harder) for a while, then come back.');
@@ -201,7 +244,10 @@ describe('advice: overall', () => {
     const runs = ['Pasu', 'Wall', 'Smooth'].flatMap((s) => [run(s, 2000, 2), ...Array.from({ length: 12 }, (_, i) => run(s, 900 + (i % 3) * 5, 20 + (i % 8)))]);
     const tips = advise({ recordings, runs });
     expect(tips.length).toBe(MAX_ADVICE);
-    for (const t of tips) expect(t.evidence).toMatch(/\d/);
+    for (const t of tips) {
+      expect(t.evidence).toMatch(/\d/);
+      expect(t.why).toBeTruthy();
+    }
     expect(tips.map((t) => t.kind)).toEqual(['habit-clicking', 'habit-clicking', 'plateau', 'plateau']);
   });
 });

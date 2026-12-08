@@ -1,5 +1,5 @@
-// Advice for the Analysis page: short tips built by fixed rules from the
-// player's recent runs and aim recordings. Every tip carries the numbers it is
+// Advice for the Aim page: short tips built by fixed rules from the player's
+// recent runs and aim recordings, across every imported benchmark. Every tip carries the numbers it is
 // based on and a link to that data. No sensitivity or FOV advice, by design.
 import { checks, MISS_KINDS, type AimSummary, type Check, type MissKind } from './aim/analysis';
 import { aimType, type AimType } from './analysis';
@@ -17,9 +17,28 @@ export interface Advice {
   evidence: string;
   /** Scenario whose page shows the data (the aim page for that scenario). */
   scenario: string;
+  /** Why it matters, in one sentence (shown when the tip is expanded). */
+  why: string;
+  /** Habits: the check group (`Check.group`), used to find the moments to show as clips. */
+  group?: string;
+  /** Habits: how often it showed up this week vs the week before (recordings with it, of those it applies to). */
+  trend?: { thisWeek: [number, number]; lastWeek: [number, number] };
+  /** Habits: recordings where it showed up, newest first. */
+  examples?: AdviceExample[];
+  /** Plateau and speed tips: the scenario's last scores, oldest first. */
+  recent?: number[];
+}
+
+export interface AdviceExample {
+  id: string;
+  scenario: string;
+  date: Date;
+  /** The measurement in that recording, e.g. "41 ms behind". */
+  value: string;
 }
 
 export interface AdviceRecording {
+  id: string;
   scenario: string | null;
   label: string | null;
   startedAt: Date;
@@ -34,6 +53,9 @@ export const HABIT_RECORDINGS = 20;
 export const HABIT_MIN_RECORDINGS = 4;
 export const HABIT_SHARE = 0.5;
 const MAX_HABITS = 2;
+const MAX_EXAMPLES = 5;
+/** Trend: each week needs this many recordings the habit applies to. */
+const TREND_MIN = 2;
 /** Plateau: runs without a personal best, and recent runs needed to judge it. */
 export const PLATEAU_RUNS = 10;
 const RECENT_BLOCK = 10;
@@ -56,22 +78,27 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const fmtScore = (x: number) => (Math.abs(x) >= 100 ? Math.round(x).toLocaleString('en-US') : (Math.round(x * 10) / 10).toString());
 const fmtDate = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
+/** A benchmark scenario and the tab it was found on (the first tab that lists it). */
+interface Listed {
+  s: BenchmarkScenario;
+  tab: Benchmark;
+}
+
 export function adviceFor({
-  benchmark,
   benchmarks,
   runs,
   recordings,
   now,
 }: {
-  benchmark: Benchmark;
   benchmarks: readonly Benchmark[];
   runs: readonly Run[];
   recordings: readonly AdviceRecording[];
   now: number;
 }): Advice[] {
   const since = now - ADVICE_WINDOW_DAYS * DAY_MS;
-  const byKey = new Map(benchmark.scenarios.map((s) => [scenarioKey(s.name), s]));
-  const out: Advice[] = [...habits(recordings, byKey, since)];
+  const byKey = new Map<string, Listed>();
+  for (const tab of benchmarks) for (const s of tab.scenarios) if (!byKey.has(scenarioKey(s.name))) byKey.set(scenarioKey(s.name), { s, tab });
+  const out: Advice[] = [...habits(recordings, byKey, since, now)];
   const seen = new Set(out.map((a) => scenarioKey(a.scenario)));
   const add = (a: Advice) => {
     // One tip per scenario.
@@ -85,18 +112,42 @@ export function adviceFor({
     const k = scenarioKey(r.scenario);
     if (byKey.has(k)) (runsByKey.get(k) ?? runsByKey.set(k, []).get(k)!).push(r);
   }
-  const scenarioRuns = [...runsByKey].map(([k, list]) => ({ s: byKey.get(k)!, all: sortByTime(list) }));
+  const scenarioRuns = [...runsByKey].map(([k, list]) => ({ ...byKey.get(k)!, all: sortByTime(list) }));
 
   // A speed/accuracy tip is the more specific diagnosis for a stuck scenario, so it
   // claims the scenario before the plateau tip; it is still listed after plateaus.
   const speed = speedAccuracy(scenarioRuns, since).filter((a) => !seen.has(scenarioKey(a.scenario)));
   speed.forEach((a) => seen.add(scenarioKey(a.scenario)));
-  plateaus(scenarioRuns, since, benchmark, benchmarks).forEach(add);
+  plateaus(scenarioRuns, since, benchmarks).forEach(add);
   out.push(...speed);
   return out.slice(0, MAX_ADVICE);
 }
 
 // ---- Habits ------------------------------------------------------------------
+
+const MISS_WHY = 'Every miss costs a second shot, and the time to line it up again.';
+const LEAN_WHY = 'Misses that always land on the same side point to your setup or arm position, not your speed.';
+const HABIT_WHY: Record<string, string> = {
+  'miss-overshoot': 'Going past the target means a second movement back before you can hit it.',
+  'miss-undershoot': 'Stopping short means a second movement before you can hit it.',
+  'miss-early': 'Clicking before you arrive turns a good flick into a miss.',
+  'miss-late': 'Waiting too long lets the target move away or wastes the time you saved flicking.',
+  'miss-off-axis': 'A flick that drifts sideways needs a correction across its path, which is slow and hard to judge.',
+  'miss-static': MISS_WHY,
+  'lean-left': LEAN_WHY,
+  'lean-right': LEAN_WHY,
+  'lean-above': LEAN_WHY,
+  'lean-below': LEAN_WHY,
+  'slow-reaction': 'Every millisecond before you move is added to every target.',
+  trails: 'Staying behind loses time on target every time it moves.',
+  leads: 'Running ahead loses time on target as much as falling behind does.',
+  'vertical-tracking': 'Targets move up and down too; losing height drops you off small targets.',
+  'tracking-overshoot': 'Going past the target when it slows or turns takes you off it until you come back.',
+  'tracking-undershoot': 'When it speeds up and you don’t, you lose it until you catch up.',
+  'slow-turns': 'Each direction change you follow late is time off the target.',
+  'dash-flicks': 'A flick that misses after a dash leaves you chasing the target instead of tracking it.',
+  'shaky-tracking': 'Small wobbles pull you off small targets even when your speed is right.',
+};
 
 const HABIT_TEXT: Record<string, { title: string; text: string }> = {
   'miss-overshoot': { title: 'Overshooting flicks', text: 'Slow the end of each flick.' },
@@ -135,18 +186,17 @@ function applies(g: string, s: AimSummary, type: AimType): boolean {
   return type !== 'Tracking' && s.shots >= 10;
 }
 
-function habits(recordings: readonly AdviceRecording[], byKey: Map<string, BenchmarkScenario>, since: number): Advice[] {
+function habits(recordings: readonly AdviceRecording[], byKey: Map<string, Listed>, since: number, now: number): Advice[] {
+  const nameOf = (r: AdviceRecording) => r.scenario ?? r.label;
   const recent = recordings
-    .filter((r) => {
-      const name = r.scenario ?? r.label;
-      return name !== null && byKey.has(scenarioKey(name)) && r.startedAt.getTime() >= since;
-    })
+    .filter((r) => nameOf(r) !== null && r.startedAt.getTime() >= since)
     .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
     .slice(0, HABIT_RECORDINGS);
 
-  const typeOf = (r: AdviceRecording) => {
-    const s = byKey.get(scenarioKey((r.scenario ?? r.label)!))!;
-    return aimType(s.category, s.subcategory);
+  // Scenarios in no benchmark (other trainers, unbenchmarked KovaaK's) count as Other.
+  const typeOf = (r: AdviceRecording): AimType => {
+    const l = byKey.get(scenarioKey(nameOf(r)!));
+    return l ? aimType(l.s.category, l.s.subcategory) : 'Other';
   };
   const fired = new Map<string, { rec: AdviceRecording; check: Check }[]>();
   for (const rec of recent) {
@@ -158,27 +208,86 @@ function habits(recordings: readonly AdviceRecording[], byKey: Map<string, Bench
     }
   }
 
+  const weekStart = now - 7 * DAY_MS;
   const found: (Advice & { share: number })[] = [];
   for (const [group, hits] of fired) {
     const text = HABIT_TEXT[group];
     if (!text) continue;
-    const eligible = recent.filter((r) => applies(group, r.summary, typeOf(r))).length;
-    if (eligible < HABIT_MIN_RECORDINGS || hits.length / eligible < HABIT_SHARE) continue;
+    const eligible = recent.filter((r) => applies(group, r.summary, typeOf(r)));
+    if (eligible.length < HABIT_MIN_RECORDINGS || hits.length / eligible.length < HABIT_SHARE) continue;
     const measured = habitEvidence(group, hits);
     if (!measured) continue;
+    const week = (inWeek: (t: number) => boolean): [number, number] => [
+      hits.filter((h) => inWeek(h.rec.startedAt.getTime())).length,
+      eligible.filter((r) => inWeek(r.startedAt.getTime())).length,
+    ];
+    const thisWeek = week((t) => t >= weekStart);
+    const lastWeek = week((t) => t < weekStart);
     found.push({
       id: `habit:${group}`,
       kind: isTrackingGroup(group) ? 'habit-tracking' : 'habit-clicking',
       ...text,
-      evidence: `${measured} · in ${hits.length} of your last ${eligible} recordings (${ADVICE_WINDOW_DAYS} days)`,
-      scenario: mostCommon(hits.map((h) => (h.rec.scenario ?? h.rec.label)!)),
-      share: hits.length / eligible,
+      evidence: `${measured} · in ${hits.length} of your last ${eligible.length} recordings (${ADVICE_WINDOW_DAYS} days)`,
+      scenario: mostCommon(hits.map((h) => nameOf(h.rec)!)),
+      why: HABIT_WHY[group],
+      group,
+      trend: thisWeek[1] >= TREND_MIN && lastWeek[1] >= TREND_MIN ? { thisWeek, lastWeek } : undefined,
+      examples: hits.slice(0, MAX_EXAMPLES).map((h) => ({
+        id: h.rec.id,
+        scenario: nameOf(h.rec)!,
+        date: h.rec.startedAt,
+        value: exampleValue(h.check, h.rec.summary),
+      })),
+      share: hits.length / eligible.length,
     });
   }
   return found
     .sort((a, b) => b.share - a.share)
     .slice(0, MAX_HABITS)
     .map(({ share: _s, ...a }) => a);
+}
+
+/** One recording's measurement, short. */
+function exampleValue(c: Check, s: AimSummary): string {
+  const v = c.value;
+  if (c.id.startsWith('miss-')) {
+    const kind = c.id.slice(5) as MissKind;
+    return `${s.missKinds[kind]} of ${s.shots - s.hits} misses`;
+  }
+  switch (c.id) {
+    case 'lean-left':
+    case 'lean-right':
+    case 'lean-above':
+    case 'lean-below':
+      return `${v.toFixed(2)}° ${c.id.slice(5)}`;
+    case 'slow-reaction':
+      return `${Math.round(v)} ms to react`;
+    case 'trails-ms':
+      return `${Math.round(v)} ms behind`;
+    case 'trails-deg':
+      return `${v.toFixed(1)}° behind`;
+    case 'behind-target':
+      return `behind ${pct(v)} of the time`;
+    case 'leads-ms':
+      return `${Math.round(v)} ms ahead`;
+    case 'leads-deg':
+      return `${v.toFixed(1)}° ahead`;
+    case 'ahead-of-target':
+      return `ahead ${pct(v)} of the time`;
+    case 'vertical-tracking':
+      return `vertical error ${v.toFixed(1)}×`;
+    case 'tracking-overshoot':
+    case 'tracking-undershoot':
+      return `${pct(v)} of times off`;
+    case 'slow-turns':
+      return `${Math.round(v)} ms per turn`;
+    case 'dash-flicks':
+      return `${pct(v)} landed`;
+    case 'shaky-tracking':
+      return `jitter ${v.toFixed(2)}°`;
+    default:
+      return '';
+  }
 }
 
 function mostCommon(xs: string[]): string {
@@ -249,13 +358,14 @@ const MISS_WORD: Record<MissKind, string> = {
 
 interface ScenarioRuns {
   s: BenchmarkScenario;
+  tab: Benchmark;
   /** All runs of the scenario, oldest first. */
   all: Run[];
 }
 
-function plateaus(list: ScenarioRuns[], since: number, b: Benchmark, benchmarks: readonly Benchmark[]): Advice[] {
+function plateaus(list: ScenarioRuns[], since: number, benchmarks: readonly Benchmark[]): Advice[] {
   const found: (Advice & { stuck: number })[] = [];
-  for (const { s, all } of list) {
+  for (const { s, tab, all } of list) {
     const recent = all.filter((r) => r.playedAt.getTime() >= since);
     if (recent.length < RECENT_BLOCK) continue;
     const { slopePct } = scenarioTrend(recent);
@@ -271,7 +381,7 @@ function plateaus(list: ScenarioRuns[], since: number, b: Benchmark, benchmarks:
     const stuck = all.length - 1 - lastPb;
     if (stuck < PLATEAU_RUNS) continue;
     const name = all[all.length - 1].scenario;
-    const harder = harderScenario(s, b, benchmarks);
+    const harder = harderScenario(s, tab, benchmarks);
     const last = median(recent.slice(-RECENT_BLOCK).map((r) => r.score));
     found.push({
       id: `plateau:${scenarioKey(name)}`,
@@ -280,6 +390,8 @@ function plateaus(list: ScenarioRuns[], since: number, b: Benchmark, benchmarks:
       text: harder ? `Play ${harder} (harder) for a while, then come back.` : 'Play a harder variant for a while, then come back.',
       evidence: `No PB in ${stuck} runs · best ${fmtScore(best.score)} on ${fmtDate(best.playedAt)} · last ${RECENT_BLOCK} runs median ${fmtScore(last)}`,
       scenario: name,
+      why: 'A harder version forces faster, more precise movement, so the easier one feels slower when you come back.',
+      recent: recent.slice(-RECENT_BLOCK).map((r) => r.score),
       stuck,
     });
   }
@@ -344,6 +456,8 @@ function speedAccuracy(list: ScenarioRuns[], since: number): Advice[] {
         text: 'Rebuild accuracy first.',
         evidence: `Accuracy ${pct(accBefore)} → ${pct(accNow)} (median, last ${RECENT_BLOCK} runs vs the ${RECENT_BLOCK} before) · score ${fmtScore(scoreBefore)} → ${fmtScore(scoreNow)}`,
         scenario: name,
+        why: 'Missed shots cost more than the time saved by rushing.',
+        recent: last.map((r) => r.score),
       });
       continue;
     }
@@ -357,6 +471,8 @@ function speedAccuracy(list: ScenarioRuns[], since: number): Advice[] {
         text: 'A few more misses are fine.',
         evidence: `Accuracy ${pct(accNow)} (median, last ${RECENT_BLOCK} runs) · no PB in ${sincePb} runs`,
         scenario: name,
+        why: 'With accuracy this high, time per kill is what’s holding your score.',
+        recent: last.map((r) => r.score),
       });
   }
   return out;
