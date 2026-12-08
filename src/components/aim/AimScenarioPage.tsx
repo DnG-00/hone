@@ -72,8 +72,8 @@ export function AimScenarioPage({ name }: { name: string }) {
       <PageHeader
         back={
           <Button variant="link" className="text-ink-3" asChild>
-            <a href={href({ page: 'aim' })}>
-              <ChevronLeft /> Aim
+            <a href={href({ page: 'recordings' })}>
+              <ChevronLeft /> Recordings
             </a>
           </Button>
         }

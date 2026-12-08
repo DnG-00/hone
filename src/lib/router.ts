@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 export type Route =
   | { page: 'aim' }
+  | { page: 'recordings' }
   | { page: 'aimRecording'; id: string }
   | { page: 'aimScenario'; name: string }
   | { page: 'benchmarks'; id?: string }
@@ -15,6 +16,7 @@ export function parseHash(hash: string): Route {
   const [, page, arg] = hash.replace(/^#/, '').split('/');
   const id = arg ? decodeURIComponent(arg) : undefined;
   if (page === 'aim' && id) return { page: 'aimRecording', id };
+  if (page === 'recordings') return { page: 'recordings' };
   if (page === 'scenario' && id) return { page: 'aimScenario', name: id };
   if (page === 'analysis') return { page: 'analysis', id };
   if (page === 'benchmarks') return { page: 'benchmarks', id };
@@ -25,6 +27,8 @@ export function parseHash(hash: string): Route {
 
 export function href(route: Route): string {
   switch (route.page) {
+    case 'recordings':
+      return '#/recordings';
     case 'aimRecording':
       return `#/aim/${encodeURIComponent(route.id)}`;
     case 'aimScenario':

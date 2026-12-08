@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { lazy, Suspense } from 'react';
 import { AimPage } from './components/aim/AimPage';
+import { RecordingsPage } from './components/aim/RecordingsPage';
 import { AimRecordingPage } from './components/aim/AimRecordingPage';
 import { AimScenarioPage } from './components/aim/AimScenarioPage';
 import { Analysis } from './components/Analysis';
@@ -63,6 +64,8 @@ function Page({ route }: { route: Route }) {
     case 'aim':
     case 'ui':
       return <AimPage />;
+    case 'recordings':
+      return <RecordingsPage />;
     case 'aimRecording':
       return <AimRecordingPage id={route.id} />;
     case 'aimScenario':

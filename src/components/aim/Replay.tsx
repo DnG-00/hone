@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
 import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
@@ -33,6 +33,8 @@ export interface ReplayMark {
   t: number;
   hit: boolean;
   color: string;
+  /** What the shot was, shown on hover in the shot timeline. */
+  label?: string;
 }
 
 function markPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
@@ -663,18 +665,18 @@ export function Replay({
         className="mt-2 w-full accent-[var(--accent)]"
         aria-label="Position"
       />
-      {showMarks && spans.length > 0 && (
-        <SpanTicks
-          spans={spans}
-          start={start}
-          duration={replay.duration}
-          onJump={(t) => {
-            setPlaying(false);
-            onTime(Math.max(0, t - LEAD_MS));
-          }}
-        />
-      )}
-      {states && <StateStrip states={states} replay={replay} time={time} onTime={onTime} />}
+      <Timeline
+        shots={showMarks ? shotIdx : []}
+        spans={showMarks ? spans : []}
+        states={states}
+        replay={replay}
+        start={start}
+        time={time}
+        onTime={(t) => {
+          setPlaying(false);
+          onTime(t);
+        }}
+      />
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         <span>{VIEW_HELP[view]}</span>
         <span className="flex items-center gap-1.5">
@@ -709,11 +711,15 @@ function StateStrip({
   states,
   replay,
   time,
+  from,
+  span,
   onTime,
 }: {
   states: (TrackState | null)[];
   replay: ReplayData;
   time: number;
+  from: number;
+  span: number;
   onTime: (ms: number) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -725,7 +731,7 @@ function StateStrip({
     ro.observe(c);
     return () => ro.disconnect();
   }, []);
-  const H = 10;
+  const H = 16;
   useEffect(() => {
     const c = ref.current;
     if (!c || !w) return;
@@ -736,41 +742,34 @@ function StateStrip({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, H);
-    const dur = Math.max(1, replay.duration);
+    const x = (t: number) => ((t - from) / span) * w;
     const color = Object.fromEntries(TRACK_STATES.map((k) => [k, cssVar(c, TRACK_STATE_COLORS[k])])) as Record<TrackState, string>;
     for (let k = 0; k < states.length; k++) {
       const st = states[k];
       if (!st) continue;
-      const x0 = (replay.t[k] / dur) * w;
-      const x1 = k + 1 < replay.t.length ? (replay.t[k + 1] / dur) * w : w;
+      const t1 = k + 1 < replay.t.length ? replay.t[k + 1] : replay.duration;
+      if (t1 < from || replay.t[k] > from + span) continue;
+      const x0 = x(replay.t[k]);
       ctx.fillStyle = color[st];
-      ctx.fillRect(x0, 0, Math.max(0.5, x1 - x0), H);
+      ctx.fillRect(x0, 0, Math.max(0.5, x(t1) - x0), H);
     }
     // Current position.
-    ctx.fillStyle = cssVar(c, 'var(--ink)');
-    ctx.fillRect(Math.round((time / dur) * w) - 1, 0, 2, H);
-  }, [states, replay, time, w]);
+    if (time >= from && time <= from + span) {
+      ctx.fillStyle = cssVar(c, 'var(--ink)');
+      ctx.fillRect(Math.round(x(time)) - 1, 0, 2, H);
+    }
+  }, [states, replay, time, w, from, span]);
   return (
-    <div className="mt-1">
-      <canvas
-        ref={ref}
-        style={{ height: H }}
-        className="block w-full cursor-pointer rounded-sm bg-surface-2"
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          onTime(((e.clientX - r.left) / r.width) * replay.duration);
-        }}
-        aria-label="Where the crosshair was relative to the target over time"
-      />
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-3">
-        {TRACK_STATES.map((k) => (
-          <span key={k} className="flex items-center gap-1">
-            <span className="inline-block h-2 w-3 rounded-sm" style={{ background: TRACK_STATE_COLORS[k] }} />
-            {TRACK_STATE_LABELS[k]}
-          </span>
-        ))}
-      </div>
-    </div>
+    <canvas
+      ref={ref}
+      style={{ height: H }}
+      className="block w-full flex-1 cursor-pointer rounded-sm bg-surface-2"
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        onTime(from + ((e.clientX - r.left) / r.width) * span);
+      }}
+      aria-label="Where the crosshair was relative to the target over time"
+    />
   );
 }
 
@@ -842,36 +841,146 @@ function Caption({
   );
 }
 
-/** One tick per highlighted stretch along the timeline; hover for what it was, click to jump there. */
-function SpanTicks({
+/** Timeline window when zoomed in (ms); longer recordings start zoomed in. */
+const WINDOW_MS = 15_000;
+
+/**
+ * Everything along the recording, under the position slider, one labelled row
+ * each: missed and hit clicks, tracking misses (as stretches), and where the
+ * crosshair was relative to the target. Zoomed in, all rows show the same 15 s
+ * window following playback, so nothing piles up; zoomed out, the whole
+ * recording. Hover a mark for what it was; click to jump just before it.
+ * Anything not played yet is faded.
+ */
+function Timeline({
+  shots,
   spans,
+  states,
+  replay,
   start,
-  duration,
-  onJump,
+  time,
+  onTime,
 }: {
+  shots: { s: ReplayMark; rt: number }[];
   spans: ReplaySpan[];
+  states?: (TrackState | null)[] | null;
+  replay: ReplayData;
   start: number;
-  duration: number;
-  onJump: (t: number) => void;
+  time: number;
+  onTime: (t: number) => void;
 }) {
-  const dur = Math.max(1, duration);
+  const dur = Math.max(1, replay.duration);
+  const [zoomed, setZoomed] = useState(dur > WINDOW_MS);
+  const span = zoomed ? Math.min(WINDOW_MS, dur) : dur;
+  // Keep the playhead a third of the way in, clamped to the recording.
+  const from = zoomed ? Math.min(Math.max(0, time - span / 3), dur - span) : 0;
+  const x = (t: number) => `${((t - from) / span) * 100}%`;
+  const inView = (t0: number, t1 = t0) => t1 >= from && t0 <= from + span;
+  const jump = (t: number) => onTime(Math.max(0, t - LEAD_MS));
+  const step = span > 40_000 ? 10_000 : span > 15_000 ? 5_000 : 2_000;
+  const ticks: number[] = [];
+  for (let t = Math.ceil(from / step) * step; t <= from + span; t += step) ticks.push(t);
+  if (!shots.length && !spans.length && !states) return null;
+
+  const misses = shots.filter((x) => !x.s.hit).length;
+  const summary = [
+    shots.length > 0 && `${shots.length - misses} hits · ${misses} misses`,
+    spans.length > 0 && `${spans.length} times off the target`,
+  ].filter(Boolean);
+  const playhead = inView(time) && (
+    <span className="pointer-events-none absolute inset-y-0 w-px bg-ink-3" style={{ left: x(time) }} aria-hidden />
+  );
+  const row = (label: string, body: ReactNode) => (
+    <div className="flex items-center gap-2">
+      <span className="w-20 shrink-0 text-xs text-ink-3">{label}</span>
+      {body}
+    </div>
+  );
+  const shotRow = (hit: boolean) => (
+    <div className="relative h-5 flex-1 rounded-sm bg-surface-2/50">
+      {shots
+        .filter(({ s, rt }) => s.hit === hit && inView(rt))
+        .map(({ s, rt }) => {
+          const label = `${fmt(rt)} · ${s.label ?? (s.hit ? 'Hit' : 'Miss')}`;
+          return (
+            <button
+              key={s.t}
+              type="button"
+              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[opacity,scale] hover:scale-150 ${rt > time ? 'opacity-40' : ''} ${
+                hit ? 'size-2' : 'size-3 border-2 bg-surface'
+              }`}
+              style={{ left: x(rt), ...(hit ? { background: s.color } : { borderColor: s.color }) }}
+              title={label}
+              aria-label={label}
+              onClick={() => jump(rt)}
+            />
+          );
+        })}
+      {playhead}
+    </div>
+  );
+
   return (
-    <div className="relative mt-1 h-2.5 w-full" aria-label="Misses along the recording">
-      {spans.map((sp) => {
-        const t = sp.at - start;
-        const jump = spanJump(sp) - start;
-        return (
-          <button
-            key={sp.start}
-            type="button"
-            className="absolute top-0 h-full w-[3px] -translate-x-1/2 rounded-sm hover:scale-x-[2.5]"
-            style={{ left: `${(t / dur) * 100}%`, background: sp.color }}
-            title={`${sp.label} · ${fmt(t)}`}
-            aria-label={`${sp.label} at ${fmt(t)}`}
-            onClick={() => onJump(jump)}
-          />
-        );
-      })}
+    <div className="mt-3 space-y-1.5" aria-label="Timeline">
+      <div className="flex items-center justify-between text-xs text-ink-3">
+        <span className="num">
+          {summary.join(' · ')}
+          {zoomed && `${summary.length ? ' · ' : ''}showing ${fmt(from)}–${fmt(from + span)}`}
+        </span>
+        {dur > WINDOW_MS && (
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setZoomed((z) => !z)}>
+            {zoomed ? 'Show whole recording' : 'Zoom in'}
+          </Button>
+        )}
+      </div>
+      {shots.length > 0 && row('Misses', shotRow(false))}
+      {shots.length > 0 && row('Hits', shotRow(true))}
+      {spans.length > 0 &&
+        row(
+          'Off target',
+          <div className="relative h-5 flex-1 rounded-sm bg-surface-2/50">
+            {spans
+              .filter((sp) => inView(sp.start - start, sp.end - start))
+              .map((sp) => {
+                const t0 = Math.max(from, sp.start - start);
+                const t1 = Math.min(from + span, sp.end - start);
+                const label = `${sp.label} · ${fmt(sp.at - start)}`;
+                return (
+                  <button
+                    key={sp.start}
+                    type="button"
+                    className={`absolute top-1 bottom-1 min-w-1 rounded-sm transition-opacity hover:brightness-125 ${sp.start - start > time ? 'opacity-40' : ''}`}
+                    style={{ left: x(t0), width: `${((t1 - t0) / span) * 100}%`, background: sp.color }}
+                    title={label}
+                    aria-label={label}
+                    onClick={() => jump(spanJump(sp) - start)}
+                  />
+                );
+              })}
+            {playhead}
+          </div>,
+        )}
+      {states && row('Position', <StateStrip states={states} replay={replay} time={time} from={from} span={span} onTime={onTime} />)}
+      <div className="flex gap-2">
+        <span className="w-20 shrink-0" />
+        <div className="num relative h-4 flex-1 text-[11px] text-ink-3">
+          {ticks.map((t) => (
+            <span key={t} className="absolute -translate-x-1/2" style={{ left: x(t) }}>
+              {Math.round(t / 1000)}s
+            </span>
+          ))}
+        </div>
+      </div>
+      {states && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 pl-22 text-xs text-ink-3">
+          {TRACK_STATES.map((k) => (
+            <span key={k} className="flex items-center gap-1">
+              <span className="inline-block h-2 w-3 rounded-sm" style={{ background: TRACK_STATE_COLORS[k] }} />
+              {TRACK_STATE_LABELS[k]}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

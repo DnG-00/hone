@@ -1,4 +1,4 @@
-import { BarChart3, Crosshair, FolderOpen, RefreshCw, Settings, Trophy } from 'lucide-react';
+import { BarChart3, Crosshair, Film, FolderOpen, RefreshCw, Settings, Trophy } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { applyAimSettings, startAimService, useAimStatus } from '../../lib/aim/service';
 import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
@@ -8,7 +8,8 @@ import { changeStatsDir, rescanStats, startStatsSync, useStatsSync } from '../..
 import { IconButton, Switch } from '../ui';
 
 const NAV: { label: string; icon: ReactNode; to: Route; match: Route['page'][] }[] = [
-  { label: 'Aim', icon: <Crosshair />, to: { page: 'aim' }, match: ['aim', 'aimRecording', 'aimScenario'] },
+  { label: 'Aim', icon: <Crosshair />, to: { page: 'aim' }, match: ['aim'] },
+  { label: 'Recordings', icon: <Film />, to: { page: 'recordings' }, match: ['recordings', 'aimRecording', 'aimScenario'] },
   { label: 'Benchmarks', icon: <Trophy />, to: { page: 'benchmarks' }, match: ['benchmarks'] },
   { label: 'Analysis', icon: <BarChart3 />, to: { page: 'analysis' }, match: ['analysis'] },
 ];
