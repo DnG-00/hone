@@ -11,6 +11,16 @@ export async function deleteVideo(name: string): Promise<void> {
   if (isDesktop) await invoke('aim_delete_video', { name });
 }
 
+/** Use `dir` for videos (empty = the app data folder). Returns the folder in use. */
+export async function setVideoFolder(dir: string): Promise<string> {
+  return isDesktop ? invoke<string>('aim_set_video_dir', { dir: dir || null }) : '';
+}
+
+/** Move the existing videos into `dir` and use it from now on; returns them at their new paths. */
+export async function moveVideos(dir: string): Promise<VideoFile[]> {
+  return isDesktop ? invoke<VideoFile[]>('aim_move_videos', { dir: dir || null }) : [];
+}
+
 export async function deleteAllVideos(): Promise<void> {
   if (isDesktop) await invoke('aim_delete_all_videos');
 }

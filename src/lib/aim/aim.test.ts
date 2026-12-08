@@ -6,6 +6,7 @@ import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './re
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runWindow, splitRecordings } from './segment';
 import { aimTrend, groupByScenario } from './format';
+import { toPrune } from './retention';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
@@ -598,5 +599,46 @@ describe('scenario grouping and trend', () => {
     const [t, c] = aimTrend([clicking, tracking], new Map([['run1', 1234]]));
     expect(t).toMatchObject({ id: 'b', hitRate: null, onTarget: 0.5, behind: 0.3, ahead: 0.1, dashLanded: 0.75, overshoot: 0.75, undershoot: 0.25, score: null });
     expect(c).toMatchObject({ id: 'a', hitRate: 0.6, onTarget: null, overshoot: 0.75, undershoot: 0.25, score: 1234 });
+  });
+});
+
+describe('cleanup rules', () => {
+  const DAY = 86_400_000;
+  const GB = 1024 ** 3;
+  const now = T0 + 100 * DAY;
+  // id, age in days, video GB
+  const rec = (id: string, days: number, gb = 0, extra: object = {}) => ({
+    id,
+    startedAt: new Date(now - days * DAY),
+    bytes: 1000,
+    trace: {},
+    video: gb ? { bytes: gb * GB } : null,
+    ...extra,
+  });
+  const none = { retentionDays: 0, maxStorageGB: 0, maxRecordings: 0 };
+  const recs = [rec('a', 1, 1), rec('b', 5, 2), rec('c', 10, 3), rec('d', 40, 1), rec('e', 60, 0, { trace: null })];
+
+  it('keeps everything with no limits, and skips recordings already cleaned', () => {
+    expect(toPrune(recs, none, now)).toEqual([]);
+    expect(toPrune(recs, { ...none, retentionDays: 1 }, now)).not.toContain('e');
+  });
+
+  it('removes by age', () => {
+    expect(toPrune(recs, { ...none, retentionDays: 30 }, now)).toEqual(['d']);
+  });
+
+  it('removes the oldest past the count limit', () => {
+    expect(toPrune(recs, { ...none, maxRecordings: 2 }, now)).toEqual(['c', 'd']);
+  });
+
+  it('removes the oldest once the storage limit is reached', () => {
+    // a (1) + b (2) = 3 GB fit; c would make 6.
+    expect(toPrune(recs, { ...none, maxStorageGB: 3.5 }, now)).toEqual(['c', 'd']);
+  });
+
+  it('never removes kept recordings, and they do not count toward limits', () => {
+    const withKept = [rec('k', 2, 5, { keep: true }), ...recs];
+    expect(toPrune(withKept, { ...none, maxStorageGB: 3.5, maxRecordings: 2, retentionDays: 1 }, now)).toEqual(['b', 'c', 'd']);
+    expect(toPrune(withKept, { ...none, maxRecordings: 2 }, now)).toEqual(['c', 'd']);
   });
 });

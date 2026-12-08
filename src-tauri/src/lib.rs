@@ -57,6 +57,8 @@ pub fn run() {
             aim::aim_videos,
             aim::aim_delete_video,
             aim::aim_delete_all_videos,
+            aim::aim_set_video_dir,
+            aim::aim_move_videos,
             aim::aim_steam_info,
             aim::aim_steam_clip
         ])

@@ -183,11 +183,72 @@ pub fn aim_save_debug(app: AppHandle, aim: State<Aim>, count: u32) -> Result<Str
     Ok(dir.to_string_lossy().into_owned())
 }
 
-fn video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+/// Folder the user picked for videos; None = `aim-video` in the app data folder.
+static VIDEO_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+fn default_video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     use tauri::Manager;
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("aim-video");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("aim-video"))
+}
+
+/// `dir` if given (trimmed, non-empty), else the default folder.
+fn resolve_video_dir(app: &AppHandle, dir: Option<&str>) -> Result<std::path::PathBuf, String> {
+    match dir.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => Ok(std::path::PathBuf::from(d)),
+        None => default_video_dir(app),
+    }
+}
+
+fn video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = match VIDEO_DIR.lock().unwrap().clone() {
+        Some(d) => d,
+        None => default_video_dir(app)?,
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't use the video folder {}: {e}", dir.display()))?;
     Ok(dir)
+}
+
+/// Use `dir` for videos from now on (and let the webview play files in it).
+fn use_video_dir(app: &AppHandle, dir: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't use the video folder {}: {e}", dir.display()))?;
+    app.asset_protocol_scope().allow_directory(&dir, true).map_err(|e| e.to_string())?;
+    let default = default_video_dir(app)?;
+    *VIDEO_DIR.lock().unwrap() = (dir != default).then(|| dir.clone());
+    Ok(dir)
+}
+
+/// Set the video folder (empty = default). Returns the folder in use.
+#[tauri::command]
+pub fn aim_set_video_dir(app: AppHandle, dir: Option<String>) -> Result<String, String> {
+    let dir = resolve_video_dir(&app, dir.as_deref())?;
+    Ok(use_video_dir(&app, dir)?.to_string_lossy().into_owned())
+}
+
+/// Move Hone's videos into `dir` (empty = default) and use it from now on.
+/// Returns the videos at their new paths.
+#[tauri::command]
+pub async fn aim_move_videos(app: AppHandle, dir: Option<String>) -> Result<Vec<VideoFile>, String> {
+    let from = video_dir(&app)?;
+    let to = resolve_video_dir(&app, dir.as_deref())?;
+    std::fs::create_dir_all(&to).map_err(|e| format!("Can't use the video folder {}: {e}", to.display()))?;
+    let same = std::fs::canonicalize(&from).ok() == std::fs::canonicalize(&to).ok();
+    if !same {
+        for v in aim_videos(app.clone())? {
+            move_file(std::path::Path::new(&v.path), &to.join(&v.name))?;
+        }
+    }
+    use_video_dir(&app, to)?;
+    aim_videos(app)
+}
+
+/// Rename, or copy and delete when the folders are on different drives.
+fn move_file(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to).map_err(|e| format!("Couldn't move {}: {e}", from.display()))?;
+    std::fs::remove_file(from).map_err(|e| e.to_string())
 }
 
 /// Finished recording videos, oldest first.

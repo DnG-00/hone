@@ -34,8 +34,14 @@ export interface AimSettings {
   rateHz: number;
   /** Share of the game area (width and height) captured around the crosshair. */
   crop: number;
-  /** Days to keep replays (0 = forever); summaries are kept regardless. */
+  /** Remove replays and videos older than this many days (0 = no limit). Summaries are kept. */
   retentionDays: number;
+  /** Remove the oldest replays and videos once they use more than this many GB (0 = no limit). */
+  maxStorageGB: number;
+  /** Keep replays and videos of only the newest this many recordings (0 = no limit). */
+  maxRecordings: number;
+  /** Folder for the video copies; empty = the app data folder. */
+  videoFolder: string;
   /** Copy Steam's background game recording of each recording (desktop app). */
   steamVideo: boolean;
   /** Steam's game recording folder; empty = find it automatically. */
@@ -58,6 +64,9 @@ export const DEFAULT_SETTINGS: AimSettings = {
   rateHz: 60,
   crop: 0.5,
   retentionDays: 30,
+  maxStorageGB: 0,
+  maxRecordings: 0,
+  videoFolder: '',
   steamVideo: true,
   steamFolder: '',
   version: 2,
