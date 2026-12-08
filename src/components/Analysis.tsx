@@ -10,20 +10,20 @@ import {
   Tooltip,
   type TooltipContentProps,
 } from 'recharts';
-import { sheetName, tabNames, type Benchmark } from '../lib/benchmark';
+import type { Benchmark } from '../lib/benchmark';
 import { db } from '../lib/db';
 import { fmtScore } from '../lib/format';
 import { href } from '../lib/router';
 import { bestScores, mostPlayedBenchmark, rankText, rateBenchmark, valueRank, type SubcategoryRating } from '../lib/rating';
-import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { SettingsCard } from './InsightCards';
+import { BenchmarkPicker } from './BenchmarkPicker';
 import { ClosestRankUps, MissesByCategory, RankHistory } from './AnalysisCards';
 import { rankColor } from '../lib/rankColors';
 import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
-import { Heading, Select, Stat as Tile } from './ui';
+import { Heading, PageHeader, Stat as Tile } from './ui';
 
 export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
@@ -67,7 +67,6 @@ function AnalysisView({
 }) {
   const rating = useMemo(() => rateBenchmark(b, bests), [b, bests]);
   const current = useCurrentRank(b, bests);
-  const sheets = [...groupBy(benchmarks, (x) => x.sheetId)];
 
   // Only subcategories that count toward the rank (Voltaic: not Strafe).
   const counted = rating.subcategories.filter((x) => x.counted);
@@ -81,24 +80,11 @@ function AnalysisView({
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <div>
-          <Heading level="page">Skill analysis</Heading>
-          <p className="text-sm text-ink-3">
-            Rated with {energy ? 'this benchmark’s energy system' : 'this benchmark’s rank rules'}.
-          </p>
-        </div>
-        <Select
-          className="ml-auto w-72"
-          aria-label="Benchmark"
-          value={b.id}
-          onChange={(id) => (location.hash = href({ page: 'analysis', id }))}
-          options={sheets.flatMap(([, tabs]) => {
-            const names = tabNames(tabs);
-            return tabs.map((t) => ({ value: t.id, label: `${sheetName(t)} – ${names.get(t.id)}` }));
-          })}
-        />
-      </div>
+      <PageHeader
+        title="Skill analysis"
+        description={`Where you're strong and weak on a benchmark, rated with ${energy ? 'its energy system' : 'its rank rules'}.`}
+      />
+      <BenchmarkPicker benchmarks={benchmarks} selected={b} page="analysis" />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <CurrentRankTile current={current} b={b} />

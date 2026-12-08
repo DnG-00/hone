@@ -21,7 +21,8 @@ import { useCurrentRank } from '../lib/sheetRank';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { ExternalLink, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { Button, Heading, Input, PrivacyNote, Stat as Tile, useConfirm } from './ui';
+import { Button, Heading, Input, PageHeader, PrivacyNote, Stat as Tile, useConfirm } from './ui';
+import { BenchmarkPicker } from './BenchmarkPicker';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
 
@@ -35,30 +36,19 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
   const selected = benchmarks.find((b) => b.id === selectedId) ?? benchmarks[0];
   if (!selected) return <ImportCard />;
 
-  // One tab per imported spreadsheet; its sheets become sub-tabs.
-  const sheets = [...groupBy(benchmarks, (b) => b.sheetId)];
-  const tabs = sheets.find(([id]) => id === selected.sheetId)![1];
-  const names = tabNames(tabs);
+  const tabs = benchmarks.filter((x) => x.sheetId === selected.sheetId);
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <nav className="flex flex-wrap gap-1 rounded-md border border-line bg-surface p-0.5" aria-label="Benchmarks">
-          {sheets.map(([id, group]) => (
-            <a
-              key={id}
-              href={href({ page: 'benchmarks', id: group[0].id })}
-              aria-current={id === selected.sheetId ? 'page' : undefined}
-              className={`rounded px-3 py-1 text-sm ${id === selected.sheetId ? 'bg-surface-2 font-medium text-ink' : 'text-ink-3 hover:text-ink'}`}
-            >
-              {sheetName(group[0])}
-            </a>
-          ))}
-        </nav>
-        <Button className="ml-auto" variant={adding ? 'ghost' : 'secondary'} icon={adding ? <X /> : <Plus />} onClick={() => setAdding(!adding)}>
-          {adding ? 'Cancel' : 'Add benchmark'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Benchmarks"
+        description="Your personal bests against each imported benchmark's rank scores."
+        actions={
+          <Button variant={adding ? 'ghost' : 'secondary'} icon={adding ? <X /> : <Plus />} onClick={() => setAdding(!adding)}>
+            {adding ? 'Cancel' : 'Add benchmark'}
+          </Button>
+        }
+      />
       {adding && <ImportForm onDone={() => setAdding(false)} onMissing={setMissing} />}
       {missing.length > 0 && (
         <MissingTabsNotice
@@ -67,7 +57,7 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
           onDone={() => setMissing([])}
         />
       )}
-      <BenchmarkView benchmark={selected} tabs={tabs} tabNames={names} runs={runs} onMissing={setMissing} />
+      <BenchmarkView benchmark={selected} benchmarks={benchmarks} tabs={tabs} runs={runs} onMissing={setMissing} />
     </section>
   );
 }
@@ -282,20 +272,21 @@ interface Row {
 
 function BenchmarkView({
   benchmark: b,
+  benchmarks,
   tabs,
-  tabNames: names,
   runs,
   onMissing,
 }: {
   benchmark: Benchmark;
+  benchmarks: Benchmark[];
   tabs: Benchmark[];
-  tabNames: Map<string, string>;
   runs: Run[];
   onMissing: (tabs: Benchmark[]) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
   const [error, setError] = useState<string>();
+  const names = tabNames(tabs);
 
   const best = useMemo(() => {
     const m = new Map<string, { score: number; name: string }>();
@@ -338,52 +329,39 @@ function BenchmarkView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <Heading level="page">
-            <EditableName
-              key={b.sheetId}
-              value={sheetName(b)}
-              original={b.sheetTitle}
-              onSave={(name) => renameSheet(b.sheetId, name)}
-            />
-          </Heading>
-          <p className="text-sm text-ink-3">
-            {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'} · imported {fmtDate(b.importedAt)}
-          </p>
-        </div>
-        <div className="ml-auto flex gap-2">
-          <Button asChild>
-            <a href={`https://docs.google.com/spreadsheets/d/${b.sheetId}/edit#gid=${b.gid}`} target="_blank" rel="noreferrer">
-              <ExternalLink /> Open sheet
-            </a>
-          </Button>
-          <Button icon={<RefreshCw />} loading={busy} onClick={refresh}>
-            {busy ? 'Refreshing…' : 'Refresh'}
-          </Button>
-          <Button variant="ghost" icon={<Trash2 />} className="hover:text-bad" onClick={remove}>
-            Remove
-          </Button>
-        </div>
-      </div>
-      {error && <p className="text-sm text-bad">{error}</p>}
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line">
-        {tabs.length > 1 && (
-          <nav className="-mb-px flex flex-wrap" aria-label="Benchmark tabs">
-            {tabs.map((t) => (
-              <a
-                key={t.id}
-                href={href({ page: 'benchmarks', id: t.id })}
-                aria-current={t.id === b.id ? 'page' : undefined}
-                className={`border-b-2 px-3 py-2 text-sm ${t.id === b.id ? 'border-accent font-medium text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}
-              >
-                {names.get(t.id)}
-              </a>
-            ))}
-          </nav>
-        )}
-        <span className="ml-auto pb-2 text-sm">
+      <BenchmarkPicker
+        benchmarks={benchmarks}
+        selected={b}
+        page="benchmarks"
+        actions={
+          <>
+            <span className="num text-xs text-ink-3">
+              {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'} · imported {fmtDate(b.importedAt)}
+            </span>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <EditableName
+                key={b.sheetId}
+                value={sheetName(b)}
+                original={b.sheetTitle}
+                onSave={(name) => renameSheet(b.sheetId, name)}
+                buttonLabel="Rename"
+                showValue={false}
+              />
+              <Button asChild>
+                <a href={`https://docs.google.com/spreadsheets/d/${b.sheetId}/edit#gid=${b.gid}`} target="_blank" rel="noreferrer">
+                  <ExternalLink /> Open sheet
+                </a>
+              </Button>
+              <Button icon={<RefreshCw />} loading={busy} onClick={refresh}>
+                {busy ? 'Refreshing…' : 'Refresh'}
+              </Button>
+              <Button variant="ghost" icon={<Trash2 />} className="hover:text-bad" onClick={remove}>
+                Remove
+              </Button>
+            </div>
+          </>
+        }
+        tabTrailing={
           <EditableName
             key={b.id}
             value={names.get(b.id) ?? b.title}
@@ -392,8 +370,9 @@ function BenchmarkView({
             buttonLabel="Rename tab"
             showValue={tabs.length === 1}
           />
-        </span>
-      </div>
+        }
+      />
+      {error && <p className="text-sm text-bad">{error}</p>}
 
       <div className="grid grid-cols-3 gap-3">
         <Tile label="Played" value={`${played} / ${rows.length}`} />
