@@ -1,7 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { analyse, findings, MISS_COLORS, MISS_LABELS, nearest, type AimSummary } from '../../lib/aim/analysis';
+import {
+  analyse,
+  findings,
+  MISS_COLORS,
+  MISS_KINDS,
+  MISS_LABELS,
+  nearest,
+  type AimSummary,
+  type TrackMiss,
+} from '../../lib/aim/analysis';
 import { aimUnits, pxToDeg } from '../../lib/aim/geometry';
 import { buildReplay } from '../../lib/aim/replay';
 import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../lib/aim/settings';
@@ -15,7 +24,7 @@ import { href } from '../../lib/router';
 import { btn, primary, secondary } from '../ImportBar';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
-import { Replay } from './Replay';
+import { Replay, type LegendItem, type ReplayMark } from './Replay';
 
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v)} ms`);
@@ -52,7 +61,13 @@ export function AimRecordingPage({ id }: { id: string }) {
         const tg = nearest(f.targets);
         return { s: (f.t - start) / 1000, err: tg ? pxToDeg(Math.hypot(tg.x, tg.y), units.focal) : null };
       });
-    return { units, analysis, replay, start, error };
+    // Clicks by miss type; in tracking, overshoots and undershoots (circles while
+    // tracking, squares for the flick after a dash).
+    const marks: ReplayMark[] = [
+      ...analysis.shots.map((s) => ({ t: s.t, hit: s.hit, color: s.hit ? 'var(--good)' : MISS_COLORS[s.kind ?? 'static'] })),
+      ...(analysis.track?.misses ?? []).map(trackMark),
+    ].sort((a, b) => a.t - b.t);
+    return { units, analysis, replay, start, error, marks };
   }, [rec, run]);
 
   if (rec === undefined) return null;
@@ -114,7 +129,10 @@ export function AimRecordingPage({ id }: { id: string }) {
         <div className="rounded-lg border border-line bg-surface p-4">
           <Replay
             replay={data.replay}
-            shots={data.analysis.shots}
+            shots={data.marks}
+            legend={data.analysis.track ? TRACK_LEGEND : CLICK_LEGEND}
+            jumpLabel="Miss"
+            states={data.analysis.track?.states}
             start={data.start}
             hfov={data.units.hfov}
             focal={data.units.focal}
@@ -257,7 +275,31 @@ function Tiles({ s }: { s: AimSummary }) {
     ]);
     tiles.push(['Jitter', deg(t.jitterDeg), 'Shakiness: error after removing its slow part (RMS)']);
     tiles.push(['Error H / V', `${t.errX.toFixed(2)}° / ${t.errY.toFixed(2)}°`, 'Horizontal / vertical tracking error (RMS)']);
-    tiles.push(['Direction changes', ms(t.reversalMs), 'Target changes direction → you follow (median)']);
+    if (t.states)
+      tiles.push([
+        'Behind / ahead',
+        `${Math.round(t.states.behind * 100)}% / ${Math.round(t.states.ahead * 100)}%`,
+        "Share of the time off the target behind it (trailing along its movement) and ahead of it (past where it's going)",
+      ]);
+    if (t.misses)
+      tiles.push([
+        'Tracking misses',
+        `${t.misses.overshoot} over / ${t.misses.undershoot} under`,
+        'Times off the target for 150 ms or more while it is not dashing, by how you came off it: overshoot = your crosshair went past it, undershoot = it got away from you. Circles on the replay.',
+      ]);
+    if (t.dashFlicks && t.dashes?.count)
+      tiles.push([
+        'Flicks after dashes',
+        `${t.dashFlicks.landed} landed · ${t.dashFlicks.overshoot} over · ${t.dashFlicks.undershoot} under`,
+        `Where your flick ended after each of the ${t.dashes.count} dashes. You started it after ${ms(t.dashFlicks.reactionMs)} and were back on the target after ${ms(t.dashes.followMs)} (medians). Squares on the replay.`,
+      ]);
+    tiles.push([
+      'Direction changes',
+      t.turns?.count ? `${ms(t.turns.followMs)} · ${deg(t.turns.distDeg, 1)}` : ms(t.reversalMs),
+      t.turns?.count
+        ? 'Target turns → you turn (median), and how far you carried on the old way'
+        : 'Target changes direction → you follow (median)',
+    ]);
   }
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -334,6 +376,26 @@ function LabelEditor({ id, value, title, suggestions }: { id: string; value: str
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+
+const CLICK_LEGEND: LegendItem[] = [
+  { label: 'hit', color: 'var(--good)', hit: true },
+  ...MISS_KINDS.map((k) => ({ label: MISS_LABELS[k], color: MISS_COLORS[k] })),
+];
+/** Tracking misses use the click colours for overshoot and undershoot. */
+const TRACK_COLORS = { overshoot: MISS_COLORS.overshoot, undershoot: MISS_COLORS.undershoot, landed: 'var(--good)' };
+const trackMark = (m: TrackMiss): ReplayMark => ({
+  t: m.t,
+  hit: m.kind === 'landed',
+  color: TRACK_COLORS[m.kind],
+  shape: m.group === 'dash' ? 'square' : 'circle',
+});
+const TRACK_LEGEND: LegendItem[] = [
+  { label: 'Overshoot', color: TRACK_COLORS.overshoot },
+  { label: 'Undershoot', color: TRACK_COLORS.undershoot },
+  { label: 'Flick after a dash: overshoot', color: TRACK_COLORS.overshoot, shape: 'square' },
+  { label: 'undershoot', color: TRACK_COLORS.undershoot, shape: 'square' },
+  { label: 'landed', color: TRACK_COLORS.landed, shape: 'square', hit: true },
+];
 
 /** Why a recording has no video, and a way to look for Steam's footage again. */
 function NoVideo({ rec, settings }: { rec: AimRecording; settings: AimSettings }) {

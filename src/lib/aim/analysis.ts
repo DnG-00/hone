@@ -142,6 +142,29 @@ export interface TrackingStats {
   /** Target changes direction → you follow, ms (median). */
   reversalMs: number | null;
   frames: number;
+  /** Share of tracked frames on, behind, ahead of or otherwise off the target (needs a known sensitivity). */
+  states?: Record<TrackState, number>;
+  /** Target direction changes: reaction time and how far you carried on the old way (medians), times you lost it. */
+  turns?: TrackEventStats;
+  /** Target dashes: time to catch up and how far it got ahead (medians), times you lost it. */
+  dashes?: TrackEventStats;
+  /** Tracking misses (off the target, outside dashes): ahead of it = overshoot, behind = undershoot. */
+  misses?: Record<TrackMissKind, number>;
+  /** The flick after each dash: where it ended, and dash → flick start (median, ms). */
+  dashFlicks?: Record<TrackMissKind, number> & { reactionMs: number | null };
+}
+
+const countKinds = (ms: readonly TrackMiss[]): Record<TrackMissKind, number> => ({
+  overshoot: ms.filter((m) => m.kind === 'overshoot').length,
+  undershoot: ms.filter((m) => m.kind === 'undershoot').length,
+  landed: ms.filter((m) => m.kind === 'landed').length,
+});
+
+export interface TrackEventStats {
+  count: number;
+  followMs: number | null;
+  distDeg: number | null;
+  lost: number;
 }
 
 export type ScenarioKind = 'clicking' | 'tracking' | 'mixed';
@@ -177,6 +200,8 @@ export interface AimAnalysis {
   summary: AimSummary;
   shots: Shot[];
   flicks: Flick[];
+  /** Per-frame states and events for the replay (null when not tracking). */
+  track: TrackDetail | null;
 }
 
 // ---- helpers --------------------------------------------------------------
@@ -417,12 +442,140 @@ export function analyseFlicks(frames: readonly AimFrame[], shots: readonly Shot[
 
 // ---- tracking -------------------------------------------------------------
 
+/**
+ * Where the crosshair is relative to a moving target, per frame: on it, behind it
+ * (trailing along its movement), ahead of it (past where it is going), or off it
+ * otherwise (the target is still, or the miss is to the side of its movement).
+ */
+export type TrackState = 'on' | 'behind' | 'ahead' | 'off';
+export const TRACK_STATES: readonly TrackState[] = ['on', 'behind', 'ahead', 'off'];
+export const TRACK_STATE_LABELS: Record<TrackState, string> = {
+  on: 'On target',
+  behind: 'Behind',
+  ahead: 'Ahead',
+  off: 'Off (target still, or to the side)',
+};
+/** CSS colour per state (tokens in index.css; always shown with a label). */
+export const TRACK_STATE_COLORS: Record<TrackState, string> = {
+  on: 'var(--good)',
+  behind: 'var(--miss-2)',
+  ahead: 'var(--miss-1)',
+  off: 'var(--ink-3)',
+};
+
+/** Something the target did that you had to react to. */
+export type TrackEventKind = 'turn' | 'dash';
+
+/**
+ * Overshoot and undershoot in tracking, in two groups that are different skills:
+ * - tracking: a stretch off the target while it isn't dashing, by whether you
+ *   were mostly ahead of it (overshoot) or behind it (undershoot);
+ * - dash: the flick you make after the target dashes, by where it ended: past
+ *   the target (overshoot), short of it (undershoot) or on it (landed).
+ */
+export type TrackGroup = 'tracking' | 'dash';
+export type TrackMissKind = 'overshoot' | 'undershoot' | 'landed';
+
+export interface TrackMiss {
+  group: TrackGroup;
+  /** 'landed' only for dash flicks. */
+  kind: TrackMissKind;
+  /** Where the replay marks it: tracking, the largest error; dash, where the flick ended. */
+  t: number;
+  startT: number;
+  endT: number;
+  /** How far outside the target's edge, degrees (0 when landed). */
+  distDeg: number;
+  /** Dash flicks: dash → flick start, ms (0 if you were already moving that way). */
+  reactionMs?: number;
+}
+
+export interface TrackEvent {
+  kind: TrackEventKind;
+  targetId: number;
+  /** When the target turned or dashed. */
+  t: number;
+  /** Where the replay marks it: turn, where you stopped carrying on; dash, where it was furthest ahead. */
+  markT: number;
+  /**
+   * Turn: time until your crosshair moved the target's new way (reaction), ms.
+   * Dash: time until you were back on the target, ms. Null if not within the window.
+   */
+  followMs: number | null;
+  /** Turn: how far your crosshair carried on the old way. Dash: how far the target got ahead of you. Degrees. */
+  distDeg: number;
+  /** Time off the target in the EVENT_MS after it, ms. */
+  lostMs: number;
+  /** You were on the target when it happened and then off it at least LOST_MS. */
+  lost: boolean;
+}
+
+/** Per-frame states (null = no target or not tracking), events and misses, for the replay. */
+export interface TrackDetail {
+  states: (TrackState | null)[];
+  events: TrackEvent[];
+  misses: TrackMiss[];
+}
+
+/** Below this target speed (deg/s) there is no "behind" or "ahead". */
+const STATE_MIN_SPEED = 8;
+/** A miss mostly to the side of the target's movement is "off", not behind/ahead. */
+const STATE_SIDE = 0.25;
+/** A turn: the target's direction reverses (> 90°), moving at least this fast (deg/s) both ways. */
+const TURN_MIN_SPEED = 10;
+/** Samples to look back for where a turn really happened (its velocity spans 4 frames). */
+const TURN_LOOKBACK = 8;
+/** Turns closer together than this (ms) are one (detection jitter). */
+const TURN_GAP_MS = 150;
+/** A dash: the target speeds up to at least this (deg/s) and DASH_FACTOR× its speed DASH_BEFORE_MS before. */
+const DASH_MIN_SPEED = 60;
+const DASH_FACTOR = 2.5;
+const DASH_BEFORE_MS = 150;
+const DASH_GAP_MS = 400;
+/** How long after a turn to look for you following it (ms). */
+const FOLLOW_MS = 500;
+/** How long after a dash to look for you catching up (ms). */
+const CATCH_MS = 1000;
+/** Window after an event for the distance and time off target (ms). */
+const EVENT_MS = 400;
+/** On the target this soon before an event counts as being on it when it happened (ms). */
+const WAS_ON_MS = 150;
+/** Off the target at least this long (ms) after it, having been on it, is losing it. */
+const LOST_MS = 100;
+/** A turn this soon before a dash (ms) is part of the dash. */
+const TURN_INTO_DASH_MS = 200;
+/** A tracking miss: off the target at least this long (ms), outside dashes. */
+const MISS_MIN_MS = 150;
+/** A tracking miss is typed by how you came off the target: its first part (ms). */
+const MISS_ONSET_MS = 100;
+/**
+ * Overshoot needs at least this share of the error growth from the target moving
+ * away. When both move apart about equally (it turned, you carried on), carrying
+ * on past it is the mistake: overshoot.
+ */
+const MISS_OVERSHOOT_RATIO = 0.75;
+/** The flick after a dash: the fastest movement from just before it to this long after (ms). */
+const FLICK_SEARCH_MS = 600;
+/** A flick is at least this fast (deg/s); slower is just tracking on. */
+const FLICK_MIN_SPEED = 60;
+/** A flick ends when your speed drops below this share of its peak, or rises again. */
+const FLICK_END = 0.25;
+
 export function analyseTracking(
   frames: readonly AimFrame[],
   clicks: readonly AimClick[],
   u: AimUnits,
   onlyWhileHeld: boolean,
 ): TrackingStats | null {
+  return trackingCore(frames, clicks, u, onlyWhileHeld)?.stats ?? null;
+}
+
+function trackingCore(
+  frames: readonly AimFrame[],
+  clicks: readonly AimClick[],
+  u: AimUnits,
+  onlyWhileHeld: boolean,
+): { stats: TrackingStats; detail: TrackDetail } | null {
   const deg = (px: number) => pxToDeg(px, u.focal);
   // Crosshair view angle per frame.
   const yaw: number[] = [];
@@ -435,12 +588,21 @@ export function analyseTracking(
     yaw.push(ya);
     pitch.push(pa);
   }
+  const tracking = (t: number) => !onlyWhileHeld || heldAt(clicks, t);
   type Sample = { i: number; id: number; ex: number; ey: number; on: boolean };
   const samples: Sample[] = [];
+  // How far outside the nearest target's edge the crosshair is, and the target
+  // relative to the crosshair, per frame, degrees.
+  const outside = new Array<number>(frames.length).fill(0);
+  const errX = new Array<number>(frames.length).fill(0);
+  const errY = new Array<number>(frames.length).fill(0);
   frames.forEach((f, i) => {
-    if (onlyWhileHeld && !heldAt(clicks, f.t)) return;
+    if (!tracking(f.t)) return;
     const tg = nearest(f.targets);
     if (!tg) return;
+    outside[i] = Math.max(0, deg(Math.hypot(tg.x, tg.y)) - deg(edgeToCrosshair(tg)));
+    errX[i] = deg(tg.x);
+    errY[i] = deg(tg.y);
     samples.push({ i, id: tg.id, ex: deg(tg.x), ey: deg(tg.y), on: crosshairOn(tg) });
   });
   if (samples.length < 30) return null;
@@ -458,6 +620,8 @@ export function analyseTracking(
       vy: (pitch[s.i] + s.ey - (pitch[b.i] + b.ey)) / dt,
     };
   });
+  // Without a sensitivity the target's own movement is unknown (the crosshair's
+  // part of it is mis-scaled): no behind/ahead or events then.
   const sensKnown = u.sensSource !== 'assumed';
   samples.forEach((s, n) => {
     if (sensKnown) {
@@ -469,8 +633,8 @@ export function analyseTracking(
       lags.push(lag);
       lagMs.push((lag / speed) * 1000);
     } else {
-      // Without a sensitivity the target's own speed is unknown; while tracking
-      // you move with it, so your movement direction stands in for its direction.
+      // While tracking you move with the target, so your movement direction
+      // stands in for its direction.
       const f = frames[s.i];
       const b = frames[Math.max(0, s.i - 4)];
       let mx = 0;
@@ -493,43 +657,242 @@ export function analyseTracking(
     resid.push(Math.hypot(s.ex - mean(win.map((x) => x.ex)), s.ey - mean(win.map((x) => x.ey))));
   });
 
-  // Reversals: horizontal target velocity changes sign; time until the crosshair follows.
-  const reversals: number[] = [];
-  const crossV = (i: number) => {
-    const j = Math.max(0, i - 3);
-    const dt = (frames[i].t - frames[j].t) / 1000;
-    return dt > 0 ? (yaw[i] - yaw[j]) / dt : 0;
-  };
-  // Compare directions only where the speed is clear (> 10°/s), on both sides.
-  let lastSign = 0;
-  let lastId = -1;
+  // Behind / ahead / on / off per frame.
+  const states: (TrackState | null)[] = new Array<TrackState | null>(frames.length).fill(null);
   samples.forEach((s, n) => {
-    const v = vel[n];
-    if (!sensKnown || !v || Math.abs(v.vx) < 10) return;
-    const sign = Math.sign(v.vx);
-    if (s.id === lastId && lastSign !== 0 && sign !== lastSign) {
-      const t0 = frames[s.i].t;
-      for (let i = s.i; i < frames.length && frames[i].t - t0 <= 500; i++) {
-        const cv = crossV(i);
-        if (Math.sign(cv) === sign && Math.abs(cv) > 10) {
-          reversals.push(frames[i].t - t0);
-          break;
-        }
-      }
+    if (s.on) {
+      states[s.i] = 'on';
+      return;
     }
-    lastSign = sign;
-    lastId = s.id;
+    const v = sensKnown ? vel[n] : null;
+    const speed = v ? Math.hypot(v.vx, v.vy) : 0;
+    if (!v || speed < STATE_MIN_SPEED) {
+      states[s.i] = 'off';
+      return;
+    }
+    // Target relative to the crosshair, along the target's movement (+ = it is ahead of you).
+    const along = (s.ex * v.vx + s.ey * v.vy) / speed;
+    states[s.i] =
+      Math.abs(along) < Math.max(0.3, STATE_SIDE * Math.hypot(s.ex, s.ey)) ? 'off' : along > 0 ? 'behind' : 'ahead';
   });
 
+  // Turns and dashes, and how you dealt with each.
+  const events: TrackEvent[] = [];
+  const onAt = (i: number) => states[i] === 'on';
+  const measure = (kind: TrackEventKind, n: number, oldDir: [number, number], dir: [number, number]): TrackEvent => {
+    let s = samples[n];
+    if (kind === 'turn') {
+      // The velocity spans a few frames, so the turn is seen late: it happened
+      // where the target was furthest along its old direction.
+      const along = (x: Sample) => (yaw[x.i] + x.ex) * oldDir[0] + (pitch[x.i] + x.ey) * oldDir[1];
+      for (let k = n - 1; k >= Math.max(0, n - TURN_LOOKBACK); k--) {
+        const x = samples[k];
+        if (x.id !== s.id) break;
+        if (along(x) > along(s)) s = x;
+      }
+    }
+    const t0 = frames[s.i].t;
+    let wasOn = false;
+    for (let j = s.i; j >= 0 && t0 - frames[j].t <= WAS_ON_MS; j--) if (onAt(j)) wasOn = true;
+    let followMs: number | null = null;
+    let dist = 0;
+    let markT = t0;
+    let lostMs = 0;
+    const until = kind === 'turn' ? EVENT_MS : Math.max(EVENT_MS, CATCH_MS);
+    for (let j = s.i + 1; j < frames.length && frames[j].t - t0 <= until; j++) {
+      const f = frames[j];
+      if (!tracking(f.t)) continue;
+      const inWindow = f.t - t0 <= EVENT_MS;
+      const tg = f.targets.find((x) => x.id === s.id) ?? nearest(f.targets);
+      const on = !!tg && crosshairOn(tg);
+      if (inWindow && !on) lostMs += f.t - frames[j - 1].t;
+      if (kind === 'turn') {
+        // Your own movement the old way since the turn.
+        const d = (yaw[j] - yaw[s.i]) * oldDir[0] + (pitch[j] - pitch[s.i]) * oldDir[1];
+        if (d > dist) {
+          dist = d;
+          markT = f.t;
+        }
+        if (followMs === null && f.t - t0 <= FOLLOW_MS) {
+          const dt = (f.t - frames[j - 1].t) / 1000;
+          const cv = dt > 0 ? ((yaw[j] - yaw[j - 1]) * dir[0] + (pitch[j] - pitch[j - 1]) * dir[1]) / dt : 0;
+          if (cv > 10) followMs = f.t - t0;
+        }
+      } else {
+        if (tg && inWindow) {
+          const d = deg(tg.x) * dir[0] + deg(tg.y) * dir[1];
+          if (d > dist) {
+            dist = d;
+            markT = f.t;
+          }
+        }
+        if (followMs === null && on && f.t - t0 > 2 * LOST_MS) followMs = f.t - t0;
+      }
+    }
+    return { kind, targetId: s.id, t: t0, markT, followMs, distDeg: dist, lostMs, lost: wasOn && lostMs >= LOST_MS };
+  };
+  if (sensKnown) {
+    let lastDir: [number, number] | null = null;
+    let lastId = -1;
+    let lastTurn = -Infinity;
+    let lastDash = -Infinity;
+    let back = 0; // sample about DASH_BEFORE_MS earlier
+    samples.forEach((s, n) => {
+      const t0 = frames[s.i].t;
+      while (back < n && frames[samples[back + 1].i].t <= t0 - DASH_BEFORE_MS) back++;
+      if (s.id !== lastId) {
+        lastDir = null;
+        lastId = s.id;
+      }
+      const v = vel[n];
+      if (!v) return;
+      const speed = Math.hypot(v.vx, v.vy);
+      if (speed < TURN_MIN_SPEED) return;
+      const dir: [number, number] = [v.vx / speed, v.vy / speed];
+      const b = samples[back];
+      const bv = vel[back];
+      const before = b && b.id === s.id && bv ? Math.hypot(bv.vx, bv.vy) : null;
+      if (speed >= DASH_MIN_SPEED && before !== null && speed >= before * DASH_FACTOR) {
+        if (t0 - lastDash >= DASH_GAP_MS) {
+          // A turn just before is the start of this dash.
+          const prev = events[events.length - 1];
+          if (prev?.kind === 'turn' && t0 - prev.t <= TURN_INTO_DASH_MS) events.pop();
+          events.push(measure('dash', n, dir, dir));
+          lastDash = t0;
+        }
+      } else if (lastDir && dir[0] * lastDir[0] + dir[1] * lastDir[1] < 0) {
+        if (t0 - lastTurn >= TURN_GAP_MS && t0 - lastDash >= DASH_GAP_MS) events.push(measure('turn', n, lastDir, dir));
+        lastTurn = t0;
+      }
+      lastDir = dir;
+    });
+  }
+
+  const misses: TrackMiss[] = [];
+  // Dashes: the flick you make to get back onto the target, and where it ended.
+  const sp = speeds(frames, u.degPerCount);
+  const windows: [number, number][] = []; // dash → back on it (or flick end): not tracking misses
+  for (const e of events) {
+    if (e.kind !== 'dash') continue;
+    const t0 = e.t;
+    const i0 = frameAt(frames, t0 - 50);
+    let p = -1;
+    for (let j = i0; j < frames.length && frames[j].t <= t0 + FLICK_SEARCH_MS; j++) if (p < 0 || sp[j] > sp[p]) p = j;
+    let until = e.followMs !== null ? t0 + e.followMs : t0 + CATCH_MS;
+    if (p >= 0 && sp[p] >= FLICK_MIN_SPEED) {
+      let a = p;
+      while (a > 0 && sp[a - 1] <= sp[a] && sp[a - 1] >= sp[p] * FLICK_END) a--;
+      let b = p;
+      while (b + 1 < frames.length && sp[b + 1] <= sp[b] && sp[b] >= sp[p] * FLICK_END) b++;
+      const f = frames[b];
+      const tg = f.targets.find((x) => x.id === e.targetId) ?? nearest(f.targets);
+      const dx = yaw[b] - yaw[a];
+      const dy = pitch[b] - pitch[a];
+      const m = Math.hypot(dx, dy);
+      if (tg && m > 0 && tracking(f.t)) {
+        // Target relative to where the flick ended, along the flick (+ = still in front of it).
+        const along = (deg(tg.x) * dx + deg(tg.y) * dy) / m;
+        const kind: TrackMissKind = crosshairOn(tg) ? 'landed' : along > 0 ? 'undershoot' : 'overshoot';
+        misses.push({
+          group: 'dash',
+          kind,
+          t: f.t,
+          startT: frames[a].t,
+          endT: f.t,
+          distDeg: kind === 'landed' ? 0 : outside[b],
+          reactionMs: Math.max(0, frames[a].t - t0),
+        });
+        until = Math.max(until, f.t);
+      }
+    }
+    windows.push([t0 - 50, until]);
+  }
+  // Tracking: each stretch off the target outside dashes, by how you came off it:
+  // your crosshair moving away from the target (went past it) = overshoot, the
+  // target moving away from you (didn't keep up) = undershoot. View angles, frame
+  // by frame: the crosshair's from the mouse, the target's = crosshair + offset.
+  let w = 0;
+  const inDash = (t: number) => {
+    while (w < windows.length && windows[w][1] < t) w++;
+    return w < windows.length && windows[w][0] <= t;
+  };
+  let run: number[] = [];
+  const closeRun = () => {
+    if (run.length > 1 && frames[run[run.length - 1]].t - frames[run[0]].t >= MISS_MIN_MS) {
+      let over = 0;
+      let under = 0;
+      const t0 = frames[run[0]].t;
+      // From the frame before the stretch (still on the target), if there is one.
+      const from = run[0] > 0 && states[run[0] - 1] === 'on' ? run[0] - 1 : run[0];
+      for (let i = from + 1; i <= run[run.length - 1] && frames[i].t - t0 <= MISS_ONSET_MS; i++) {
+        const n = Math.hypot(errX[i], errY[i]);
+        if (n < 1e-6 || states[i] === null) continue;
+        const ux = errX[i] / n; // towards the target
+        const uy = errY[i] / n;
+        const dcx = yaw[i] - yaw[i - 1];
+        const dcy = pitch[i] - pitch[i - 1];
+        over += Math.max(0, -(ux * dcx + uy * dcy));
+        under += Math.max(0, ux * (dcx + errX[i] - errX[i - 1]) + uy * (dcy + errY[i] - errY[i - 1]));
+      }
+      {
+        const peak = run.reduce((x, i) => (outside[i] > outside[x] ? i : x), run[0]);
+        misses.push({
+          group: 'tracking',
+          kind: over >= under * MISS_OVERSHOOT_RATIO ? 'overshoot' : 'undershoot',
+          t: frames[peak].t,
+          startT: frames[run[0]].t,
+          endT: frames[run[run.length - 1]].t,
+          distDeg: outside[peak],
+        });
+      }
+    }
+    run = [];
+  };
+  frames.forEach((f, i) => {
+    const st = states[i];
+    if (st === null || st === 'on' || inDash(f.t)) closeRun();
+    else run.push(i);
+  });
+  closeRun();
+  misses.sort((a, b) => a.t - b.t);
+
+  const shares = Object.fromEntries(TRACK_STATES.map((k) => [k, 0])) as Record<TrackState, number>;
+  for (const s of samples) shares[states[s.i] ?? 'off'] += 1 / samples.length;
+  const sumUp = (kind: TrackEventKind) => {
+    const es = events.filter((e) => e.kind === kind);
+    return {
+      count: es.length,
+      followMs: median(es.flatMap((e) => (e.followMs === null ? [] : [e.followMs]))),
+      distDeg: median(es.map((e) => e.distDeg)),
+      lost: es.filter((e) => e.lost).length,
+    };
+  };
+  const turns = sumUp('turn');
+
   return {
-    onTarget: samples.filter((s) => s.on).length / samples.length,
-    lagDeg: mean(lags),
-    lagMs: median(lagMs),
-    jitterDeg: rms(resid),
-    errX: rms(samples.map((s) => s.ex)),
-    errY: rms(samples.map((s) => s.ey)),
-    reversalMs: median(reversals),
-    frames: samples.length,
+    stats: {
+      onTarget: samples.filter((s) => s.on).length / samples.length,
+      lagDeg: mean(lags),
+      lagMs: median(lagMs),
+      jitterDeg: rms(resid),
+      errX: rms(samples.map((s) => s.ex)),
+      errY: rms(samples.map((s) => s.ey)),
+      reversalMs: turns.followMs,
+      frames: samples.length,
+      ...(sensKnown
+        ? {
+            states: shares,
+            turns,
+            dashes: sumUp('dash'),
+            misses: countKinds(misses.filter((m) => m.group === 'tracking')),
+            dashFlicks: {
+              ...countKinds(misses.filter((m) => m.group === 'dash')),
+              reactionMs: median(misses.flatMap((m) => (m.group === 'dash' && m.reactionMs !== undefined ? [m.reactionMs] : []))),
+            },
+          }
+        : {}),
+    },
+    detail: { states, events, misses },
   };
 }
 
@@ -547,7 +910,8 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
 
   const shots = kind === 'tracking' ? [] : analyseShots(frames, clicks, u, known);
   const flicks = analyseFlicks(frames, shots, u);
-  const tracking = kind === 'clicking' ? null : analyseTracking(frames, clicks, u, heldShare > 0.3);
+  const core = kind === 'clicking' ? null : trackingCore(frames, clicks, u, heldShare > 0.3);
+  const tracking = core?.stats ?? null;
 
   const misses = shots.filter((s) => !s.hit);
   const missKinds = Object.fromEntries(MISS_KINDS.map((k) => [k, 0])) as Record<MissKind, number>;
@@ -557,6 +921,8 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
   return {
     shots,
     flicks,
+    // Behind/ahead and events only for pure tracking: between clicks you aren't tracking.
+    track: kind === 'tracking' ? (core?.detail ?? null) : null,
     summary: {
       kind,
       durationMs,
@@ -638,8 +1004,34 @@ export function findings(s: AimSummary): string[] {
           : `While tracking you run ahead of the target by about ${Math.round(-t.lagMs)} ms.`,
       );
     if (t.errY > t.errX * 1.3 && t.errY > 0.2) out.push('Your vertical tracking error is larger than horizontal.');
+    const st = t.states;
+    if (st && st.behind >= 0.2 && st.behind >= st.ahead * 2)
+      out.push(`You are behind the target ${pct(st.behind)} of the time and ahead of it ${pct(st.ahead)}: keep up with it, or aim a little ahead.`);
+    else if (st && st.ahead >= 0.15 && st.ahead >= st.behind)
+      out.push(`You are ahead of the target ${pct(st.ahead)} of the time (behind ${pct(st.behind)}): you lead it too much.`);
+    const mi = t.misses;
+    const nMiss = mi ? mi.overshoot + mi.undershoot : 0;
+    if (mi && nMiss >= 5) {
+      if (mi.overshoot / nMiss >= 0.65)
+        out.push(
+          `While tracking, ${mi.overshoot} of the ${nMiss} times you came off the target you went past it (overshoot): slow down sooner when it slows or turns.`,
+        );
+      else if (mi.undershoot / nMiss >= 0.65)
+        out.push(
+          `While tracking, ${mi.undershoot} of the ${nMiss} times you came off the target it got away from you (undershoot): match its speed, and react sooner when it speeds up.`,
+        );
+    }
     if (t.reversalMs !== null && t.reversalMs > 200)
       out.push(`When the target changes direction you take ${Math.round(t.reversalMs)} ms to follow.`);
+    const fl = t.dashFlicks;
+    const nFl = fl ? fl.overshoot + fl.undershoot + fl.landed : 0;
+    if (fl && nFl >= 3 && fl.landed / nFl < 0.6) {
+      const worse = fl.overshoot >= fl.undershoot ? 'overshoot' : 'undershoot';
+      out.push(
+        `After a dash your flick lands on the target ${fl.landed} of ${nFl} times; the misses mostly ${worse} (${fl[worse]})` +
+          (worse === 'overshoot' ? ': slow the end of the flick.' : ': commit to the full distance.'),
+      );
+    }
     if (t.jitterDeg > 0.25) out.push(`Your tracking is shaky (jitter ${t.jitterDeg.toFixed(2)}°); try a looser grip.`);
   }
   if (s.units.sensSource !== 'settings')

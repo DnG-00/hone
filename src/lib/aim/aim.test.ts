@@ -299,6 +299,106 @@ describe('analyse', () => {
   });
 });
 
+describe('tracking states and events', () => {
+  const held = (ms: number): AimClick[] => [
+    { t: T0, down: true },
+    { t: T0 + ms, down: false },
+  ];
+  const tri = (t: number) => {
+    const p = (t / 1000) % 2;
+    return (p < 1 ? p : 2 - p) * 30 - 15;
+  };
+  const target = (pos: (t: number) => number, r = 0.5) => [{ id: 1, pos: (t: number) => [pos(t), 0] as [number, number], r, from: 0, to: 1e9 }];
+
+  it('says whether you are behind or ahead of a moving target', () => {
+    // 80 ms behind a target moving at 30°/s (2.4°, off a 0.5° target), then 80 ms ahead.
+    const behind = analyse(simulate(4000, (t) => [tri(Math.max(0, t - 80)), 0], target(tri)), held(4000), UNITS);
+    const b = behind.summary.tracking!.states!;
+    expect(b.behind).toBeGreaterThan(0.7);
+    expect(b.ahead).toBeLessThan(0.1);
+    expect(findings(behind.summary).join(' ')).toMatch(/behind the target \d+% of the time/);
+    const ahead = analyse(simulate(4000, (t) => [tri(t + 80), 0], target(tri)), held(4000), UNITS);
+    expect(ahead.summary.tracking!.states!.ahead).toBeGreaterThan(0.7);
+    // Per frame, for the replay's strip.
+    expect(behind.track!.states.filter((x) => x === 'behind').length).toBeGreaterThan(300);
+  });
+
+  it('measures carrying on past a direction change', () => {
+    // On the target except after each direction change: 100 ms carrying on the
+    // old way at the old speed (3°), then 200 ms back onto it.
+    const off = (d: number) => (d < 100 ? 0.06 * d : d < 300 ? 6 * (1 - ease(0, 1, 100, 300)(d)) : 0);
+    const aim = (t: number) => {
+      const r = Math.floor(t / 1000) * 1000;
+      const dir = (r / 1000) % 2 === 1 ? 1 : -1; // moving right before odd seconds
+      return tri(t) + (r > 0 ? dir * off(t - r) : 0);
+    };
+    const a = analyse(simulate(5500, (t) => [aim(t), 0], target(tri)), held(5500), UNITS);
+    const turns = a.track!.events.filter((e) => e.kind === 'turn');
+    expect(turns).toHaveLength(5);
+    for (const [k, e] of turns.entries()) {
+      expect(Math.abs(e.t - T0 - (k + 1) * 1000)).toBeLessThan(30);
+      expect(e.distDeg).toBeGreaterThan(2.5);
+      expect(e.distDeg).toBeLessThan(3.5);
+      expect(e.followMs!).toBeGreaterThan(80);
+      expect(e.followMs!).toBeLessThan(130);
+      expect(e.lost).toBe(true);
+    }
+    expect(a.summary.tracking!.turns).toMatchObject({ count: 5, lost: 5 });
+    // Each time, the crosshair went past the target: a tracking overshoot.
+    const misses = a.track!.misses;
+    expect(misses.map((m) => `${m.group} ${m.kind}`)).toEqual(Array(5).fill('tracking overshoot'));
+    expect(a.summary.tracking!.misses).toEqual({ overshoot: 5, undershoot: 0, landed: 0 });
+    expect(findings(a.summary).join(' ')).toMatch(/5 of the 5 times you came off the target you went past it/);
+  });
+
+  it('counts falling behind a steadily moving target as a tracking undershoot', () => {
+    // Target moves right at 30°/s; you fall up to 2° behind for 500 ms.
+    const behind = (t: number) => (t < 800 ? 0 : t < 1300 ? 2 * Math.sin(((t - 800) / 500) * Math.PI) : 0);
+    const a = analyse(simulate(2000, (t) => [t * 0.03 - 15 - behind(t), 0], target((t) => t * 0.03 - 15)), held(2000), UNITS);
+    expect(a.track!.misses.map((m) => `${m.group} ${m.kind}`)).toEqual(['tracking undershoot']);
+  });
+
+  it('measures a dash, and a turn into a dash is one dash', () => {
+    // On a still target; at 1.2 s it dashes 15° right in 50 ms (turning back from
+    // a slow drift left), and you are back on it at 1.7 s.
+    const tgX = (t: number) => (t < 1000 ? 0 : t < 1200 ? -0.005 * (t - 1000) : t < 1250 ? -1 + ((t - 1200) / 50) * 16 : 15);
+    const aimX = (t: number) => (t < 1300 ? tgX(Math.min(t, 1200)) : ease(-1, 15, 1300, 1700)(t));
+    const a = analyse(simulate(2500, (t) => [aimX(t), 0], target(tgX)), held(2500), UNITS);
+    const events = a.track!.events;
+    expect(events.map((e) => e.kind)).toEqual(['dash']);
+    expect(events[0].distDeg).toBeGreaterThan(14);
+    expect(events[0].lost).toBe(true);
+    expect(events[0].followMs!).toBeGreaterThan(350);
+    expect(events[0].followMs!).toBeLessThan(550);
+    // The flick back onto it landed; time during the dash isn't a tracking miss.
+    expect(a.track!.misses.map((m) => `${m.group} ${m.kind}`)).toEqual(['dash landed']);
+    expect(a.track!.misses[0].reactionMs!).toBeGreaterThan(30);
+  });
+
+  it('says whether the flick after a dash overshot or undershot', () => {
+    const tgX = (t: number) => (t < 1200 ? 0 : t < 1250 ? ((t - 1200) / 50) * 15 : 15);
+    // Flick from 0 to `to` between 1.3 and 1.5 s, then settle onto the target.
+    const flick = (to: number) => (t: number) =>
+      t < 1300 ? 0 : t < 1500 ? ease(0, to, 1300, 1500)(t) : t < 1800 ? to : ease(to, 15, 1800, 2100)(t);
+    const kinds = (to: number) =>
+      analyse(simulate(2600, (t) => [flick(to)(t), 0], target(tgX)), held(2600), UNITS)
+        .track!.misses.filter((m) => m.group === 'dash')
+        .map((m) => m.kind);
+    expect(kinds(19)).toEqual(['overshoot']);
+    expect(kinds(11)).toEqual(['undershoot']);
+    expect(kinds(15)).toEqual(['landed']);
+  });
+
+  it('has no behind/ahead or events without a sensitivity', () => {
+    const a = analyse(simulate(3000, (t) => [tri(Math.max(0, t - 80)), 0], target(tri)), held(3000), {
+      ...UNITS,
+      sensSource: 'assumed',
+    });
+    expect(a.summary.tracking!.states).toBeUndefined();
+    expect(a.track!.events).toEqual([]);
+  });
+});
+
 describe('segment', () => {
   const frame = (t: number, withTarget: boolean): AimFrame => ({
     t,

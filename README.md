@@ -176,18 +176,28 @@ screen rather than the game's files.
   overshoot, undershoot, early click, late click, off-axis or still, from the error at the click
   relative to the direction of the flick. Flicks get reaction time, flick time, peak speed,
   corrections and settle time; tracking gets time on target, lag/lead, jitter, horizontal vs
-  vertical error and reaction to direction changes. Errors are in degrees (from the FOV) and
+  vertical error, and, per frame, whether you are on the target, *behind* it (trailing along its
+  movement) or *ahead* of it (shown as a strip under the replay). Overshoot and undershoot come in
+  two groups, since they are different skills. *While tracking* (the target not dashing), each
+  stretch off the target (150 ms or more) is typed by how you came off it: your crosshair moving
+  away from the target means you went past it (overshoot), the target moving away from you means
+  you didn't keep up (undershoot). After each *dash* (a sudden speed-up), the flick you make to
+  catch it is judged where it ends: past the target, short of it, or landed; with reaction time
+  and time to get back on. Both are marked on the replay (circles and squares). Direction
+  changes also get your reaction time and how far you carried on the old way. These need a known
+  sensitivity.
+  Errors are in degrees (from the FOV) and
   target radii; sensitivity comes from the run, the game's settings, or is estimated from how
   targets move with the mouse. Findings are written in plain language.
 - **Replay:** a reconstruction from the recorded numbers: mouse movement integrated into view
   angles with the targets placed in the same space, a fading mouse trail shaded by speed, click
-  markers by miss type, world/crosshair/whole-path views, 0.25–1× speed, frame stepping and
-  jumping between misses.
+  markers by miss type (or tracking events), world/crosshair/whole-path views, 0.25–1× speed,
+  frame stepping and jumping between misses. Markers can be turned off to see only the trail.
 - **Video (from Steam, on by default):** Hone doesn't record video itself. With *Steam → Settings → Game
   Recording → Record in background* on and the trainer launched through Steam, Hone copies the
   part of Steam's footage that matches each recording right after it ends (Steam deletes old
-  footage). The replay then shows the real scenario with the trail, crosshair and click markers
-  drawn on top. Steam stores footage as fragmented-MP4 chunks (`gamerecordings/video/bg_*`); Hone
+  footage). The replay then shows the real scenario, with the game's own crosshair, and the trail
+  and markers drawn on top. Steam stores footage as fragmented-MP4 chunks (`gamerecordings/video/bg_*`); Hone
   joins the video chunks covering the recording (±1 s) into one MP4 in its app data folder
   (`aim-video/`), with timestamps moved to start at 0. Wall-clock timing comes from the chunks'
   file times (median over chunks); a *Sync* control shifts the video a frame at a time if it is

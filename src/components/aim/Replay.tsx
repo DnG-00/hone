@@ -1,9 +1,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MISS_COLORS, MISS_LABELS, type Shot } from '../../lib/aim/analysis';
+import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
 import { secondary } from '../ImportBar';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
+
+export type MarkShape = 'circle' | 'square';
+
+/**
+ * A marker on the replay: a click (hit or miss) or a tracking miss; colour is a
+ * CSS value. Hits (and dash flicks that landed) are filled, misses are outlines.
+ */
+export interface ReplayMark {
+  t: number;
+  hit: boolean;
+  color: string;
+  /** Circle (clicks, tracking misses) or square (the flick after a dash). */
+  shape?: MarkShape;
+}
+
+/** A marker's outline: a circle, or a square of about the same size. */
+function markPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, shape: MarkShape = 'circle') {
+  ctx.beginPath();
+  if (shape === 'square') ctx.rect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8);
+  else ctx.arc(x, y, r, 0, Math.PI * 2);
+}
+
+/** Legend entries for the markers. */
+export interface LegendItem {
+  label: string;
+  color: string;
+  /** Drawn filled, like a hit (misses are outlines). */
+  hit?: boolean;
+  shape?: MarkShape;
+}
+
+const MARKS_KEY = 'hone.replay.marks';
 
 /** One frame at 60 fps: the step of the video timing correction. */
 const SYNC_STEP = 1000 / 60;
@@ -28,14 +60,15 @@ function drawOverlay(o: {
   i: number;
   col: (v: string) => string;
   replay: ReplayData;
-  shotIdx: { s: Shot; i: number; rt: number }[];
+  shotIdx: { s: ReplayMark; i: number; rt: number }[];
   time: number;
   trailMs: number;
   focal: number;
   screenW: number;
   showDetections: boolean;
+  showMarks: boolean;
 }) {
-  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections } = o;
+  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks } = o;
   const scale = w / Math.max(1, screenW);
   // Detections: offsets measured in the current frame itself.
   const P = (dYaw: number, dPitch: number): [number, number] | null => {
@@ -86,29 +119,16 @@ function drawOverlay(o: {
     }
   }
   ctx.globalAlpha = 1;
-  // Where Hone has the crosshair: the centre. It should sit on the game's crosshair.
-  for (const [lw, stroke] of [
-    [4, 'rgba(0,0,0,0.7)'],
-    [1.5, '#fff'],
-  ] as const) {
-    ctx.lineWidth = lw;
-    ctx.strokeStyle = stroke;
-    ctx.beginPath();
-    ctx.moveTo(w / 2 - 8, h / 2);
-    ctx.lineTo(w / 2 + 8, h / 2);
-    ctx.moveTo(w / 2, h / 2 - 8);
-    ctx.lineTo(w / 2, h / 2 + 8);
-    ctx.stroke();
-  }
+  // No crosshair drawn: the game's own is in the video, at the centre.
+  if (!showMarks) return;
   for (const { s, i: si, rt } of shotIdx) {
     if (rt > time || time - rt > Math.max(trailMs, 1000)) continue;
     const p = A(si);
     if (!p) continue;
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], s.hit ? 5 : 6, 0, Math.PI * 2);
+    markPath(ctx, p[0], p[1], s.hit ? 5 : 6, s.shape);
     ctx.lineWidth = 2.5;
     if (s.hit) {
-      ctx.fillStyle = col('var(--good)');
+      ctx.fillStyle = col(s.color);
       ctx.fill();
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.stroke();
@@ -116,7 +136,7 @@ function drawOverlay(o: {
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.lineWidth = 5;
       ctx.stroke();
-      ctx.strokeStyle = col(MISS_COLORS[s.kind ?? 'static']);
+      ctx.strokeStyle = col(s.color);
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
@@ -136,6 +156,9 @@ const fmt = (ms: number) => {
 export function Replay({
   replay,
   shots,
+  legend,
+  jumpLabel = 'Miss',
+  states,
   start,
   hfov,
   focal,
@@ -146,7 +169,13 @@ export function Replay({
   onTime,
 }: {
   replay: ReplayData;
-  shots: Shot[];
+  shots: ReplayMark[];
+  /** What the markers mean. */
+  legend: LegendItem[];
+  /** What the previous/next buttons jump between (the markers that aren't hits). */
+  jumpLabel?: string;
+  /** Tracking: where the crosshair was relative to the target, per replay frame (shown as a strip). */
+  states?: (TrackState | null)[] | null;
   /** Epoch ms of the first frame (shot times are epoch ms). */
   start: number;
   hfov: number;
@@ -167,6 +196,12 @@ export function Replay({
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(video ? 'video' : 'world');
   const [showDetections, setShowDetections] = useState(false);
+  // Markers can be hidden to see only the trail; remembered across recordings.
+  const [showMarks, setShowMarks] = useState(() => localStorage.getItem(MARKS_KEY) !== '0');
+  const toggleMarks = (on: boolean) => {
+    setShowMarks(on);
+    localStorage.setItem(MARKS_KEY, on ? '1' : '0');
+  };
   const [videoSize, setVideoSize] = useState<[number, number]>([16, 9]);
   const [videoError, setVideoError] = useState(false);
   // A video attached while the page is open (found in Steam's footage): show it.
@@ -280,7 +315,7 @@ export function Replay({
     const i = indexAt(replay, time);
 
     if (isVideo) {
-      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections });
+      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks });
       return;
     }
 
@@ -355,20 +390,19 @@ export function Replay({
     }
     ctx.globalAlpha = 1;
 
-    // Shots: hits filled, misses as rings in the miss type's colour.
+    // Markers: hits filled, misses as outlines in their colour.
     const recent = view === 'overview' ? Infinity : Math.max(trailMs, 1000);
-    for (const { s, i: si, rt } of shotIdx) {
+    for (const { s, i: si, rt } of showMarks ? shotIdx : []) {
       if (rt > time || time - rt > recent) continue;
       const px = X(replay.yaw[si]);
       const py = Y(replay.pitch[si]);
-      ctx.beginPath();
       if (s.hit) {
-        ctx.arc(px, py, 4, 0, Math.PI * 2);
-        ctx.fillStyle = col('var(--good)');
+        markPath(ctx, px, py, 4, s.shape);
+        ctx.fillStyle = col(s.color);
         ctx.fill();
       } else {
-        ctx.arc(px, py, 5, 0, Math.PI * 2);
-        ctx.strokeStyle = col(MISS_COLORS[s.kind ?? 'static']);
+        markPath(ctx, px, py, 5, s.shape);
+        ctx.strokeStyle = col(s.color);
         ctx.lineWidth = 2.5;
         ctx.stroke();
       }
@@ -387,7 +421,7 @@ export function Replay({
       ctx.lineTo(px, py + 7);
       ctx.stroke();
     }
-  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, focal, screenW]);
+  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, showMarks, focal, screenW]);
 
   const step = useCallback(
     (dir: number) => {
@@ -470,12 +504,16 @@ export function Replay({
         <button className={secondary} onClick={() => step(1)} title="Next frame (→)" aria-label="Next frame">
           ›
         </button>
-        <button className={secondary} onClick={() => jumpMiss(-1)} title="Previous miss (Shift+←)">
-          ‹ Miss
-        </button>
-        <button className={secondary} onClick={() => jumpMiss(1)} title="Next miss (Shift+→)">
-          Miss ›
-        </button>
+        {misses.length > 0 && (
+          <>
+            <button className={secondary} onClick={() => jumpMiss(-1)} title={`Previous: ${jumpLabel.toLowerCase()} (Shift+←)`}>
+              ‹ {jumpLabel}
+            </button>
+            <button className={secondary} onClick={() => jumpMiss(1)} title={`Next: ${jumpLabel.toLowerCase()} (Shift+→)`}>
+              {jumpLabel} ›
+            </button>
+          </>
+        )}
         <span className="num text-sm text-ink-2">
           {fmt(time)} / {fmt(replay.duration)}
         </span>
@@ -502,6 +540,12 @@ export function Replay({
                 </button>
               )}
             </span>
+          )}
+          {shots.length > 0 && (
+            <label className="flex items-center gap-1.5 text-sm text-ink-2" title="Untick to see only the mouse trail">
+              <input type="checkbox" checked={showMarks} onChange={(e) => toggleMarks(e.target.checked)} />
+              Markers
+            </label>
           )}
           {isVideo && (
             <label className="flex items-center gap-1.5 text-sm text-ink-2">
@@ -542,6 +586,7 @@ export function Replay({
         className="mt-2 w-full accent-[var(--accent)]"
         aria-label="Position"
       />
+      {states && <StateStrip states={states} replay={replay} time={time} onTime={onTime} />}
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         <span>{VIEW_HELP[view]}</span>
         <span className="flex items-center gap-1.5">
@@ -549,13 +594,92 @@ export function Replay({
           <span className="inline-block h-1.5 w-16 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(212 80% 62%), hsl(212 80% 28%))' }} />
           fast
         </span>
-        <span className="flex items-center gap-1">
-          <span className="inline-block size-2 rounded-full bg-good" /> hit
-        </span>
-        {Object.entries(MISS_LABELS).map(([k, label]) => (
+        {showMarks &&
+          legend.map((l) => (
+            <span key={l.label} className="flex items-center gap-1">
+              {l.hit ? (
+                <span className={`inline-block size-2 ${l.shape === 'square' ? 'rounded-[1px]' : 'rounded-full'}`} style={{ background: l.color }} />
+              ) : (
+                <span
+                  className={`inline-block size-2.5 border-2 ${l.shape === 'square' ? 'rounded-[1px]' : 'rounded-full'}`}
+                  style={{ borderColor: l.color }}
+                />
+              )}
+              {l.label}
+            </span>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Tracking at a glance: where the crosshair was relative to the target over the
+ * whole recording (on, behind, ahead, off), aligned with the position slider.
+ * Click to jump there.
+ */
+function StateStrip({
+  states,
+  replay,
+  time,
+  onTime,
+}: {
+  states: (TrackState | null)[];
+  replay: ReplayData;
+  time: number;
+  onTime: (ms: number) => void;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.floor(e.contentRect.width)));
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, []);
+  const H = 10;
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !w) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = w * dpr;
+    c.height = H * dpr;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, H);
+    const dur = Math.max(1, replay.duration);
+    const color = Object.fromEntries(TRACK_STATES.map((k) => [k, cssVar(c, TRACK_STATE_COLORS[k])])) as Record<TrackState, string>;
+    for (let k = 0; k < states.length; k++) {
+      const st = states[k];
+      if (!st) continue;
+      const x0 = (replay.t[k] / dur) * w;
+      const x1 = k + 1 < replay.t.length ? (replay.t[k + 1] / dur) * w : w;
+      ctx.fillStyle = color[st];
+      ctx.fillRect(x0, 0, Math.max(0.5, x1 - x0), H);
+    }
+    // Current position.
+    ctx.fillStyle = cssVar(c, 'var(--ink)');
+    ctx.fillRect(Math.round((time / dur) * w) - 1, 0, 2, H);
+  }, [states, replay, time, w]);
+  return (
+    <div className="mt-1">
+      <canvas
+        ref={ref}
+        style={{ height: H }}
+        className="block w-full cursor-pointer rounded-sm bg-surface-2"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          onTime(((e.clientX - r.left) / r.width) * replay.duration);
+        }}
+        aria-label="Where the crosshair was relative to the target over time"
+      />
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-3">
+        {TRACK_STATES.map((k) => (
           <span key={k} className="flex items-center gap-1">
-            <span className="inline-block size-2.5 rounded-full border-2" style={{ borderColor: MISS_COLORS[k as keyof typeof MISS_COLORS] }} />
-            {label}
+            <span className="inline-block h-2 w-3 rounded-sm" style={{ background: TRACK_STATE_COLORS[k] }} />
+            {TRACK_STATE_LABELS[k]}
           </span>
         ))}
       </div>
