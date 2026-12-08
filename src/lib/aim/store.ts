@@ -7,6 +7,7 @@ import { aimUnits, horizontalFov } from './geometry';
 import { linkRun, runWindow, trimTo, type Segment } from './segment';
 import { isKovaaks, type AimGame, type AimSettings } from './settings';
 import { decodeTrace, encodeTrace, traceBytes, type AimTrace } from './types';
+import { toPrune, type CleanupRules } from './retention';
 import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
 import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
 
@@ -33,6 +34,8 @@ export interface AimRecording {
   summary: AimSummary;
   /** Saved video of the recording (desktop app, if video is on); removed with the replay. */
   video?: VideoRef | null;
+  /** Kept by the user: never removed by the cleanup rules. */
+  keep?: boolean;
 }
 
 interface Context {
@@ -143,17 +146,35 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
   return next;
 }
 
-/** Drop replay traces older than the retention period; summaries stay. */
-export async function pruneTraces(retentionDays: number): Promise<number> {
-  if (!retentionDays) return 0;
-  const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
-  const old = await db.aimRecordings.where('startedAt').below(cutoff).toArray();
-  const stale = old.filter((r) => r.trace);
-  for (const r of stale) {
+/**
+ * Apply the cleanup rules: drop the replay and video of recordings past the
+ * age, storage or count limit; summaries stay. Returns how many were cleaned.
+ */
+export async function pruneRecordings(rules: CleanupRules, now = Date.now()): Promise<number> {
+  const ids = new Set(toPrune(await db.aimRecordings.toArray(), rules, now));
+  if (!ids.size) return 0;
+  const recs = await db.aimRecordings.bulkGet([...ids]);
+  for (const r of recs) {
+    if (!r) continue;
     if (r.video) await deleteVideo(r.video.name).catch(() => {});
     await db.aimRecordings.update(r.id, { trace: null, bytes: 0, video: null });
   }
-  return stale.length;
+  return ids.size;
+}
+
+export async function setKeep(id: string, keep: boolean): Promise<void> {
+  await db.aimRecordings.update(id, { keep });
+}
+
+/** Point recordings at their videos' new paths after the folder moved. */
+export async function relinkVideos(videos: readonly VideoFile[]): Promise<void> {
+  const byName = new Map(videos.map((v) => [v.name, v.path]));
+  await db.transaction('rw', db.aimRecordings, async () => {
+    await db.aimRecordings.toCollection().modify((r) => {
+      const path = r.video && byName.get(r.video.name);
+      if (r.video && path) r.video = { ...r.video, path };
+    });
+  });
 }
 
 export async function storageBytes(): Promise<number> {

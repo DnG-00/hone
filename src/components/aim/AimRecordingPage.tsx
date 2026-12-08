@@ -14,7 +14,7 @@ import {
 import { aimUnits, pxToDeg } from '../../lib/aim/geometry';
 import { buildReplay } from '../../lib/aim/replay';
 import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../lib/aim/settings';
-import { deleteRecording, findSteamVideo, reanalyse, type AimRecording } from '../../lib/aim/store';
+import { deleteRecording, findSteamVideo, reanalyse, setKeep, type AimRecording } from '../../lib/aim/store';
 import { videoSrc, type SteamClip } from '../../lib/aim/videos';
 import { isDesktop } from '../../lib/desktop';
 import { decodeTrace } from '../../lib/aim/types';
@@ -104,7 +104,15 @@ export function AimRecordingPage({ id }: { id: string }) {
             {gameName(settings, rec.game)} · {rec.startedAt.toLocaleString()} · {fmtDuration(summary.durationMs)}
           </span>
           <button
-            className={`${btn} ml-auto text-ink-3 hover:text-bad`}
+            className={`${btn} ml-auto ${rec.keep ? 'text-accent' : 'text-ink-3 hover:text-ink'}`}
+            aria-pressed={!!rec.keep}
+            title={rec.keep ? 'Kept: the cleanup rules never remove this replay and video' : 'Keep this replay and video when the cleanup rules remove older ones'}
+            onClick={() => setKeep(rec.id, !rec.keep)}
+          >
+            {rec.keep ? '★ Kept' : '☆ Keep'}
+          </button>
+          <button
+            className={`${btn} text-ink-3 hover:text-bad`}
             onClick={async () => {
               if (!confirm('Delete this recording?')) return;
               await deleteRecording(rec);
@@ -149,7 +157,7 @@ export function AimRecordingPage({ id }: { id: string }) {
         </div>
       ) : (
         <div className="rounded-lg border border-line bg-surface p-4 text-sm text-ink-3">
-          The replay for this recording was removed after the retention period; its findings are kept.
+          The replay for this recording was removed by the cleanup rules (Aim → Settings → Storage); its findings are kept.
         </div>
       )}
 

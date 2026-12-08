@@ -51,6 +51,11 @@ export function RecordingTable({
                   <a className="font-medium text-ink hover:underline" href={href({ page: 'aimRecording', id: r.id })}>
                     {showTitle ? recordingTitle(r, settings) : when(r)}
                   </a>
+                  {r.keep && (
+                    <span className="ml-1.5 text-xs text-accent" title="Kept: never removed by the cleanup rules">
+                      ★
+                    </span>
+                  )}
                   {!r.trace && <span className="ml-2 text-xs text-ink-3">(no replay)</span>}
                 </td>
                 <td className="px-3 py-2 text-ink-2">{gameName(settings, r.game)}</td>

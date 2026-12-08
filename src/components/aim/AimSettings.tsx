@@ -11,8 +11,10 @@ import {
   isWhite,
   WHITE,
 } from '../../lib/aim/settings';
-import { deleteAllAimData, pruneTraces, storageBytes } from '../../lib/aim/store';
-import { steamInfo, type SteamInfo } from '../../lib/aim/videos';
+import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes } from '../../lib/aim/store';
+import { toPrune, type CleanupRules } from '../../lib/aim/retention';
+import { db } from '../../lib/db';
+import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib/aim/videos';
 import { open } from '@tauri-apps/plugin-dialog';
 import { formatBytes } from '../../lib/aim/format';
 import { btn, primary, secondary } from '../ui';
@@ -213,27 +215,9 @@ export function AimSettings() {
             ))}
           </select>
         </label>
-        <label className="text-sm">
-          <span className="block text-ink-2">Keep replays for</span>
-          <select
-            className={`${field} mt-1`}
-            value={s.retentionDays}
-            onChange={async (e) => {
-              await update({ ...s, retentionDays: +e.target.value });
-              await pruneTraces(+e.target.value);
-            }}
-          >
-            <option value={7}>7 days</option>
-            <option value={30}>30 days (default)</option>
-            <option value={90}>90 days</option>
-            <option value={0}>Forever</option>
-          </select>
-        </label>
       </section>
-      <p className="text-xs text-ink-3">
-        Older recordings keep their findings but lose the replay and video. Replays and videos use {bytes === undefined ? '…' : formatBytes(bytes)}{' '}
-        (replay data is about 150–400 KB per minute of play; video depends on Steam's recording quality).
-      </p>
+
+      <StorageSettings s={s} update={update} bytes={bytes} />
 
       <section className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
         <button
@@ -348,7 +332,7 @@ function SteamVideo({ s, update }: { s: Settings; update: (next: Settings) => vo
             video itself: turn on <span className="text-ink-2">Steam → Settings → Game Recording → Record in background</span>{' '}
             and launch the aim trainer through Steam. Right after each recording Hone copies the matching part (video
             only) into its own folder, because Steam deletes old footage; Steam's own files are left alone. Copies are
-            deleted with the replays after the period below.
+            removed with the replays by the cleanup rules below.
           </span>
         </span>
       </label>
@@ -385,6 +369,115 @@ function SteamVideo({ s, update }: { s: Settings; update: (next: Settings) => vo
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+const RULES: { key: keyof CleanupRules; label: string; unit: string }[] = [
+  { key: 'retentionDays', label: 'Remove after', unit: 'days' },
+  { key: 'maxStorageGB', label: 'Storage limit', unit: 'GB' },
+  { key: 'maxRecordings', label: 'Keep only the newest', unit: 'recordings' },
+];
+
+const draftOf = (s: Settings) => Object.fromEntries(RULES.map((r) => [r.key, s[r.key] ? String(s[r.key]) : ''])) as Record<keyof CleanupRules, string>;
+
+/** Cleanup rules (age, storage, count) and where videos are stored. */
+function StorageSettings({ s, update, bytes }: { s: Settings; update: (next: Settings) => Promise<void>; bytes?: number }) {
+  const [draft, setDraft] = useState(() => draftOf(s));
+  const [folder, setFolder] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Fixed while the settings are open, so the preview count doesn't change between renders.
+  const [now] = useState(() => Date.now());
+  const recs = useLiveQuery(() => db.aimRecordings.toArray(), []);
+  const kept = recs?.filter((r) => r.keep).length ?? 0;
+
+  useEffect(() => {
+    setVideoFolder(s.videoFolder).then(setFolder, (e) => setError(String(e)));
+  }, [s.videoFolder]);
+
+  const parse = (v: string) => (v.trim() === '' || !Number.isFinite(+v) || +v <= 0 ? 0 : +v);
+  const rules: CleanupRules = { retentionDays: parse(draft.retentionDays), maxStorageGB: parse(draft.maxStorageGB), maxRecordings: Math.round(parse(draft.maxRecordings)) };
+  const changed = RULES.some((r) => rules[r.key] !== s[r.key]);
+  const removes = recs ? toPrune(recs, rules, now).length : 0;
+
+  const apply = async () => {
+    if (removes && !confirm(`This removes the replay and video of ${removes} recording${removes === 1 ? '' : 's'} now (their findings stay). Continue?`)) return;
+    const next = { ...s, ...rules };
+    await update(next);
+    await pruneRecordings(next);
+  };
+
+  const move = async (dir: string) => {
+    setMoving(true);
+    setError(null);
+    try {
+      await relinkVideos(await moveVideos(dir));
+      await update({ ...s, videoFolder: dir });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMoving(false);
+    }
+  };
+  const choose = async () => {
+    const dir = await open({ directory: true, title: 'Select a folder for recording videos' });
+    if (typeof dir === 'string') await move(dir);
+  };
+
+  return (
+    <section className="space-y-3">
+      <h4 className="text-sm font-medium text-ink-2">Storage</h4>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        {RULES.map((r) => (
+          <label key={r.key} className="text-sm">
+            <span className="block text-ink-2">{r.label}</span>
+            <span className="mt-1 flex items-center gap-1.5">
+              <input
+                className={`${field} w-20`}
+                inputMode="decimal"
+                placeholder="No limit"
+                value={draft[r.key]}
+                onChange={(e) => setDraft({ ...draft, [r.key]: e.target.value })}
+              />
+              <span className="text-ink-3">{r.unit}</span>
+            </span>
+          </label>
+        ))}
+        {changed && (
+          <span className="flex items-center gap-2">
+            <button className={primary} onClick={apply}>
+              Apply{removes ? ` (removes ${removes})` : ''}
+            </button>
+            <button className={`${btn} text-ink-3 hover:text-ink`} onClick={() => setDraft(draftOf(s))}>
+              Cancel
+            </button>
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-ink-3">
+        Leave a box empty for no limit. A recording past any limit loses its replay and video; its findings stay. The
+        oldest go first. Recordings marked <span className="text-ink-2">Keep</span> (on the recording page) are never
+        removed and don't count toward the limits{kept ? ` (${kept} kept)` : ''}. Replays and videos use{' '}
+        {bytes === undefined ? '…' : formatBytes(bytes)}; replay data is about 150–400 KB per minute, video depends on
+        Steam's recording quality.
+      </p>
+      <div className="text-sm">
+        <span className="block text-ink-2">Video folder</span>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <code className="rounded-md bg-surface-2 px-2 py-1 text-xs">{folder ?? '…'}</code>
+          <button className={secondary} disabled={moving} onClick={choose}>
+            {moving ? 'Moving videos…' : 'Change…'}
+          </button>
+          {s.videoFolder && (
+            <button className={`${btn} text-ink-3 hover:text-ink`} disabled={moving} onClick={() => move('')}>
+              Use default
+            </button>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-ink-3">Existing videos are moved to the new folder.</p>
+        {error && <p className="mt-1 text-xs text-bad">{error}</p>}
+      </div>
     </section>
   );
 }

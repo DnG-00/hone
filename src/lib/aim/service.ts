@@ -7,8 +7,8 @@ import { useSyncExternalStore } from 'react';
 import { isDesktop } from '../desktop';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
-import { cleanupVideos, clipSteamVideos, lastRecordingEnd, linkRecent, pruneTraces, saveSegment } from './store';
-import { listVideos } from './videos';
+import { cleanupVideos, clipSteamVideos, lastRecordingEnd, linkRecent, pruneRecordings, saveSegment } from './store';
+import { listVideos, setVideoFolder } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
 export interface AimStatus {
@@ -95,7 +95,7 @@ async function flush(now: number) {
   pending = rest;
   for (const seg of done) await saveSegment(seg, ctx, settings);
   if (done.length) {
-    await pruneTraces(settings.retentionDays);
+    await pruneRecordings(settings);
     savedListeners.forEach((l) => l());
   }
 }
@@ -145,7 +145,9 @@ export async function startAimService(): Promise<void> {
     if (status.state === 'recording' || status.state === 'warning') setStatus(await invoke<AimStatus>('aim_status'));
   }, 2000);
   const s = await loadAimSettings();
-  await pruneTraces(s.retentionDays);
+  // Before anything lists, clips or plays videos.
+  await setVideoFolder(s.videoFolder).catch((e) => console.warn('video folder', e));
+  await pruneRecordings(s);
   await applyAimSettings(s);
 }
 

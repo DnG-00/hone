@@ -169,8 +169,12 @@ screen rather than the game's files.
   miss breakdown, and every recording. Benchmark and Analysis scenario links open this page.
 - **Storage:** screen frames are analysed in memory and discarded. Recordings (target positions,
   mouse movement, clicks; about 150–400 KB per minute) and their summaries are kept in the app's
-  local database. Replays and their video copies are removed after 30 days by default (7/30/90
-  days or forever); findings stay. Nothing is uploaded.
+  local database; video copies go to `aim-video/` in the app data folder, or a folder you pick
+  (existing videos are moved there). Cleanup rules remove the replay and video of the oldest
+  recordings past an age (30 days by default), a storage limit in GB, or a number of recordings;
+  findings stay. Recordings marked **Keep** are never removed and don't count toward the limits.
+  The rules apply after you press Apply, which says how many replays would go. Nothing is
+  uploaded. Steam's own background recording has its own size limit in Steam's settings.
 - "Save debug frames" writes a few captured crops with the detections to the app data folder, for
   checking detection on a new game.
 
