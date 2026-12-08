@@ -463,6 +463,14 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
             Recordings marked <span className="font-medium text-ink-2">Keep</span> on their page are never removed and
             don't count toward the limits{kept ? ` (${kept} kept)` : ''}.
           </p>
+          <div className="border-t border-line pt-4">
+            <Switch
+              checked={s.dropUnfinished}
+              onChange={(dropUnfinished) => update({ ...s, dropUnfinished })}
+              label="Delete unfinished KovaaK's attempts"
+              description="Restarted or quit attempts get no stats file, so they can't be named and would pile up as unnamed recordings. They're deleted a few minutes after they end. Kept or labelled recordings are never deleted."
+            />
+          </div>
         </CardBody>
       </Card>
       <Card>

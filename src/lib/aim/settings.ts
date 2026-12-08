@@ -40,6 +40,8 @@ export interface AimSettings {
   maxStorageGB: number;
   /** Keep replays and videos of only the newest this many recordings (0 = no limit). */
   maxRecordings: number;
+  /** Delete KovaaK's attempts that were restarted or quit (they get no stats file, so no name). */
+  dropUnfinished: boolean;
   /** Folder for the video copies; empty = the app data folder. */
   videoFolder: string;
   /** Copy Steam's background game recording of each recording (desktop app). */
@@ -66,6 +68,7 @@ export const DEFAULT_SETTINGS: AimSettings = {
   retentionDays: 30,
   maxStorageGB: 0,
   maxRecordings: 0,
+  dropUnfinished: true,
   videoFolder: '',
   steamVideo: true,
   steamFolder: '',

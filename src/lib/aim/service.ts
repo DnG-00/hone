@@ -7,7 +7,8 @@ import { useSyncExternalStore } from 'react';
 import { isDesktop } from '../desktop';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
-import { cleanupVideos, clipSteamVideos, lastRecordingEnd, linkRecent, pruneRecordings, saveSegment } from './store';
+import { statsFolderReady } from '../statsSync';
+import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, saveSegment } from './store';
 import { listVideos, setVideoFolder } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
@@ -79,6 +80,7 @@ async function drain() {
     pending = { frames: [...pending.frames, ...frames], clicks: [...pending.clicks, ...clicks] };
     await flush(Date.now());
     await linkRecent(settings);
+    await dropUnfinishedAttempts();
     // Copy Steam's footage soon after each recording: Steam deletes old footage.
     if (settings.steamVideo && (await clipSteamVideos(settings.steamFolder))) savedListeners.forEach((l) => l());
     await cleanupVideos(await listVideos());
@@ -87,6 +89,27 @@ async function drain() {
   } finally {
     draining = false;
   }
+}
+
+const DROP_CHECK_MS = 60_000;
+const DAY_MS = 86_400_000;
+let lastDropCheck = 0;
+let checkedAll = false;
+
+/**
+ * Delete restarted or quit KovaaK's attempts (no stats file, so no name).
+ * Waits for the stats folder: without it nothing could be linked, and every
+ * recording would look unfinished. The first check covers every recording,
+ * later ones (once a minute) the last day.
+ */
+async function dropUnfinishedAttempts() {
+  if (!settings?.dropUnfinished || !statsFolderReady()) return;
+  const now = Date.now();
+  if (now - lastDropCheck < DROP_CHECK_MS) return;
+  lastDropCheck = now;
+  const dropped = await dropUnfinished(checkedAll ? DAY_MS : Infinity, now);
+  checkedAll = true;
+  if (dropped) savedListeners.forEach((l) => l());
 }
 
 async function flush(now: number) {

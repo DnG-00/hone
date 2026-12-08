@@ -50,3 +50,23 @@ export function toPrune(recs: readonly Prunable[], rules: CleanupRules, now: num
   }
   return out;
 }
+
+/** How long an unlinked KovaaK's attempt waits for its stats file before it counts as unfinished. */
+export const UNFINISHED_GRACE_MS = 3 * 60_000;
+
+interface Pending {
+  id: string;
+  endedAt: Date;
+  pendingRun?: boolean;
+  keep?: boolean;
+  label?: string | null;
+}
+
+/**
+ * Ids of KovaaK's attempts that never got a stats file: restarted or quit
+ * challenges, which can't be named. Only recordings flagged when saved
+ * (`pendingRun`) qualify, and not ones the user kept or labelled.
+ */
+export function unfinishedToDrop(recs: readonly Pending[], now: number, graceMs = UNFINISHED_GRACE_MS): string[] {
+  return recs.filter((r) => r.pendingRun && !r.keep && !r.label && now - r.endedAt.getTime() > graceMs).map((r) => r.id);
+}

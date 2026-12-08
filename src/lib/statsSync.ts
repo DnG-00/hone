@@ -76,4 +76,10 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l);
 };
 
+/**
+ * The stats folder is found and not mid-import, so any finished KovaaK's run
+ * has had its chance to be imported (and linked to its recording).
+ */
+export const statsFolderReady = () => typeof state.dir === 'string' && state.status.kind !== 'busy';
+
 export const useStatsSync = () => useSyncExternalStore(subscribe, () => state);
