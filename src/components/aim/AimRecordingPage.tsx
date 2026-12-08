@@ -21,7 +21,8 @@ import { decodeTrace } from '../../lib/aim/types';
 import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
-import { btn, primary, secondary } from '../ui';
+import { ChevronLeft, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
+import { Button, Card, CardBody, CardHeader, Empty, Input, Menu, MenuItem, PageHeader, Stat, useConfirm } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
 import { Replay, type LegendItem, type ReplayMark, type ReplaySpan } from './Replay';
@@ -85,58 +86,51 @@ export function AimRecordingPage({ id }: { id: string }) {
   const notes = findings(summary);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <a className="text-sm text-ink-3 hover:text-ink" href={href({ page: 'aim' })}>
-          ← Aim
-        </a>
-        <div className="mt-1 flex flex-wrap items-end gap-x-4 gap-y-2">
-          {isKovaaks(rec.game) && rec.scenario ? (
-            <h2 className="text-2xl font-semibold">
-              <a className="hover:underline" href={href({ page: 'aimScenario', name: rec.scenario })}>
-                {rec.scenario}
-              </a>
-            </h2>
+    <>
+      <PageHeader
+        back={
+          <Button variant="link" className="text-ink-3" asChild>
+            <a href={href({ page: 'aim' })}>
+              <ChevronLeft /> Aim
+            </a>
+          </Button>
+        }
+        title={
+          isKovaaks(rec.game) && rec.scenario ? (
+            <a className="hover:text-accent hover:underline" href={href({ page: 'aimScenario', name: rec.scenario })}>
+              {rec.scenario}
+            </a>
           ) : (
             <LabelEditor id={rec.id} value={rec.label} title={recordingTitle(rec, settings)} suggestions={labels ?? []} />
-          )}
-          <span className="text-sm text-ink-3">
+          )
+        }
+        description={
+          <span className="num">
             {gameName(settings, rec.game)} · {rec.startedAt.toLocaleString()} · {fmtDuration(summary.durationMs)}
           </span>
-          <button
-            className={`${btn} ml-auto ${rec.keep ? 'text-accent' : 'text-ink-3 hover:text-ink'}`}
-            aria-pressed={!!rec.keep}
-            title={rec.keep ? 'Kept: the cleanup rules never remove this replay and video' : 'Keep this replay and video when the cleanup rules remove older ones'}
-            onClick={() => setKeep(rec.id, !rec.keep)}
-          >
-            {rec.keep ? '★ Kept' : '☆ Keep'}
-          </button>
-          <button
-            className={`${btn} text-ink-3 hover:text-bad`}
-            onClick={async () => {
-              if (!confirm('Delete this recording?')) return;
-              await deleteRecording(rec);
-              location.hash = href({ page: 'aim' });
-            }}
-          >
-            Delete
-          </button>
-        </div>
-      </div>
+        }
+        actions={<RecordingActions rec={rec} settings={settings} />}
+      />
+      <div className="space-y-6">
 
       {notes.length > 0 && (
-        <ul className="space-y-1 rounded-lg border border-line bg-surface p-4 text-sm text-ink">
-          {notes.map((n) => (
-            <li key={n}>• {n}</li>
-          ))}
-        </ul>
+        <Card>
+          <CardHeader title="Findings" />
+          <CardBody>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
+              {notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          </CardBody>
+        </Card>
       )}
 
       <Tiles s={summary} />
       {run && summary.shots > 0 && <HitCheck s={summary} run={run} />}
 
       {data ? (
-        <div className="rounded-lg border border-line bg-surface p-4">
+        <Card className="p-4">
           <Replay
             replay={data.replay}
             shots={data.marks}
@@ -154,17 +148,17 @@ export function AimRecordingPage({ id }: { id: string }) {
             onTime={onTime}
           />
           {!rec.video && isDesktop && settings && <NoVideo rec={rec} settings={settings} />}
-        </div>
+        </Card>
       ) : (
-        <div className="rounded-lg border border-line bg-surface p-4 text-sm text-ink-3">
-          The replay for this recording was removed by the cleanup rules (Aim → Settings → Storage); its findings are kept.
-        </div>
+        <Empty title="Replay removed">
+          The replay for this recording was removed by the cleanup rules (Settings → Storage); its findings are kept.
+        </Empty>
       )}
 
       {data && (
-        <div className="rounded-lg border border-line bg-surface p-4">
-          <h3 className="text-sm font-medium text-ink-2">Distance to the nearest target</h3>
-          <p className="text-xs text-ink-3">Click the chart to move the replay there.</p>
+        <Card>
+          <CardHeader title="Distance to the nearest target" description="Click the chart to move the replay there." />
+          <CardBody>
           <ResponsiveContainer width="100%" height={180}>
             <LineChart
               data={data.error}
@@ -193,19 +187,22 @@ export function AimRecordingPage({ id }: { id: string }) {
               <Line dataKey="err" stroke="var(--series-1)" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />
             </LineChart>
           </ResponsiveContainer>
-        </div>
+          </CardBody>
+        </Card>
       )}
 
       {summary.shots > 0 && (
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-lg border border-line bg-surface p-4">
-            <h3 className="mb-3 text-sm font-medium text-ink-2">Why you missed</h3>
-            <MissBreakdown counts={summary.missKinds} />
-          </div>
+          <Card>
+            <CardHeader title="Why you missed" />
+            <CardBody>
+              <MissBreakdown counts={summary.missKinds} />
+            </CardBody>
+          </Card>
           {data && (
-            <div className="rounded-lg border border-line bg-surface p-4">
-              <h3 className="text-sm font-medium text-ink-2">Shots</h3>
-              <p className="mb-2 text-xs text-ink-3">Click a shot to see it in the replay.</p>
+            <Card>
+              <CardHeader title="Shots" description="Click a shot to see it in the replay." />
+              <CardBody>
               <div className="max-h-72 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-surface text-left text-xs text-ink-3">
@@ -245,22 +242,57 @@ export function AimRecordingPage({ id }: { id: string }) {
                   </tbody>
                 </table>
               </div>
-            </div>
+              </CardBody>
+            </Card>
           )}
         </div>
       )}
 
-      <Units rec={rec} s={summary} settings={settings} />
-    </div>
+      <Units rec={rec} s={summary} />
+      </div>
+    </>
   );
 }
 
-function Tile({ label, value, help }: { label: string; value: string; help?: string }) {
+/** Keep toggle, and a menu with re-analyse and delete. */
+function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: AimSettings }) {
+  const confirm = useConfirm();
   return (
-    <div className="rounded-lg border border-line bg-surface p-3" title={help}>
-      <div className="text-xs text-ink-3">{label}</div>
-      <div className="num mt-0.5 text-lg font-semibold text-ink">{value}</div>
-    </div>
+    <>
+      <Button
+        variant={rec.keep ? 'secondary' : 'ghost'}
+        aria-pressed={!!rec.keep}
+        icon={<Star className={rec.keep ? 'fill-accent text-accent' : undefined} />}
+        title={rec.keep ? 'Kept: the cleanup rules never remove this replay and video' : 'Keep this replay and video when the cleanup rules remove older ones'}
+        onClick={() => setKeep(rec.id, !rec.keep)}
+      >
+        {rec.keep ? 'Kept' : 'Keep'}
+      </Button>
+      <Menu
+        trigger={
+          <Button variant="ghost" size="icon" aria-label="More actions">
+            <MoreHorizontal />
+          </Button>
+        }
+      >
+        {settings && rec.trace && (
+          <MenuItem icon={<RefreshCw />} onSelect={() => reanalyse(rec, settings)}>
+            Re-analyse with current settings
+          </MenuItem>
+        )}
+        <MenuItem
+          danger
+          icon={<Trash2 />}
+          onSelect={async () => {
+            if (!(await confirm({ title: 'Delete this recording?', body: 'Its replay, video and findings are deleted.', confirm: 'Delete', danger: true }))) return;
+            await deleteRecording(rec);
+            location.hash = href({ page: 'aim' });
+          }}
+        >
+          Delete recording
+        </MenuItem>
+      </Menu>
+    </>
   );
 }
 
@@ -313,15 +345,15 @@ function Tiles({ s }: { s: AimSummary }) {
     ]);
   }
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
       {tiles.map(([l, v, h]) => (
-        <Tile key={l} label={l} value={v} help={h} />
+        <Stat key={l} label={l} value={v} hint={h} />
       ))}
     </div>
   );
 }
 
-function Units({ rec, s, settings }: { rec: AimRecording; s: AimSummary; settings?: AimSettings }) {
+function Units({ rec, s }: { rec: AimRecording; s: AimSummary }) {
   const u = s.units;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-3">
@@ -333,11 +365,6 @@ function Units({ rec, s, settings }: { rec: AimRecording; s: AimSummary; setting
             ? `sensitivity estimated (${(360 / u.degPerCount).toFixed(0)} counts per 360°)`
             : 'sensitivity unknown'}
       </span>
-      {settings && rec.trace && (
-        <button className={`${btn} text-ink-3 hover:text-ink`} onClick={() => reanalyse(rec, settings)} title="Use the game's current FOV and sensitivity settings">
-          Re-analyse
-        </button>
-      )}
     </div>
   );
 }
@@ -347,12 +374,12 @@ function LabelEditor({ id, value, title, suggestions }: { id: string; value: str
   const [text, setText] = useState(value ?? '');
   if (!editing) {
     return (
-      <h2 className="text-2xl font-semibold">
+      <span>
         {title}{' '}
-        <button className={`${btn} align-middle text-sm font-normal text-ink-3 hover:text-ink`} onClick={() => setEditing(true)}>
+        <Button size="sm" variant="ghost" className="align-middle text-sm font-normal" onClick={() => setEditing(true)}>
           {value ? 'Rename' : 'Name it'}
-        </button>
-      </h2>
+        </Button>
+      </span>
     );
   }
   return (
@@ -364,24 +391,18 @@ function LabelEditor({ id, value, title, suggestions }: { id: string; value: str
         setEditing(false);
       }}
     >
-      <input
-        autoFocus
-        list="aim-labels"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="e.g. Gridshot"
-        aria-label="Recording name"
-        className="min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-base outline-none focus:border-accent"
-      />
+      <Input autoFocus list="aim-labels" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Gridshot" aria-label="Recording name" className="min-w-0 text-base font-normal" />
       <datalist id="aim-labels">
         {suggestions.map((l) => (
           <option key={l} value={l} />
         ))}
       </datalist>
-      <button className={primary}>Save</button>
-      <button type="button" className={secondary} onClick={() => setEditing(false)}>
+      <Button type="submit" variant="primary">
+        Save
+      </Button>
+      <Button variant="ghost" onClick={() => setEditing(false)}>
         Cancel
-      </button>
+      </Button>
     </form>
   );
 }
@@ -456,11 +477,11 @@ function NoVideo({ rec, settings }: { rec: AimRecording; settings: AimSettings }
             ? busy
               ? 'Looking for Steam’s footage of this recording…'
               : 'No video for this recording.'
-            : 'No video: using Steam’s game recording as replay video is off (Aim settings → Video).'}
+            : 'No video: Steam video is off (Settings → Video).'}
         </span>
-        <button className={secondary} onClick={look} disabled={busy}>
+        <Button size="sm" icon={<Search />} onClick={look} loading={busy}>
           {busy ? 'Looking…' : 'Look for Steam video'}
-        </button>
+        </Button>
       </div>
       {result?.status === 'pending' && <p className="text-xs text-ink-3">Steam is still writing that footage; try again in a few seconds.</p>}
       {(result?.status === 'none' || result?.status === 'error') && (

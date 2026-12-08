@@ -1,16 +1,26 @@
 @import "tailwindcss";
 
-/* Design tokens. Light by default, dark via OS setting. */
+/*
+ * Design tokens. Light by default, dark via the OS setting. These are the
+ * built-in themes; src/lib/theme.ts holds the same values (a test keeps them in
+ * step) and overrides them on <html> for a chosen or imported theme.
+ */
 :root {
   color-scheme: light;
-  --bg: #f6f6f4;
+  --bg: #f4f4f2;
   --surface: #fcfcfb;
   --surface-2: #efeeeb;
+  --surface-3: #e4e3df;
   --border: #e1e0dc;
+  --border-strong: #c9c8c2;
   --ink: #0b0b0b;
   --ink-2: #52514e;
   --ink-3: #7a7974;
   --accent: #2a78d6;
+  --accent-ink: #ffffff;
+  --accent-soft: #e3eefb;
+  --ring: #2a78d6;
+  --radius: 8px;
   --series-1: #2a78d6; /* scores */
   --series-2: #eb6834; /* rolling average */
   --series-3: #1baf7a; /* personal best */
@@ -31,11 +41,17 @@
     --bg: #121211;
     --surface: #1a1a19;
     --surface-2: #242422;
+    --surface-3: #2e2e2b;
     --border: #2f2f2c;
+    --border-strong: #45453f;
     --ink: #f0efec;
     --ink-2: #c3c2b7;
     --ink-3: #8f8e86;
     --accent: #3987e5;
+    --accent-ink: #ffffff;
+    --accent-soft: #1c2a3b;
+    --ring: #5a9cec;
+    --radius: 8px;
     --series-1: #3987e5;
     --series-2: #d95926;
     --series-3: #199e70;
@@ -55,14 +71,20 @@
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
   --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-ring: var(--ring);
   --color-good: var(--good);
   --color-bad: var(--bad);
   --color-warn: var(--warn);
+  --radius-ui: var(--radius);
 }
 
 body {

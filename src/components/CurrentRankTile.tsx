@@ -19,7 +19,7 @@ export function CurrentRankTile({ current: c, b, label = 'Current rank' }: { cur
   }
   return (
     <div
-      className="rounded-lg border border-line bg-surface px-4 py-3"
+      className="rounded-xl border border-line bg-surface shadow-xs px-4 py-3"
       title={
         c.method === 'energy'
           ? 'Energy system: whole-number harmonic mean of your best energy per subcategory (Strafe not counted).'

@@ -1,0 +1,154 @@
+import { BarChart3, Crosshair, FolderOpen, RefreshCw, Settings, Trophy } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { applyAimSettings, startAimService, useAimStatus } from '../../lib/aim/service';
+import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
+import { cn } from '../../lib/cn';
+import { href, type Route } from '../../lib/router';
+import { changeStatsDir, rescanStats, startStatsSync, useStatsSync } from '../../lib/statsSync';
+import { IconButton, Switch } from '../ui';
+
+const NAV: { label: string; icon: ReactNode; to: Route; match: Route['page'][] }[] = [
+  { label: 'Aim', icon: <Crosshair />, to: { page: 'aim' }, match: ['aim', 'aimRecording', 'aimScenario'] },
+  { label: 'Benchmarks', icon: <Trophy />, to: { page: 'benchmarks' }, match: ['benchmarks'] },
+  { label: 'Analysis', icon: <BarChart3 />, to: { page: 'analysis' }, match: ['analysis'] },
+];
+
+/** App navigation, recording status and stats-folder sync. Starts both background services. */
+export function Sidebar({ route }: { route: Route }) {
+  useEffect(() => {
+    startAimService().catch((e) => console.warn('aim service', e));
+    startStatsSync();
+  }, []);
+
+  return (
+    <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-line bg-surface">
+      <a href={href({ page: 'aim' })} className="flex items-center gap-2.5 px-5 py-5 text-lg font-semibold tracking-tight">
+        <img src="/favicon.svg" alt="" className="size-6" />
+        Hone
+      </a>
+      <nav className="flex flex-col gap-0.5 px-3">
+        {NAV.map((n) => (
+          <NavItem key={n.label} icon={n.icon} to={href(n.to)} active={n.match.includes(route.page)}>
+            {n.label}
+          </NavItem>
+        ))}
+      </nav>
+      <div className="mt-auto space-y-1 border-t border-line p-3">
+        <RecordingStatus />
+        <StatsStatus />
+        <NavItem icon={<Settings />} to={href({ page: 'settings' })} active={route.page === 'settings'}>
+          Settings
+        </NavItem>
+      </div>
+    </aside>
+  );
+}
+
+function NavItem({ icon, to, active, children }: { icon: ReactNode; to: string; active: boolean; children: ReactNode }) {
+  return (
+    <a
+      href={to}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex items-center gap-2.5 rounded-ui px-2.5 py-2 text-sm font-medium transition-colors [&_svg]:size-4',
+        active ? 'bg-accent-soft text-accent' : 'text-ink-2 hover:bg-surface-2 hover:text-ink',
+      )}
+    >
+      {icon}
+      {children}
+    </a>
+  );
+}
+
+const DOT = { off: 'bg-ink-3/40', idle: 'bg-ink-3', recording: 'bg-bad animate-pulse', warning: 'bg-warn', unsupported: 'bg-ink-3/40' };
+
+/** Title, controls on the right, and a status line with a dot underneath. */
+function StatusRow({ title, dot, line, lineTitle, children, flush }: { title: string; dot: string; line: React.ReactNode; lineTitle?: string; children?: React.ReactNode; flush?: boolean }) {
+  return (
+    <div className="rounded-ui px-2.5 py-2">
+      <div className="flex min-h-7 items-center gap-2">
+        <span className="text-sm font-medium text-ink">{title}</span>
+        {/* Icon buttons have padding around the icon: pull them out so the icon lines up with the switch's edge. */}
+        <span className={cn('ml-auto flex items-center', flush && '-mr-1.5')}>{children}</span>
+      </div>
+      <p className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3" title={lineTitle}>
+        <span className={cn('inline-block size-1.5 shrink-0 rounded-full', dot)} aria-hidden />
+        <span className="truncate">{line}</span>
+      </p>
+    </div>
+  );
+}
+
+function RecordingStatus() {
+  const status = useAimStatus();
+  const [settings, setSettings] = useState<AimSettings>();
+  const off = status.state === 'off';
+  useEffect(() => {
+    loadAimSettings().then(setSettings);
+  }, [off]);
+
+  const toggle = async (enabled: boolean) => {
+    if (!settings) return;
+    const next = { ...settings, enabled };
+    setSettings(next);
+    await saveAimSettings(next);
+    await applyAimSettings(next);
+  };
+
+  const line = {
+    off: 'Off',
+    idle: 'Waiting for your trainer',
+    recording: `Capturing${status.game ? ` ${gameName(settings, status.game)}` : ''} · ${status.fps.toFixed(0)} fps`,
+    warning: status.message ?? 'Something is wrong',
+    unsupported: 'Not available on this PC',
+  }[status.state];
+
+  return (
+    <StatusRow title="Aim capture" dot={DOT[status.state]} line={line} lineTitle={status.message ?? line}>
+      {status.state !== 'unsupported' && settings && (
+        <Switch checked={settings.enabled} onChange={toggle} label="Aim capture" hideLabel />
+      )}
+    </StatusRow>
+  );
+}
+
+function StatsStatus() {
+  const { dir, status } = useStatsSync();
+  const busy = status.kind === 'busy';
+  const runs = (n: number) => `${n.toLocaleString()} run${n === 1 ? '' : 's'}`;
+  let line: React.ReactNode;
+  let dot = 'bg-good';
+  if (dir === undefined) [line, dot] = ['Looking for the folder…', 'bg-ink-3/40'];
+  else if (dir === null) [line, dot] = ['Folder not found', 'bg-warn'];
+  else if (busy) line = 'Importing…';
+  else if (status.kind === 'error') [line, dot] = [status.message, 'bg-bad'];
+  else if (status.kind === 'done') {
+    const { added, skipped, failed } = status.result;
+    line = (
+      <>
+        {added ? `${runs(added)} added` : `Up to date · ${runs(skipped)}`}
+        {failed.length > 0 && (
+          <>
+            {' · '}
+            <a className="text-bad hover:underline" href={href({ page: 'settings', tab: 'data' })}>
+              {failed.length} failed
+            </a>
+          </>
+        )}
+      </>
+    );
+  } else line = 'Watching for new runs';
+
+  return (
+    <StatusRow title="KovaaK's stats" dot={dot} line={line} lineTitle={dir ?? undefined} flush>
+      {dir && (
+        <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label="Check for new runs" onClick={rescanStats} disabled={busy}>
+          <RefreshCw className={busy ? 'animate-spin' : undefined} />
+        </IconButton>
+      )}
+      <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label={dir ? 'Change stats folder' : 'Choose stats folder'} onClick={changeStatsDir}>
+        <FolderOpen />
+      </IconButton>
+    </StatusRow>
+  );
+}

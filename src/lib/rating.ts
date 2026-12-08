@@ -248,6 +248,13 @@ export function valueRank(value: number, rankCount: number): { rank: number; pro
   return { rank, progress: value - Math.floor(value) };
 }
 
+/** Rank text for a ladder value ("Satin +40%", "Unranked", "Not played"). */
+export function rankText(value: number, ranks: string[]): string {
+  const { rank, progress } = valueRank(value, ranks.length);
+  if (rank < 0) return value > 0 ? 'Unranked' : 'Not played';
+  return rank === ranks.length - 1 && progress >= 1 ? ranks[rank] : `${ranks[rank]} +${Math.round(progress * 100)}%`;
+}
+
 /** Best score per scenario key. */
 export function bestScores(runs: { scenario: string; score: number }[]): Map<string, number> {
   const m = new Map<string, number>();

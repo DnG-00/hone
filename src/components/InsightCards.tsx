@@ -1,99 +1,195 @@
+import { ChevronDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { AIM_TYPES, scenarioAimTypes, settingsByAimType, SETTINGS_MIN_RUNS, type AimType, type SettingsRow } from '../lib/analysis';
+import type { Benchmark } from '../lib/benchmark';
 import { fmtDate } from '../lib/format';
-import { scenarioTrend, settingsChanges, settingsPeriods, type Trend, type TrendStatus } from '../lib/insights';
-import { href } from '../lib/router';
-import { groupBy } from '../lib/stats';
+import { settingsChanges, settingsPeriods } from '../lib/insights';
+import { cn } from '../lib/cn';
 import type { Run } from '../lib/types';
+import { Badge, Button, Card, CardBody, CardHeader, Segmented, Tooltip as Tip } from './ui';
 
-const COLUMNS: { status: TrendStatus; title: string; empty: string }[] = [
-  { status: 'improving', title: 'Improving', empty: 'Nothing trending up right now.' },
-  { status: 'plateau', title: 'Plateaued', empty: 'No plateaus. Every scenario had a recent PB or a clear trend.' },
-  { status: 'declining', title: 'Declining', empty: 'Nothing trending down.' },
-];
+const fmtChange = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+const tone = (x: number) => (x >= 0.01 ? 'text-good' : x <= -0.01 ? 'text-bad' : 'text-ink-2');
 
-/** Scenarios grouped by trend (improving / plateau / declining). */
-export function TrendsCard({ runs }: { runs: Run[] }) {
-  const trends = useMemo(
-    () =>
-      [...groupBy(runs, (r) => r.scenario)]
-        .map(([scenario, list]) => ({ scenario, plays: list.length, trend: scenarioTrend(list) }))
-        .sort((a, b) => b.plays - a.plays),
-    [runs],
-  );
-  const counted = trends.filter((t) => t.trend.status !== 'new');
+type Group = AimType | 'All';
 
+/**
+ * Sensitivity / FOV settings compared per aim type (Clicking, Tracking,
+ * Switching), mapped from every imported benchmark's categories, plus the
+ * history of switches underneath.
+ */
+export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Benchmark[] }) {
+  const types = useMemo(() => scenarioAimTypes(benchmarks), [benchmarks]);
+  const table = useMemo(() => settingsByAimType(runs, types), [runs, types]);
+  const groups = (['All', ...AIM_TYPES] as Group[]).filter((g) => table.has(g) && (g === 'All' || benchmarks.length > 0));
+  const [group, setGroup] = useState<Group>('All');
+  const rows = table.get(groups.includes(group) ? group : 'All') ?? [];
+  const [showSwitches, setShowSwitches] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  if (rows.length <= 1) {
+    return (
+      <Card>
+        <CardHeader title="Sensitivity & FOV" />
+        <CardBody className="pt-0 text-sm text-ink-2">
+          All {runs.length} runs used the same settings: <span className="font-medium text-ink">{rows[0]?.setting ?? '—'}</span>.
+        </CardBody>
+      </Card>
+    );
+  }
+
+  // A 3% floor keeps noise-sized differences from filling the bars.
+  const scale = Math.max(0.03, ...rows.map((r) => Math.abs(r.effect ?? 0)));
+  // Settings with too few runs to rate stay folded away (the current one always shows).
+  const shown = showAll ? rows : rows.filter((r) => r.effect !== null || r.current);
+  const hidden = rows.length - rows.filter((r) => r.effect !== null || r.current).length;
   return (
-    <div className="rounded-lg border border-line bg-surface p-4">
-      <h3 className="text-sm font-medium text-ink-2">Progress trends</h3>
-      <p className="mt-1 text-xs text-ink-3">
-        Based on the last 20 runs of each scenario with at least 10 runs ({counted.length} of {trends.length} scenarios). A
-        plateau is a flat trend with no PB in 10+ runs.
-      </p>
-      <div className="mt-3 grid gap-4 md:grid-cols-3">
-        {COLUMNS.map((col) => {
-          const list = counted.filter((t) => t.trend.status === col.status);
+    <Card>
+      <CardHeader
+        title="Sensitivity & FOV"
+        description="How you score on each setting compared with your usual level on the same scenarios, so getting better over time isn't credited to newer settings."
+        actions={
+          groups.length > 1 && (
+            <Segmented label="Aim type" value={group} onChange={setGroup} options={groups.map((g) => ({ value: g, label: g }))} />
+          )
+        }
+      />
+      <CardBody className="space-y-3 pt-0">
+        <SensCurve rows={rows} scale={scale} />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead className="text-left text-xs text-ink-3">
+              <tr className="border-b border-line">
+                <th className="py-2 pr-3 font-medium">Setting</th>
+                <th className="py-2 pr-3 text-right font-medium">Runs</th>
+                <th className="py-2 pr-3 font-medium">Used</th>
+                <th className="py-2 font-medium">Vs. your usual</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => (
+                <SettingRow key={r.setting} r={r} scale={scale} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {hidden > 0 && (
+          <Button size="sm" variant="ghost" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+            <ChevronDown className={cn('transition-transform', showAll && 'rotate-180')} />
+            {showAll ? 'Hide settings with too few runs' : `${hidden} more with too few runs`}
+          </Button>
+        )}
+        <p className="text-xs text-ink-3">
+          Shown once a setting has {SETTINGS_MIN_RUNS}+ runs over 2+ scenarios. Fatigue and warm-up also move scores, so treat
+          differences under ~1% as noise.
+        </p>
+        <Switches runs={runs} open={showSwitches} onToggle={() => setShowSwitches((v) => !v)} />
+      </CardBody>
+    </Card>
+  );
+}
+
+/**
+ * One bar per rated cm/360, lowest sensitivity on the left: shows at a glance
+ * whether lower or higher sens suits you. Only when there are 3+ to compare.
+ */
+function SensCurve({ rows, scale }: { rows: SettingsRow[]; scale: number }) {
+  const rated = rows.filter((r) => r.effect !== null && r.cm360 !== null);
+  if (rated.length < 3) return null;
+  return (
+    <div className="rounded-ui bg-surface-2/50 px-3 pt-3 pb-2" role="img" aria-label="Score versus sensitivity">
+      <div className="relative flex h-28 items-stretch gap-1.5">
+        <span className="absolute inset-x-0 top-1/2 h-px bg-line-strong" />
+        {rated.map((r) => {
+          const h = (Math.abs(r.effect!) / scale) * 50;
           return (
-            <div key={col.status}>
-              <div className="mb-1 text-xs uppercase tracking-wide text-ink-3">
-                {col.title} ({list.length})
-              </div>
-              {list.length ? (
-                <ul className="space-y-1.5">
-                  {list.slice(0, 6).map((t) => (
-                    <TrendRow key={t.scenario} scenario={t.scenario} trend={t.trend} />
-                  ))}
-                  {list.length > 6 && <li className="text-xs text-ink-3">+{list.length - 6} more</li>}
-                </ul>
-              ) : (
-                <p className="text-sm text-ink-3">{col.empty}</p>
-              )}
-            </div>
+            <Tip key={r.setting} label={`${r.setting}: ${fmtChange(r.effect!)} · ${r.runs} runs`}>
+              <span className="relative flex-1 cursor-default">
+                <span
+                  className={cn(
+                    'absolute inset-x-0 rounded-sm',
+                    r.effect! >= 0 ? 'bottom-1/2 bg-good' : 'top-1/2 bg-bad',
+                    r.best && 'ring-2 ring-good ring-offset-1 ring-offset-surface',
+                    r.current && 'outline-2 outline-offset-2 outline-accent',
+                  )}
+                  style={{ height: `${Math.max(h, 1)}%` }}
+                />
+              </span>
+            </Tip>
           );
         })}
       </div>
+      <div className="mt-1 flex gap-1.5 text-center text-[11px] text-ink-3">
+        {rated.map((r) => (
+          <span key={r.setting} className="num flex-1 truncate">
+            {Math.round(r.cm360!)}
+          </span>
+        ))}
+      </div>
+      <p className="mt-0.5 text-center text-[11px] text-ink-3">cm/360 · above the line: better than usual</p>
     </div>
   );
 }
 
-function TrendRow({ scenario, trend }: { scenario: string; trend: Trend }) {
+function SettingRow({ r, scale }: { r: SettingsRow; scale: number }) {
+  const w = r.effect === null ? 0 : (Math.abs(r.effect) / scale) * 50;
   return (
-    <li className="text-sm">
-      <a href={href({ page: 'aimScenario', name: scenario })} className="block truncate hover:text-accent" title={scenario}>
-        {scenario}
-      </a>
-      <span className="num text-xs text-ink-3">
-        {trend.slopePct >= 0 ? '+' : ''}
-        {trend.slopePct.toFixed(1)}% / 10 runs · {trend.runsSincePb === 0 ? 'PB on latest run' : `${trend.runsSincePb} run${trend.runsSincePb === 1 ? '' : 's'} since PB`}
-      </span>
-    </li>
+    <tr className={cn('border-b border-line last:border-0', r.effect === null && 'text-ink-3')}>
+      <td className="py-2 pr-3">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className={cn('font-medium', r.effect !== null && 'text-ink')}>{r.setting}</span>
+          {r.current && <Badge tone="accent">current</Badge>}
+          {r.best && <Badge tone="good">best</Badge>}
+        </span>
+      </td>
+      <td className="num py-2 pr-3 text-right">{r.runs}</td>
+      <td className="num py-2 pr-3 whitespace-nowrap text-ink-2">
+        {fmtDate(r.first)}
+        {r.last.getTime() - r.first.getTime() > 864e5 && ` – ${fmtDate(r.last)}`}
+      </td>
+      <td className="py-2">
+        {r.effect === null ? (
+          <span className="text-xs">too few runs</span>
+        ) : (
+          <span className="flex items-center gap-2">
+            <span className={cn('num w-14 text-right font-medium', tone(r.effect))}>{fmtChange(r.effect)}</span>
+            {/* Diverging bar: centre is your usual level. */}
+            <span className="relative h-2 w-32 rounded-full bg-surface-2">
+              <span className="absolute inset-y-0 left-1/2 w-px bg-line-strong" />
+              <span
+                className={cn('absolute inset-y-0 rounded-full', r.effect >= 0 ? 'left-1/2 bg-good' : 'right-1/2 bg-bad')}
+                style={{ width: `${w}%` }}
+              />
+            </span>
+          </span>
+        )}
+      </td>
+    </tr>
   );
 }
 
-const fmtChange = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
-
-/** Sensitivity / FOV history and how scores changed around each switch. */
-export function SettingsCard({ runs }: { runs: Run[] }) {
-  const periods = useMemo(() => settingsPeriods(runs), [runs]);
-  const changes = useMemo(() => settingsChanges(periods).reverse(), [periods]);
-  const [open, setOpen] = useState<number | null>(null);
-
+/** Each switch between settings and how scores moved right after it. */
+function Switches({ runs, open, onToggle }: { runs: Run[]; open: boolean; onToggle: () => void }) {
+  const changes = useMemo(() => settingsChanges(settingsPeriods(runs)).reverse(), [runs]);
+  const [expanded, setExpanded] = useState<number | null>(null);
   return (
-    <div className="rounded-lg border border-line bg-surface p-4">
-      <h3 className="text-sm font-medium text-ink-2">Sensitivity & FOV changes</h3>
-      {changes.length === 0 ? (
-        <p className="mt-1 text-sm text-ink-2">
-          All {runs.length} runs used the same settings: <span className="font-medium text-ink">{periods[0]?.label}</span>.
-        </p>
-      ) : (
+    <div>
+      <Button size="sm" variant="ghost" onClick={onToggle} aria-expanded={open}>
+        <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />
+        {open ? 'Hide switches' : `Show switches (${changes.length})`}
+      </Button>
+      {open && (
         <>
-          <p className="mt-1 text-xs text-ink-3">
-            Compares each scenario's first 10 runs after a change with what its last 10 runs before it (and their
-            trend) predicted. Fatigue and warm-up also affect scores, so treat small differences as noise.
+          <p className="mt-2 text-xs text-ink-3">
+            Each scenario's first 10 runs after a switch, against what its last 10 runs before it (and their trend) predicted.
           </p>
-          <ul className="mt-3 max-h-72 divide-y divide-line overflow-y-auto pr-1">
+          <ul className="mt-2 max-h-72 divide-y divide-line overflow-y-auto pr-1">
             {changes.map((c, i) => (
               <li key={c.at.getTime()} className="py-2">
-                <button className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 text-left" onClick={() => setOpen(open === i ? null : i)}>
+                <button
+                  className="flex w-full cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1 text-left"
+                  onClick={() => setExpanded(expanded === i ? null : i)}
+                >
                   <span className="num text-sm text-ink-3">{fmtDate(c.at)}</span>
                   <span className="text-sm">
                     <span className="text-ink-3">{c.from}</span> → <span className="font-medium">{c.to}</span>
@@ -103,9 +199,7 @@ export function SettingsCard({ runs }: { runs: Run[] }) {
                       <span className="text-ink-3">No scenario played on both sides</span>
                     ) : (
                       <>
-                        <span className={c.effect >= 0.01 ? 'text-good' : c.effect <= -0.01 ? 'text-bad' : 'text-ink-2'}>
-                          {c.effect >= 0.01 ? '↗' : c.effect <= -0.01 ? '↘' : '→'} {fmtChange(c.effect)}
-                        </span>{' '}
+                        <span className={tone(c.effect)}>{fmtChange(c.effect)}</span>{' '}
                         <span className="text-ink-3">
                           median of {c.scenarios.length} scenario{c.scenarios.length === 1 ? '' : 's'}
                         </span>
@@ -113,7 +207,7 @@ export function SettingsCard({ runs }: { runs: Run[] }) {
                     )}
                   </span>
                 </button>
-                {open === i && c.scenarios.length > 0 && (
+                {expanded === i && c.scenarios.length > 0 && (
                   <ul className="mt-2 space-y-0.5 pl-1">
                     {c.scenarios.map((s) => (
                       <li key={s.scenario} className="num flex justify-between gap-2 text-xs text-ink-2">

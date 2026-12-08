@@ -105,7 +105,7 @@ Stats files say how well you scored, not *how* you missed. The **Aim** page meas
 recordings of your aim trainer: any trainer (KovaaK's, Aim Lab, Aimbeast, …), since it works from the
 screen rather than the game's files.
 
-- **Opt-in, automatic:** once turned on, Hone records while one of the configured programs is the
+- **Aim capture (opt-in, automatic):** once turned on, Hone captures your mouse and the targets (not video) while one of the configured programs is the
   focused window (games list with "Add from running programs"). A recording starts when targets
   appear and ends after 3 s without targets; KovaaK's recordings are linked to their run, which
   provides the scenario name, FOV and sensitivity.
@@ -152,7 +152,7 @@ screen rather than the game's files.
   angles with the targets placed in the same space, a fading mouse trail shaded by speed, click
   markers by miss type (or tracking events), world/crosshair/whole-path views, 0.25–1× speed,
   frame stepping and jumping between misses. "Markers" can be turned off to see only the trail.
-- **Video (from Steam, on by default):** Hone doesn't record video itself. With *Steam → Settings → Game
+- **Steam video (optional, on by default):** aim capture doesn't record video. With *Steam → Settings → Game
   Recording → Record in background* on and the trainer launched through Steam, Hone copies the
   part of Steam's footage that matches each recording right after it ends (Steam deletes old
   footage). The replay then shows the real scenario, with the game's own crosshair, and the trail
@@ -178,6 +178,38 @@ screen rather than the game's files.
 - "Save debug frames" writes a few captured crops with the detections to the app data folder, for
   checking detection on a new game.
 
+## Privacy
+
+Settings shows a highlighted note wherever Hone reads, keeps or sends something:
+
+- **Aim capture** reads the screen of the game's monitor only while a listed game is focused. Frames are analysed in memory and discarded; only target positions, mouse movement and left clicks are kept, locally. The keyboard is never read.
+- **Steam video** copies are real video of the game, so anything on screen (overlays, notifications, chat) is in them. They stay local until the cleanup rules or you delete them.
+- **Save debug frames** writes screenshots of the captured area to the app data folder.
+- **Benchmarks** download the sheet from Google (import and Refresh); nothing about your runs is sent.
+- The **stats folder** is only read, locally. Nothing is uploaded anywhere; Hone has no server.
+
+## Themes
+
+Settings → Appearance has Light, Dark and System (follows Windows), plus themes you import. A theme
+sets the colour variables the app is drawn with (`src/index.css`):
+
+```json
+{
+  "name": "Crimson",
+  "mode": "dark",
+  "tokens": { "bg": "#0d1017", "surface": "#141923", "accent": "#ff4d6d", "miss-1": "#4da3ff" }
+}
+```
+
+- **Export current** saves the active theme as JSON with every token, as a template.
+- A `.css` file works too: Hone reads its `--name: value;` declarations and ignores the rest. The
+  CSS itself is never loaded, so a theme can only change colours (and `radius`), not the layout.
+- Unknown names and invalid colours are dropped; missing tokens come from Light or Dark (`mode`,
+  or guessed from `bg`). Tokens: surfaces (`bg`, `surface`, `surface-2`, `surface-3`), lines
+  (`border`, `border-strong`), text (`ink`, `ink-2`, `ink-3`), `accent`, `accent-ink`,
+  `accent-soft`, `ring`, `radius`, states (`good`, `bad`, `warn`), chart series (`series-1..3`)
+  and miss types (`miss-1..6`: overshoot, undershoot, early, late, off-axis, still).
+
 ## Project layout
 
 | Path | What it does |
@@ -193,7 +225,10 @@ screen rather than the game's files.
 | `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
 | `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |
 | `src/lib/desktop.ts` | Desktop bridge: folder detection, sync and live watching |
-| `src/components/` | App shell, Benchmarks and Analysis pages, shared UI |
+| `src/components/ui/` | Components (Button, Select, Switch, Card, Dialog, …) on Radix primitives and Tailwind; `#/ui` shows them all in `npm run dev` |
+| `src/components/shell/`, `settings/` | Sidebar, Settings page and its tabs |
+| `src/lib/theme.ts` | Built-in and imported themes |
+| `src/components/` | Benchmarks and Analysis pages |
 | `src-tauri/src/steam.rs` | Steam library / stats folder detection |
 | `src-tauri/src/stats.rs` | Listing, reading and watching stats files |
 | `src-tauri/src/aim/` | Aim capture: colour detection and tracking, frame buffer, Windows focus/capture/raw input, Steam Game Recording clips |

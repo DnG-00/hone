@@ -20,7 +20,8 @@ import { bestScores } from '../lib/rating';
 import { useCurrentRank } from '../lib/sheetRank';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
-import { btn, primary, secondary, Tile } from './ui';
+import { ExternalLink, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Button, Heading, Input, PrivacyNote, Stat as Tile, useConfirm } from './ui';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
 
@@ -54,9 +55,9 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
             </a>
           ))}
         </nav>
-        <button className={`${btn} ml-auto text-ink-3 hover:text-ink`} onClick={() => setAdding(!adding)}>
-          {adding ? 'Cancel' : '+ Add benchmark'}
-        </button>
+        <Button className="ml-auto" variant={adding ? 'ghost' : 'secondary'} icon={adding ? <X /> : <Plus />} onClick={() => setAdding(!adding)}>
+          {adding ? 'Cancel' : 'Add benchmark'}
+        </Button>
       </div>
       {adding && <ImportForm onDone={() => setAdding(false)} onMissing={setMissing} />}
       {missing.length > 0 && (
@@ -111,12 +112,12 @@ function MissingTabsNotice({ missing, names, onDone }: { missing: Benchmark[]; n
         couldn’t be read this time. Your runs aren’t affected either way.
       </p>
       <div className="mt-3 flex gap-2">
-        <button className={primary} disabled={busy} onClick={removeTabs}>
+        <Button variant="danger" disabled={busy} onClick={removeTabs}>
           Remove {missing.length === 1 ? 'tab' : 'tabs'}
-        </button>
-        <button className={secondary} disabled={busy} onClick={onDone}>
+        </Button>
+        <Button disabled={busy} onClick={onDone}>
           Keep {missing.length === 1 ? 'it' : 'them'}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -182,22 +183,24 @@ function EditableName({
         save();
       }}
     >
-      <input
+      <Input
         ref={input}
         defaultValue={value}
         autoFocus
         aria-label={buttonLabel}
         onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
-        className="min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-base outline-none focus:border-accent"
+        className="min-w-0 text-base font-normal"
       />
-      <button className={primary}>Save</button>
-      <button type="button" className={`${btn} text-ink-3 hover:text-ink`} onClick={() => setEditing(false)}>
+      <Button type="submit" variant="primary">
+        Save
+      </Button>
+      <Button variant="ghost" onClick={() => setEditing(false)}>
         Cancel
-      </button>
+      </Button>
       {value !== original && (
-        <button type="button" className={`${btn} text-ink-3 hover:text-ink`} onClick={() => onSave('').then(() => setEditing(false))}>
+        <Button variant="ghost" onClick={() => onSave('').then(() => setEditing(false))}>
           Reset to “{original}”
-        </button>
+        </Button>
       )}
     </form>
   );
@@ -205,9 +208,9 @@ function EditableName({
 
 function ImportCard() {
   return (
-    <div className="mt-4 rounded-lg border border-line bg-surface p-6 sm:p-8">
-      <h2 className="text-xl font-semibold">Import a benchmark</h2>
-      <p className="mt-2 max-w-prose text-ink-2">
+    <div className="mt-4 rounded-xl border border-line bg-surface shadow-xs p-6 sm:p-8">
+      <Heading level="section">Import a benchmark</Heading>
+      <p className="mt-2 text-ink-2">
         Paste the link to a public benchmark spreadsheet (for example Viscose or Voltaic). Hone reads each tab's
         scenarios and rank scores and shows where your personal bests rank.
       </p>
@@ -227,7 +230,9 @@ function ImportForm({ onDone, onMissing }: { onDone?: () => void; onMissing?: (t
     setState({ busy: true });
     try {
       const imported = await fetchBenchmarks(url.trim());
-      onMissing?.(await storeBenchmarks(imported));
+      // Store first: `onMissing?.(await …)` would skip the store when there is no onMissing.
+      const missing = await storeBenchmarks(imported);
+      onMissing?.(missing);
       setUrl('');
       setState({ busy: false });
       // Open the tab the link pointed at, if it was imported.
@@ -243,20 +248,24 @@ function ImportForm({ onDone, onMissing }: { onDone?: () => void; onMissing?: (t
   return (
     <form onSubmit={submit} className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        <input
+        <Input
           type="url"
           required
           placeholder="https://docs.google.com/spreadsheets/d/…"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-line bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent"
+          className="min-w-0 flex-1"
         />
-        <button className={primary} disabled={state.busy}>
+        <Button type="submit" variant="primary" loading={state.busy}>
           {state.busy ? 'Importing…' : 'Import'}
-        </button>
+        </Button>
       </div>
       {state.error && <p className="text-sm text-bad">{state.error}</p>}
       <p className="text-xs text-ink-3">The sheet must be shared as “Anyone with the link can view”. All tabs are imported.</p>
+      <PrivacyNote title="Connects to Google" tone="caution">
+        Importing and Refresh download the sheet from Google, so Google sees that request from your PC. Nothing about
+        your runs or recordings is sent.
+      </PrivacyNote>
     </form>
   );
 }
@@ -285,6 +294,7 @@ function BenchmarkView({
   onMissing: (tabs: Benchmark[]) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
   const [error, setError] = useState<string>();
 
   const best = useMemo(() => {
@@ -321,7 +331,7 @@ function BenchmarkView({
   }
 
   async function remove() {
-    if (!confirm(`Remove “${sheetName(b)}” and all its tabs?`)) return;
+    if (!(await confirm({ title: `Remove “${sheetName(b)}”?`, body: 'All its tabs are removed. Your runs are not affected.', confirm: 'Remove', danger: true }))) return;
     await db.benchmarks.where('sheetId').equals(b.sheetId).delete();
     location.hash = href({ page: 'benchmarks' });
   }
@@ -330,28 +340,30 @@ function BenchmarkView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div className="min-w-0">
-          <h2 className="text-2xl font-semibold">
+          <Heading level="page">
             <EditableName
               key={b.sheetId}
               value={sheetName(b)}
               original={b.sheetTitle}
               onSave={(name) => renameSheet(b.sheetId, name)}
             />
-          </h2>
+          </Heading>
           <p className="text-sm text-ink-3">
             {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'} · imported {fmtDate(b.importedAt)}
           </p>
         </div>
         <div className="ml-auto flex gap-2">
-          <a className={secondary} href={`https://docs.google.com/spreadsheets/d/${b.sheetId}/edit#gid=${b.gid}`} target="_blank" rel="noreferrer">
-            Open sheet
-          </a>
-          <button className={secondary} disabled={busy} onClick={refresh}>
+          <Button asChild>
+            <a href={`https://docs.google.com/spreadsheets/d/${b.sheetId}/edit#gid=${b.gid}`} target="_blank" rel="noreferrer">
+              <ExternalLink /> Open sheet
+            </a>
+          </Button>
+          <Button icon={<RefreshCw />} loading={busy} onClick={refresh}>
             {busy ? 'Refreshing…' : 'Refresh'}
-          </button>
-          <button className={`${btn} text-ink-3 hover:text-bad`} onClick={remove}>
+          </Button>
+          <Button variant="ghost" icon={<Trash2 />} className="hover:text-bad" onClick={remove}>
             Remove
-          </button>
+          </Button>
         </div>
       </div>
       {error && <p className="text-sm text-bad">{error}</p>}
@@ -418,7 +430,7 @@ function CategoryTable({
   // Rank and progress share one column, and threshold cells are compact, so
   // tabs with 8+ ranks fit the page width without scrolling.
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-xs">
       <table className="w-full text-sm">
         <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-3">
           <tr>

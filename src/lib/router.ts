@@ -5,7 +5,10 @@ export type Route =
   | { page: 'aimRecording'; id: string }
   | { page: 'aimScenario'; name: string }
   | { page: 'benchmarks'; id?: string }
-  | { page: 'analysis'; id?: string };
+  | { page: 'analysis'; id?: string }
+  | { page: 'settings'; tab?: string }
+  /** Component gallery (development only). */
+  | { page: 'ui' };
 
 /** Unknown and retired pages (scenarios, sessions, train, coach) land on Aim. */
 export function parseHash(hash: string): Route {
@@ -15,6 +18,8 @@ export function parseHash(hash: string): Route {
   if (page === 'scenario' && id) return { page: 'aimScenario', name: id };
   if (page === 'analysis') return { page: 'analysis', id };
   if (page === 'benchmarks') return { page: 'benchmarks', id };
+  if (page === 'settings') return { page: 'settings', tab: id };
+  if (page === 'ui') return { page: 'ui' };
   return { page: 'aim' };
 }
 
@@ -28,6 +33,10 @@ export function href(route: Route): string {
       return route.id ? `#/analysis/${encodeURIComponent(route.id)}` : '#/analysis';
     case 'benchmarks':
       return route.id ? `#/benchmarks/${encodeURIComponent(route.id)}` : '#/benchmarks';
+    case 'settings':
+      return route.tab ? `#/settings/${encodeURIComponent(route.tab)}` : '#/settings';
+    case 'ui':
+      return '#/ui';
     default:
       return '#/';
   }
