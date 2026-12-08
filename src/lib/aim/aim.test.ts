@@ -5,6 +5,7 @@ import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type Aim
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { linkRun, runWindow, splitRecordings } from './segment';
+import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
 
@@ -411,5 +412,14 @@ describe('videos', () => {
     expect(up[1]).toBeLessThan(0); // up = negative y
     // Behind the camera: not drawn.
     expect(projectAim(180, 0, 0, 0, F)).toBeNull();
+  });
+});
+
+describe('settings', () => {
+  it('turns Steam video on by default, once, for settings saved before it was', () => {
+    expect(migrateAimSettings(undefined).steamVideo).toBe(true);
+    expect(migrateAimSettings({ steamVideo: false, rateHz: 30 })).toMatchObject({ steamVideo: true, rateHz: 30, version: 2 });
+    // Turned off after the change: stays off.
+    expect(migrateAimSettings({ steamVideo: false, version: 2 }).steamVideo).toBe(false);
   });
 });

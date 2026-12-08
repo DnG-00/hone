@@ -159,8 +159,19 @@ screen rather than the game's files.
   60 frames/s by default on a below-normal-priority thread and lowers the rate if it runs over
   budget. Mouse movement and left clicks come from Raw Input (the keyboard is never read). Nothing
   touches the game's memory.
-- **Detection:** targets are found by colour (picked automatically or set per game), as compact
-  blobs, and tracked between frames.
+- **Detection:** targets are found by colour (Auto, a picked colour, or White; set per game), as
+  blobs that fill at least 40% of their box and aren't thinner than 1:5 (so pills and bodies
+  count, not lines), and tracked between frames. White targets (bright and nearly unsaturated)
+  are supported; Auto picks white when it outnumbers any single hue. Each target keeps its
+  outline (its edge in 16 directions), so hits on tiles and bodies follow the real shape rather
+  than a circle; "Show detections" in the replay draws them.
+- **Hits:** a click counts as a hit when the crosshair, corrected for the mouse movement between
+  the last frame and the click, is inside the target's outline (or within 1.1× its radius when it
+  has none). A target that disappears within 150 ms of the click and stays gone also counts, with
+  a little extra margin. When a recording is linked to a KovaaK's run with about the same number
+  of shots (±15%), Hone calibrates its hits to the game's hit rate: the clicks closest to their
+  target are the hits (this corrects targets that look bigger than they are because of glow).
+  The recording page shows both counts.
 - **Analysis (no AI; deterministic maths in `src/lib/aim`):** each miss is classified as
   overshoot, undershoot, early click, late click, off-axis or still, from the error at the click
   relative to the direction of the flick. Flicks get reaction time, flick time, peak speed,
@@ -172,7 +183,7 @@ screen rather than the game's files.
   angles with the targets placed in the same space, a fading mouse trail shaded by speed, click
   markers by miss type, world/crosshair/whole-path views, 0.25–1× speed, frame stepping and
   jumping between misses.
-- **Video (optional, from Steam):** Hone doesn't record video itself. With *Steam → Settings → Game
+- **Video (from Steam, on by default):** Hone doesn't record video itself. With *Steam → Settings → Game
   Recording → Record in background* on and the trainer launched through Steam, Hone copies the
   part of Steam's footage that matches each recording right after it ends (Steam deletes old
   footage). The replay then shows the real scenario with the trail, crosshair and click markers

@@ -40,6 +40,8 @@ export interface AimSettings {
   steamVideo: boolean;
   /** Steam's game recording folder; empty = find it automatically. */
   steamFolder: string;
+  /** Version of the saved settings, for one-time migrations. */
+  version: number;
 }
 
 export const KOVAAKS_EXE = 'FPSAimTrainer-Win64-Shipping.exe';
@@ -56,15 +58,26 @@ export const DEFAULT_SETTINGS: AimSettings = {
   rateHz: 60,
   crop: 0.5,
   retentionDays: 30,
-  steamVideo: false,
+  steamVideo: true,
   steamFolder: '',
+  version: 2,
 };
 
 const KEY = 'aimSettings';
 
 export async function loadAimSettings(): Promise<AimSettings> {
-  const saved = await getMeta<Partial<AimSettings>>(KEY);
-  return { ...DEFAULT_SETTINGS, ...saved };
+  return migrateAimSettings(await getMeta<Partial<AimSettings>>(KEY));
+}
+
+/**
+ * Saved settings over the defaults. Version 2 turned Steam video on by default:
+ * settings saved before then hold the old default (off), so it is switched on once.
+ */
+export function migrateAimSettings(saved: Partial<AimSettings> | undefined): AimSettings {
+  const s = { ...DEFAULT_SETTINGS, ...saved };
+  if (saved && (saved.version ?? 1) < 2) s.steamVideo = true;
+  s.version = DEFAULT_SETTINGS.version;
+  return s;
 }
 
 export async function saveAimSettings(s: AimSettings): Promise<void> {
