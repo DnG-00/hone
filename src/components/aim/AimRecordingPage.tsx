@@ -68,6 +68,7 @@ export function AimRecordingPage({ id }: { id: string }) {
       t: s.t,
       hit: s.hit,
       color: s.hit ? 'var(--good)' : MISS_COLORS[s.kind ?? 'static'],
+      label: `${s.hit ? 'Hit' : MISS_LABELS[s.kind ?? 'static']} · ${deg(Math.hypot(s.errX, s.errY))} off (${s.errRadii.toFixed(1)}r) · ${Math.round(s.speed)}°/s`,
     }));
     const spans: ReplaySpan[] = (analysis.track?.misses ?? []).map(trackSpan);
     return { units, analysis, replay, start, error, marks, spans };
@@ -77,7 +78,7 @@ export function AimRecordingPage({ id }: { id: string }) {
   if (!rec) {
     return (
       <p className="text-ink-2">
-        Recording not found. <a className="text-accent hover:underline" href={href({ page: 'aim' })}>Back to Aim</a>
+        Recording not found. <a className="text-accent hover:underline" href={href({ page: 'recordings' })}>Back to Recordings</a>
       </p>
     );
   }
@@ -90,8 +91,8 @@ export function AimRecordingPage({ id }: { id: string }) {
       <PageHeader
         back={
           <Button variant="link" className="text-ink-3" asChild>
-            <a href={href({ page: 'aim' })}>
-              <ChevronLeft /> Aim
+            <a href={href({ page: 'recordings' })}>
+              <ChevronLeft /> Recordings
             </a>
           </Button>
         }
@@ -192,60 +193,12 @@ export function AimRecordingPage({ id }: { id: string }) {
       )}
 
       {summary.shots > 0 && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card>
-            <CardHeader title="Why you missed" />
-            <CardBody>
-              <MissBreakdown counts={summary.missKinds} />
-            </CardBody>
-          </Card>
-          {data && (
-            <Card>
-              <CardHeader title="Shots" description="Click a shot to see it in the replay." />
-              <CardBody>
-              <div className="max-h-72 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-surface text-left text-xs text-ink-3">
-                    <tr>
-                      <th className="py-1 font-normal">Time</th>
-                      <th className="py-1 font-normal">Result</th>
-                      <th className="py-1 text-right font-normal">Off by</th>
-                      <th className="py-1 text-right font-normal">Speed</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.analysis.shots.map((s) => (
-                      <tr
-                        key={s.t}
-                        className="cursor-pointer border-t border-line hover:bg-surface-2"
-                        onClick={() => setTime(Math.max(0, s.t - data.start - 400))}
-                      >
-                        <td className="num py-1 text-ink-2">{((s.t - data.start) / 1000).toFixed(1)}s</td>
-                        <td className="py-1">
-                          {s.hit ? (
-                            <span className="flex items-center gap-1.5">
-                              <span className="inline-block size-2 rounded-full bg-good" /> Hit
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-1.5">
-                              <span className="inline-block size-2.5 rounded-full border-2" style={{ borderColor: MISS_COLORS[s.kind ?? 'static'] }} />
-                              {MISS_LABELS[s.kind ?? 'static']}
-                            </span>
-                          )}
-                        </td>
-                        <td className="num py-1 text-right text-ink-2">
-                          {deg(Math.hypot(s.errX, s.errY))} <span className="text-ink-3">({s.errRadii.toFixed(1)}r)</span>
-                        </td>
-                        <td className="num py-1 text-right text-ink-2">{Math.round(s.speed)}°/s</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              </CardBody>
-            </Card>
-          )}
-        </div>
+        <Card>
+          <CardHeader title="Why you missed" />
+          <CardBody>
+            <MissBreakdown counts={summary.missKinds} />
+          </CardBody>
+        </Card>
       )}
 
       <Units rec={rec} s={summary} />
@@ -286,7 +239,7 @@ function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: Aim
           onSelect={async () => {
             if (!(await confirm({ title: 'Delete this recording?', body: 'Its replay, video and findings are deleted.', confirm: 'Delete', danger: true }))) return;
             await deleteRecording(rec);
-            location.hash = href({ page: 'aim' });
+            location.hash = href({ page: 'recordings' });
           }}
         >
           Delete recording
@@ -296,47 +249,52 @@ function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: Aim
   );
 }
 
+type Tile = [label: string, value: string, hint?: string];
+
+/** The key numbers for the scenario type up front; everything else behind "More stats". */
 function Tiles({ s }: { s: AimSummary }) {
-  const tiles: [string, string, string?][] = [];
+  const [more, setMore] = useState(false);
+  const all = new Map<string, Tile>();
+  const add = (t: Tile) => all.set(t[0], t);
   if (s.shots) {
-    tiles.push(['Hit rate', `${Math.round((s.hits / s.shots) * 100)}%`, `${s.hits} of ${s.shots} clicks on a target`]);
-    tiles.push(['Typical miss', s.missRadii === null ? '–' : `${s.missRadii.toFixed(1)} radii`, 'Median distance from the target centre at a miss, in target radii']);
+    add(['Hit rate', `${Math.round((s.hits / s.shots) * 100)}%`, `${s.hits} of ${s.shots} clicks on a target`]);
+    add(['Typical miss', s.missRadii === null ? '–' : `${s.missRadii.toFixed(1)} radii`, 'Median distance from the target centre at a miss, in target radii']);
   }
   if (s.flicks) {
-    tiles.push(['Reaction', ms(s.flicks.reactionMs), 'Target appears → you start moving (median)']);
-    tiles.push(['Flick time', ms(s.flicks.flickMs), 'Movement start → click (median)']);
-    tiles.push(['Corrections', s.flicks.corrections === null ? '–' : s.flicks.corrections.toFixed(1), 'Extra sub-movements after the main flick (mean)']);
-    tiles.push(['Settle time', ms(s.flicks.settleMs), 'Close to the target → click (median)']);
+    add(['Reaction', ms(s.flicks.reactionMs), 'Target appears → you start moving (median)']);
+    add(['Flick time', ms(s.flicks.flickMs), 'Movement start → click (median)']);
+    add(['Corrections', s.flicks.corrections === null ? '–' : s.flicks.corrections.toFixed(1), 'Extra sub-movements after the main flick (mean)']);
+    add(['Settle time', ms(s.flicks.settleMs), 'Close to the target → click (median)']);
   }
   const t = s.tracking;
   if (t) {
-    tiles.push(['On target', `${Math.round(t.onTarget * 100)}%`, 'Share of frames with the crosshair on the target']);
-    tiles.push([
-      (t.lagMs ?? t.lagDeg) < 0 ? 'Lead' : 'Lag',
-      t.lagMs === null ? `${Math.abs(t.lagDeg).toFixed(2)}°` : `${Math.abs(Math.round(t.lagMs))} ms`,
-      'How far behind (lag) or ahead (lead) of the moving target you are, as time',
+    add(['On target', `${Math.round(t.onTarget * 100)}%`, 'Share of frames with the crosshair on the target']);
+    add([
+      'Lag',
+      `${(t.lagMs ?? t.lagDeg) < 0 ? 'Lead ' : ''}${t.lagMs === null ? `${Math.abs(t.lagDeg).toFixed(2)}°` : `${Math.abs(Math.round(t.lagMs))} ms`}`,
+      'How far behind (lag) or ahead (lead) of the moving target you are',
     ]);
-    tiles.push(['Jitter', deg(t.jitterDeg), 'Shakiness: error after removing its slow part (RMS)']);
-    tiles.push(['Error H / V', `${t.errX.toFixed(2)}° / ${t.errY.toFixed(2)}°`, 'Horizontal / vertical tracking error (RMS)']);
+    add(['Jitter', deg(t.jitterDeg), 'Shakiness: error after removing its slow part (RMS)']);
+    add(['Error H / V', `${t.errX.toFixed(2)}° / ${t.errY.toFixed(2)}°`, 'Horizontal / vertical tracking error (RMS)']);
     if (t.states)
-      tiles.push([
+      add([
         'Behind / ahead',
         `${Math.round(t.states.behind * 100)}% / ${Math.round(t.states.ahead * 100)}%`,
         "Share of the time off the target behind it (trailing along its movement) and ahead of it (past where it's going)",
       ]);
     if (t.misses)
-      tiles.push([
+      add([
         'Tracking misses',
         `${t.misses.overshoot} over / ${t.misses.undershoot} under`,
         'Times off the target for 150 ms or more while it is not dashing, by how you came off it: overshoot = your crosshair went past it, undershoot = it got away from you. Coloured on the replay trail and timeline.',
       ]);
     if (t.dashFlicks && t.dashes?.count)
-      tiles.push([
+      add([
         'Flicks after dashes',
         `${t.dashFlicks.landed} landed · ${t.dashFlicks.overshoot} over · ${t.dashFlicks.undershoot} under`,
         `Where your flick ended after each of the ${t.dashes.count} dashes. You started it after ${ms(t.dashFlicks.reactionMs)} and were back on the target after ${ms(t.dashes.followMs)} (medians). The flick is coloured on the replay trail and timeline.`,
       ]);
-    tiles.push([
+    add([
       'Direction changes',
       t.turns?.count ? `${ms(t.turns.followMs)} · ${deg(t.turns.distDeg, 1)}` : ms(t.reversalMs),
       t.turns?.count
@@ -344,14 +302,32 @@ function Tiles({ s }: { s: AimSummary }) {
         : 'Target changes direction → you follow (median)',
     ]);
   }
+  const key = KEY_TILES[s.kind].filter((l) => all.has(l));
+  const shown = more ? [...key, ...[...all.keys()].filter((l) => !key.includes(l))] : key;
+  const hidden = all.size - key.length;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-      {tiles.map(([l, v, h]) => (
-        <Stat key={l} label={l} value={v} hint={h} />
-      ))}
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {shown.map((l) => {
+          const [, v, h] = all.get(l)!;
+          return <Stat key={l} label={l} value={v} hint={h} />;
+        })}
+      </div>
+      {hidden > 0 && (
+        <Button size="sm" variant="ghost" onClick={() => setMore((m) => !m)}>
+          {more ? 'Fewer stats' : `More stats (${hidden})`}
+        </Button>
+      )}
     </div>
   );
 }
+
+/** The numbers that matter most for each kind of scenario. */
+const KEY_TILES: Record<AimSummary['kind'], string[]> = {
+  clicking: ['Hit rate', 'Reaction', 'Flick time', 'Typical miss'],
+  tracking: ['On target', 'Lag', 'Behind / ahead', 'Direction changes'],
+  mixed: ['Hit rate', 'Reaction', 'On target', 'Lag'],
+};
 
 function Units({ rec, s }: { rec: AimRecording; s: AimSummary }) {
   const u = s.units;

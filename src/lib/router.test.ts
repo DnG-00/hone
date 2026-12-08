@@ -5,6 +5,7 @@ describe('router', () => {
   it('round-trips every page', () => {
     const routes: Route[] = [
       { page: 'aim' },
+      { page: 'recordings' },
       { page: 'aimRecording', id: 'a/b c' },
       { page: 'aimScenario', name: '1w4ts reload' },
       { page: 'benchmarks' },
