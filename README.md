@@ -183,7 +183,9 @@ screen rather than the game's files.
   away from the target means you went past it (overshoot), the target moving away from you means
   you didn't keep up (undershoot). After each *dash* (a sudden speed-up), the flick you make to
   catch it is judged where it ends: past the target, short of it, or landed; with reaction time
-  and time to get back on. Both are marked on the replay (circles and squares). Direction
+  and time to get back on. On the replay these colour the trail where they happened, with a tick
+  on the timeline (hover for what it was, click to jump) and a caption while they play (drag it
+  away from the game's own UI; double-click to reset), so nothing covers the target. Direction
   changes also get your reaction time and how far you carried on the old way. These need a known
   sensitivity.
   Errors are in degrees (from the FOV) and
@@ -192,7 +194,7 @@ screen rather than the game's files.
 - **Replay:** a reconstruction from the recorded numbers: mouse movement integrated into view
   angles with the targets placed in the same space, a fading mouse trail shaded by speed, click
   markers by miss type (or tracking events), world/crosshair/whole-path views, 0.25–1× speed,
-  frame stepping and jumping between misses. Markers can be turned off to see only the trail.
+  frame stepping and jumping between misses. "Markers" can be turned off to see only the trail.
 - **Video (from Steam, on by default):** Hone doesn't record video itself. With *Steam → Settings → Game
   Recording → Record in background* on and the trainer launched through Steam, Hone copies the
   part of Steam's footage that matches each recording right after it ends (Steam deletes old

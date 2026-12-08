@@ -5,9 +5,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { isDesktop } from '../desktop';
-import { splitRecordings } from './segment';
+import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
-import { cleanupVideos, clipSteamVideos, linkRecent, pruneTraces, saveSegment } from './store';
+import { cleanupVideos, clipSteamVideos, lastRecordingEnd, linkRecent, pruneTraces, saveSegment } from './store';
 import { listVideos } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
@@ -117,9 +117,14 @@ export async function applyAimSettings(next: AimSettings): Promise<void> {
   setStatus(s);
   if (next.enabled && s.state !== 'unsupported') {
     if (!timer) {
-      lastFrameT = Date.now();
-      lastClickT = Date.now();
+      // Start the timer first (one only, even if settings arrive twice), from now
+      // until the lookup below answers.
+      lastFrameT = lastClickT = Date.now();
       timer = setInterval(drain, DRAIN_MS);
+      // Not from now: a recording in progress when the page (re)loaded is still
+      // in the capture's history, so pick it up from its start.
+      const from = resumeFrom(Date.now(), await lastRecordingEnd().catch(() => null));
+      if (!pending.frames.length) lastFrameT = lastClickT = from;
     }
   } else if (timer) {
     clearInterval(timer);

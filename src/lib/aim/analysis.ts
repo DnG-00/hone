@@ -245,10 +245,16 @@ export function speeds(frames: readonly AimFrame[], degPerCount: number): number
 }
 
 /** Clicks and the time the button is held. */
-function clickStats(clicks: readonly AimClick[], end: number) {
+/**
+ * Whether the button was already held when the recording began: its first event
+ * is a release (the press came before the first target, or before a reload).
+ */
+const heldAtStart = (clicks: readonly AimClick[]) => clicks.length > 0 && !clicks[0].down;
+
+function clickStats(clicks: readonly AimClick[], start: number, end: number) {
   let downs = 0;
   let held = 0;
-  let since: number | null = null;
+  let since: number | null = heldAtStart(clicks) ? start : null;
   for (const c of clicks) {
     if (c.down) {
       downs++;
@@ -264,7 +270,7 @@ function clickStats(clicks: readonly AimClick[], end: number) {
 
 /** Whether the button is held at time t. */
 function heldAt(clicks: readonly AimClick[], t: number): boolean {
-  let down = false;
+  let down = heldAtStart(clicks);
   for (const c of clicks) {
     if (c.t > t) break;
     down = c.down;
@@ -902,7 +908,7 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
   const start = frames[0]?.t ?? 0;
   const end = frames[frames.length - 1]?.t ?? start;
   const durationMs = Math.max(1, end - start);
-  const { downs, held } = clickStats(clicks, end);
+  const { downs, held } = clickStats(clicks, start, end);
   const heldShare = held / durationMs;
   const clickRate = downs / (durationMs / 1000);
   const kind: ScenarioKind =

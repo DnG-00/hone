@@ -90,6 +90,12 @@ async function runsNear(start: number, end: number): Promise<Run[]> {
 }
 
 /** Analyse and store a finished recording. */
+/** End of the most recent saved recording (epoch ms), or null when there is none. */
+export async function lastRecordingEnd(): Promise<number | null> {
+  const last = await db.aimRecordings.orderBy('startedAt').last();
+  return last ? last.endedAt.getTime() : null;
+}
+
 export async function saveSegment(seg: Segment, ctx: Context, settings: AimSettings): Promise<AimRecording> {
   const game = settings.games.find((g) => g.exe.toLowerCase() === ctx.game.toLowerCase());
   let run: Run | null = null;

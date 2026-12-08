@@ -9,6 +9,19 @@ export const GAP_MS = 2000;
 export const IDLE_MS = 3000;
 /** Shorter recordings are dropped. */
 export const MIN_MS = 3000;
+/** How much history the capture keeps (src-tauri/src/aim/mod.rs, Recorder::new). */
+export const BUFFER_MS = 10 * 60_000;
+
+/**
+ * Where to start taking frames from the capture when the page (re)starts: just
+ * after the last saved recording, as far back as the capture's history goes. A
+ * recording in progress during a reload is then rebuilt from its real start
+ * (the frames taken before were only in the old page's memory), and nothing
+ * already saved is read again.
+ */
+export function resumeFrom(now: number, lastSavedEnd: number | null): number {
+  return Math.max(now - BUFFER_MS, lastSavedEnd === null ? -Infinity : lastSavedEnd + 1);
+}
 
 export interface Segment {
   frames: AimFrame[];

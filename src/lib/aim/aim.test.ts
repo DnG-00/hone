@@ -4,7 +4,7 @@ import { analyse, analyseShots, analyseTracking, findings } from './analysis';
 import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type AimUnits } from './geometry';
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
 import { orphanVideos, type VideoFile } from './videoMatch';
-import { linkRun, runWindow, splitRecordings } from './segment';
+import { BUFFER_MS, linkRun, resumeFrom, runWindow, splitRecordings } from './segment';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
@@ -389,6 +389,21 @@ describe('tracking states and events', () => {
     expect(kinds(15)).toEqual(['landed']);
   });
 
+  it('counts the button as held from the start when the recording begins with a release', () => {
+    // Pressed before the recording began (before the first target, or a reload):
+    // the first event is the release at 2 s.
+    const frames = simulate(4000, (t) => [tri(Math.max(0, t - 80)), 0], target(tri));
+    const clicks: AimClick[] = [
+      { t: T0 + 2000, down: false },
+      { t: T0 + 2300, down: true },
+    ];
+    const a = analyse(frames, clicks, UNITS);
+    expect(a.summary.kind).toBe('tracking');
+    // Tracked from the start, not only from the press at 2.3 s.
+    const firstTracked = a.track!.states.findIndex((x) => x !== null);
+    expect(frames[firstTracked].t - T0).toBeLessThan(100);
+  });
+
   it('has no behind/ahead or events without a sensitivity', () => {
     const a = analyse(simulate(3000, (t) => [tri(Math.max(0, t - 80)), 0], target(tri)), held(3000), {
       ...UNITS,
@@ -400,6 +415,15 @@ describe('tracking states and events', () => {
 });
 
 describe('segment', () => {
+  it('resumes after the last saved recording, within the capture history', () => {
+    const now = T0 + 3_600_000;
+    // A recording in progress during a reload is re-read from the capture's history.
+    expect(resumeFrom(now, now - 120_000)).toBe(now - 120_000 + 1);
+    // Never further back than the capture keeps.
+    expect(resumeFrom(now, now - 2 * BUFFER_MS)).toBe(now - BUFFER_MS);
+    expect(resumeFrom(now, null)).toBe(now - BUFFER_MS);
+  });
+
   const frame = (t: number, withTarget: boolean): AimFrame => ({
     t,
     dx: 0,

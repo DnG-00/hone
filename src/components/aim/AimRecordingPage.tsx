@@ -24,7 +24,7 @@ import { href } from '../../lib/router';
 import { btn, primary, secondary } from '../ImportBar';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
-import { Replay, type LegendItem, type ReplayMark } from './Replay';
+import { Replay, type LegendItem, type ReplayMark, type ReplaySpan } from './Replay';
 
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v)} ms`);
@@ -61,13 +61,15 @@ export function AimRecordingPage({ id }: { id: string }) {
         const tg = nearest(f.targets);
         return { s: (f.t - start) / 1000, err: tg ? pxToDeg(Math.hypot(tg.x, tg.y), units.focal) : null };
       });
-    // Clicks by miss type; in tracking, overshoots and undershoots (circles while
-    // tracking, squares for the flick after a dash).
-    const marks: ReplayMark[] = [
-      ...analysis.shots.map((s) => ({ t: s.t, hit: s.hit, color: s.hit ? 'var(--good)' : MISS_COLORS[s.kind ?? 'static'] })),
-      ...(analysis.track?.misses ?? []).map(trackMark),
-    ].sort((a, b) => a.t - b.t);
-    return { units, analysis, replay, start, error, marks };
+    // Clicks are points; tracking misses are stretches, shown on the trail and
+    // timeline rather than as markers over the target.
+    const marks: ReplayMark[] = analysis.shots.map((s) => ({
+      t: s.t,
+      hit: s.hit,
+      color: s.hit ? 'var(--good)' : MISS_COLORS[s.kind ?? 'static'],
+    }));
+    const spans: ReplaySpan[] = (analysis.track?.misses ?? []).map(trackSpan);
+    return { units, analysis, replay, start, error, marks, spans };
   }, [rec, run]);
 
   if (rec === undefined) return null;
@@ -133,6 +135,7 @@ export function AimRecordingPage({ id }: { id: string }) {
             legend={data.analysis.track ? TRACK_LEGEND : CLICK_LEGEND}
             jumpLabel="Miss"
             states={data.analysis.track?.states}
+            spans={data.spans}
             start={data.start}
             hfov={data.units.hfov}
             focal={data.units.focal}
@@ -285,13 +288,13 @@ function Tiles({ s }: { s: AimSummary }) {
       tiles.push([
         'Tracking misses',
         `${t.misses.overshoot} over / ${t.misses.undershoot} under`,
-        'Times off the target for 150 ms or more while it is not dashing, by how you came off it: overshoot = your crosshair went past it, undershoot = it got away from you. Circles on the replay.',
+        'Times off the target for 150 ms or more while it is not dashing, by how you came off it: overshoot = your crosshair went past it, undershoot = it got away from you. Coloured on the replay trail and timeline.',
       ]);
     if (t.dashFlicks && t.dashes?.count)
       tiles.push([
         'Flicks after dashes',
         `${t.dashFlicks.landed} landed · ${t.dashFlicks.overshoot} over · ${t.dashFlicks.undershoot} under`,
-        `Where your flick ended after each of the ${t.dashes.count} dashes. You started it after ${ms(t.dashFlicks.reactionMs)} and were back on the target after ${ms(t.dashes.followMs)} (medians). Squares on the replay.`,
+        `Where your flick ended after each of the ${t.dashes.count} dashes. You started it after ${ms(t.dashFlicks.reactionMs)} and were back on the target after ${ms(t.dashes.followMs)} (medians). The flick is coloured on the replay trail and timeline.`,
       ]);
     tiles.push([
       'Direction changes',
@@ -383,18 +386,18 @@ const CLICK_LEGEND: LegendItem[] = [
 ];
 /** Tracking misses use the click colours for overshoot and undershoot. */
 const TRACK_COLORS = { overshoot: MISS_COLORS.overshoot, undershoot: MISS_COLORS.undershoot, landed: 'var(--good)' };
-const trackMark = (m: TrackMiss): ReplayMark => ({
-  t: m.t,
-  hit: m.kind === 'landed',
+const TRACK_LABELS = { overshoot: 'Overshoot', undershoot: 'Undershoot', landed: 'Landed' };
+const trackSpan = (m: TrackMiss): ReplaySpan => ({
+  start: m.startT,
+  end: m.endT,
+  at: m.t,
   color: TRACK_COLORS[m.kind],
-  shape: m.group === 'dash' ? 'square' : 'circle',
+  label: m.group === 'dash' ? `Flick after dash: ${TRACK_LABELS[m.kind].toLowerCase()}` : TRACK_LABELS[m.kind],
 });
 const TRACK_LEGEND: LegendItem[] = [
-  { label: 'Overshoot', color: TRACK_COLORS.overshoot },
-  { label: 'Undershoot', color: TRACK_COLORS.undershoot },
-  { label: 'Flick after a dash: overshoot', color: TRACK_COLORS.overshoot, shape: 'square' },
-  { label: 'undershoot', color: TRACK_COLORS.undershoot, shape: 'square' },
-  { label: 'landed', color: TRACK_COLORS.landed, shape: 'square', hit: true },
+  { label: 'Overshoot', color: TRACK_COLORS.overshoot, shape: 'line' },
+  { label: 'Undershoot', color: TRACK_COLORS.undershoot, shape: 'line' },
+  { label: 'Flick after a dash that landed', color: TRACK_COLORS.landed, shape: 'line' },
 ];
 
 /** Why a recording has no video, and a way to look for Steam's footage again. */

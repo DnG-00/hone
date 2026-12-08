@@ -5,43 +5,70 @@ import { secondary } from '../ImportBar';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
 
-export type MarkShape = 'circle' | 'square';
 
 /**
- * A marker on the replay: a click (hit or miss) or a tracking miss; colour is a
- * CSS value. Hits (and dash flicks that landed) are filled, misses are outlines.
+ * A stretch of the recording to point out without covering the target (tracking
+ * misses): its part of the trail is drawn in `color`, it has a tick on the
+ * timeline, and a caption shows while it plays. Times are epoch ms.
  */
+export interface ReplaySpan {
+  start: number;
+  end: number;
+  /** Where to jump to, and the tick's position. */
+  at: number;
+  color: string;
+  label: string;
+}
+
+/** How long a caption stays after its stretch ends (ms of recording time). */
+const CAPTION_MS = 900;
+/** Jumping to a miss lands this long before it, to see it happen (ms). */
+const LEAD_MS = 300;
+/** Where jumping to a stretch should aim, so landing LEAD_MS before it is inside it (caption showing). */
+const spanJump = (sp: ReplaySpan) => Math.max(sp.at, sp.start + LEAD_MS);
+
+/** A click on the replay: hits filled, misses as rings; colour is a CSS value. */
 export interface ReplayMark {
   t: number;
   hit: boolean;
   color: string;
-  /** Circle (clicks, tracking misses) or square (the flick after a dash). */
-  shape?: MarkShape;
 }
 
-/** A marker's outline: a circle, or a square of about the same size. */
-function markPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, shape: MarkShape = 'circle') {
+function markPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
   ctx.beginPath();
-  if (shape === 'square') ctx.rect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8);
-  else ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(x, y, r, 0, Math.PI * 2);
 }
 
-/** Legend entries for the markers. */
+/** Legend entries for the markers (or, with shape 'line', coloured trail stretches). */
 export interface LegendItem {
   label: string;
   color: string;
   /** Drawn filled, like a hit (misses are outlines). */
   hit?: boolean;
-  shape?: MarkShape;
+  shape?: 'line';
 }
 
 const MARKS_KEY = 'hone.replay.marks';
+/** Where the caption sits, as a share of the replay's width and height (top-left corner). */
+const CAPTION_KEY = 'hone.replay.caption';
+type CaptionPos = { x: number; y: number };
+const CAPTION_HOME: CaptionPos = { x: 0, y: 0 };
+
+function loadCaptionPos(): CaptionPos {
+  try {
+    const p = JSON.parse(localStorage.getItem(CAPTION_KEY) ?? 'null') as CaptionPos | null;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return { x: Math.min(1, Math.max(0, p.x)), y: Math.min(1, Math.max(0, p.y)) };
+  } catch {
+    // ignore a bad saved value
+  }
+  return CAPTION_HOME;
+}
 
 /** One frame at 60 fps: the step of the video timing correction. */
 const SYNC_STEP = 1000 / 60;
 
 const VIEW_HELP: Record<View, string> = {
-  video: 'The recorded video, with your mouse trail and clicks drawn where they were.',
+  video: 'The recorded video, with your mouse trail and clicks drawn where they were; misses colour the trail.',
   world: 'Targets stay where they were in the game; the crosshair moves over them.',
   crosshair: 'Crosshair fixed in the centre, as you saw it.',
   overview: 'The whole recording at once.',
@@ -67,8 +94,10 @@ function drawOverlay(o: {
   screenW: number;
   showDetections: boolean;
   showMarks: boolean;
+  /** Trail colour per frame for highlighted stretches (null = shaded by speed). */
+  spanColor: (string | null)[];
 }) {
-  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks } = o;
+  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor } = o;
   const scale = w / Math.max(1, screenW);
   // Detections: offsets measured in the current frame itself.
   const P = (dYaw: number, dPitch: number): [number, number] | null => {
@@ -110,8 +139,9 @@ function drawOverlay(o: {
       if (!p0 || !p1) continue;
       const age = 1 - (time - replay.t[k]) / trailMs;
       ctx.globalAlpha = Math.max(0.2, Math.min(1, age));
-      ctx.lineWidth = pass === 0 ? 5 : 2.5;
-      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : speedColor(replay.speed[k], true);
+      const hl = showMarks ? spanColor[k] : null;
+      ctx.lineWidth = pass === 0 ? (hl ? 6.5 : 5) : hl ? 4 : 2.5;
+      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : hl ? col(hl) : speedColor(replay.speed[k], true);
       ctx.beginPath();
       ctx.moveTo(p0[0], p0[1]);
       ctx.lineTo(p1[0], p1[1]);
@@ -125,7 +155,7 @@ function drawOverlay(o: {
     if (rt > time || time - rt > Math.max(trailMs, 1000)) continue;
     const p = A(si);
     if (!p) continue;
-    markPath(ctx, p[0], p[1], s.hit ? 5 : 6, s.shape);
+    markPath(ctx, p[0], p[1], s.hit ? 5 : 6);
     ctx.lineWidth = 2.5;
     if (s.hit) {
       ctx.fillStyle = col(s.color);
@@ -159,6 +189,7 @@ export function Replay({
   legend,
   jumpLabel = 'Miss',
   states,
+  spans = [],
   start,
   hfov,
   focal,
@@ -176,6 +207,8 @@ export function Replay({
   jumpLabel?: string;
   /** Tracking: where the crosshair was relative to the target, per replay frame (shown as a strip). */
   states?: (TrackState | null)[] | null;
+  /** Stretches to highlight on the trail and timeline, with captions (tracking misses). */
+  spans?: ReplaySpan[];
   /** Epoch ms of the first frame (shot times are epoch ms). */
   start: number;
   hfov: number;
@@ -198,6 +231,12 @@ export function Replay({
   const [showDetections, setShowDetections] = useState(false);
   // Markers can be hidden to see only the trail; remembered across recordings.
   const [showMarks, setShowMarks] = useState(() => localStorage.getItem(MARKS_KEY) !== '0');
+  // The caption can be dragged out of the way of the game's own UI; remembered.
+  const [captionPos, setCaptionPos] = useState(loadCaptionPos);
+  const moveCaption = (p: CaptionPos, save: boolean) => {
+    setCaptionPos(p);
+    if (save) localStorage.setItem(CAPTION_KEY, JSON.stringify(p));
+  };
   const toggleMarks = (on: boolean) => {
     setShowMarks(on);
     localStorage.setItem(MARKS_KEY, on ? '1' : '0');
@@ -228,7 +267,27 @@ export function Replay({
     () => shots.map((s) => ({ s, i: indexAt(replay, s.t - start), rt: s.t - start })),
     [shots, replay, start],
   );
-  const misses = useMemo(() => shotIdx.filter((x) => !x.s.hit).map((x) => x.rt), [shotIdx]);
+  const misses = useMemo(
+    () => [...shotIdx.filter((x) => !x.s.hit).map((x) => x.rt), ...spans.map((sp) => spanJump(sp) - start)].sort((a, b) => a - b),
+    [shotIdx, spans, start],
+  );
+  // Trail colour per frame inside a highlighted stretch.
+  const spanColor = useMemo(() => {
+    const out = new Array<string | null>(replay.t.length).fill(null);
+    for (const sp of spans) {
+      for (let k = indexAt(replay, sp.start - start); k < replay.t.length && replay.t[k] <= sp.end - start; k++) out[k] = sp.color;
+    }
+    return out;
+  }, [spans, replay, start]);
+  // Caption: the latest stretch that has started, while it plays and fading after.
+  const caption = useMemo(() => {
+    if (!showMarks) return null;
+    const now = start + time;
+    let best: ReplaySpan | null = null;
+    for (const sp of spans) if (sp.start <= now && now <= sp.end + CAPTION_MS && (!best || sp.start > best.start)) best = sp;
+    if (!best) return null;
+    return { span: best, opacity: now <= best.end ? 1 : Math.max(0, 1 - (now - best.end) / CAPTION_MS) };
+  }, [spans, start, time, showMarks]);
 
   useEffect(() => {
     const el = box.current;
@@ -315,7 +374,7 @@ export function Replay({
     const i = indexAt(replay, time);
 
     if (isVideo) {
-      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks });
+      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor });
       return;
     }
 
@@ -381,8 +440,10 @@ export function Replay({
     ctx.lineCap = 'round';
     for (let k = Math.max(1, a); k <= b; k++) {
       const age = view === 'overview' ? 0.55 : 1 - (time - replay.t[k]) / trailMs;
-      ctx.globalAlpha = Math.max(0.15, Math.min(1, age));
-      ctx.strokeStyle = speedColor(replay.speed[k], dark);
+      const hl = showMarks ? spanColor[k] : null;
+      ctx.globalAlpha = hl ? Math.max(0.5, Math.min(1, age)) : Math.max(0.15, Math.min(1, age));
+      ctx.lineWidth = hl ? 4 : 2.5;
+      ctx.strokeStyle = hl ? col(hl) : speedColor(replay.speed[k], dark);
       ctx.beginPath();
       ctx.moveTo(X(replay.yaw[k - 1]), Y(replay.pitch[k - 1]));
       ctx.lineTo(X(replay.yaw[k]), Y(replay.pitch[k]));
@@ -397,11 +458,11 @@ export function Replay({
       const px = X(replay.yaw[si]);
       const py = Y(replay.pitch[si]);
       if (s.hit) {
-        markPath(ctx, px, py, 4, s.shape);
+        markPath(ctx, px, py, 4);
         ctx.fillStyle = col(s.color);
         ctx.fill();
       } else {
-        markPath(ctx, px, py, 5, s.shape);
+        markPath(ctx, px, py, 5);
         ctx.strokeStyle = col(s.color);
         ctx.lineWidth = 2.5;
         ctx.stroke();
@@ -421,7 +482,7 @@ export function Replay({
       ctx.lineTo(px, py + 7);
       ctx.stroke();
     }
-  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, showMarks, focal, screenW]);
+  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, showMarks, spanColor, focal, screenW]);
 
   const step = useCallback(
     (dir: number) => {
@@ -437,8 +498,9 @@ export function Replay({
     (dir: number) => {
       setPlaying(false);
       const now = timeRef.current;
-      const next = dir > 0 ? misses.find((t) => t > now + 1) : [...misses].reverse().find((t) => t < now - 1);
-      if (next !== undefined) onTime(Math.max(0, next - 300));
+      // Jumps land LEAD_MS early, so "next" must look past the one just jumped to.
+      const next = dir > 0 ? misses.find((t) => t > now + LEAD_MS + 1) : [...misses].reverse().find((t) => t < now - 1);
+      if (next !== undefined) onTime(Math.max(0, next - LEAD_MS));
     },
     [misses, onTime],
   );
@@ -483,9 +545,13 @@ export function Replay({
             }}
           />
           <canvas ref={canvas} style={{ width, height }} className="pointer-events-none absolute inset-0" />
+          {caption && <Caption {...caption} pos={captionPos} onMove={moveCaption} />}
         </div>
       ) : (
-        <canvas ref={canvas} style={{ width, height }} className="block rounded-md" />
+        <div className="relative" style={{ width, height }}>
+          <canvas ref={canvas} style={{ width, height }} className="block rounded-md" />
+          {caption && <Caption {...caption} pos={captionPos} onMove={moveCaption} />}
+        </div>
       )}
       {videoError && <p className="mt-1 text-xs text-bad">The video for this recording couldn't be played; showing the reconstruction.</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -586,6 +652,17 @@ export function Replay({
         className="mt-2 w-full accent-[var(--accent)]"
         aria-label="Position"
       />
+      {showMarks && spans.length > 0 && (
+        <SpanTicks
+          spans={spans}
+          start={start}
+          duration={replay.duration}
+          onJump={(t) => {
+            setPlaying(false);
+            onTime(Math.max(0, t - LEAD_MS));
+          }}
+        />
+      )}
       {states && <StateStrip states={states} replay={replay} time={time} onTime={onTime} />}
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         <span>{VIEW_HELP[view]}</span>
@@ -597,13 +674,12 @@ export function Replay({
         {showMarks &&
           legend.map((l) => (
             <span key={l.label} className="flex items-center gap-1">
-              {l.hit ? (
-                <span className={`inline-block size-2 ${l.shape === 'square' ? 'rounded-[1px]' : 'rounded-full'}`} style={{ background: l.color }} />
+              {l.shape === 'line' ? (
+                <span className="inline-block h-1 w-3.5 rounded-full" style={{ background: l.color }} />
+              ) : l.hit ? (
+                <span className="inline-block size-2 rounded-full" style={{ background: l.color }} />
               ) : (
-                <span
-                  className={`inline-block size-2.5 border-2 ${l.shape === 'square' ? 'rounded-[1px]' : 'rounded-full'}`}
-                  style={{ borderColor: l.color }}
-                />
+                <span className="inline-block size-2.5 rounded-full border-2" style={{ borderColor: l.color }} />
               )}
               {l.label}
             </span>
@@ -683,6 +759,108 @@ function StateStrip({
           </span>
         ))}
       </div>
+    </div>
+  );
+}
+
+/**
+ * What is happening now (a tracking miss), off to the side so it never covers the
+ * target. Drag it anywhere over the replay (e.g. away from the game's own UI);
+ * double-click to put it back in the top-left corner.
+ */
+function Caption({
+  span,
+  opacity,
+  pos,
+  onMove,
+}: {
+  span: ReplaySpan;
+  opacity: number;
+  pos: CaptionPos;
+  onMove: (p: CaptionPos, save: boolean) => void;
+}) {
+  // Grab offset inside the caption (used in handlers only), and whether dragging.
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const place = (e: React.PointerEvent<HTMLDivElement>, save: boolean) => {
+    const el = e.currentTarget;
+    const box = el.parentElement?.getBoundingClientRect();
+    if (!box || !drag.current) return;
+    // Keep it inside the replay; store the top-left corner as a share of the free space.
+    const freeX = Math.max(1, box.width - el.offsetWidth);
+    const freeY = Math.max(1, box.height - el.offsetHeight);
+    const x = Math.min(freeX, Math.max(0, e.clientX - box.left - drag.current.dx));
+    const y = Math.min(freeY, Math.max(0, e.clientY - box.top - drag.current.dy));
+    onMove({ x: x / freeX, y: y / freeY }, save);
+  };
+  return (
+    <div
+      className="absolute flex cursor-grab touch-none select-none items-center gap-1.5 rounded-md bg-black/65 px-2 py-1 text-sm font-medium text-white active:cursor-grabbing"
+      style={{
+        // Fully visible while dragging, so it can be placed even as it fades.
+        opacity: dragging ? 1 : opacity,
+        // left/top are shares of the replay, the translate the same share of the
+        // caption's own size: it sits at that share of the free space, always inside.
+        left: `${pos.x * 100}%`,
+        top: `${pos.y * 100}%`,
+        transform: `translate(${-pos.x * 100}%, ${-pos.y * 100}%)`,
+      }}
+      title="Drag to move; double-click to reset"
+      aria-live="polite"
+      onPointerDown={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+        setDragging(true);
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => drag.current && place(e, false)}
+      onPointerUp={(e) => {
+        place(e, true);
+        drag.current = null;
+        setDragging(false);
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+        setDragging(false);
+      }}
+      onDoubleClick={() => onMove(CAPTION_HOME, true)}
+    >
+      <span className="inline-block h-1 w-3.5 rounded-full" style={{ background: span.color }} />
+      {span.label}
+    </div>
+  );
+}
+
+/** One tick per highlighted stretch along the timeline; hover for what it was, click to jump there. */
+function SpanTicks({
+  spans,
+  start,
+  duration,
+  onJump,
+}: {
+  spans: ReplaySpan[];
+  start: number;
+  duration: number;
+  onJump: (t: number) => void;
+}) {
+  const dur = Math.max(1, duration);
+  return (
+    <div className="relative mt-1 h-2.5 w-full" aria-label="Misses along the recording">
+      {spans.map((sp) => {
+        const t = sp.at - start;
+        const jump = spanJump(sp) - start;
+        return (
+          <button
+            key={sp.start}
+            type="button"
+            className="absolute top-0 h-full w-[3px] -translate-x-1/2 rounded-sm hover:scale-x-[2.5]"
+            style={{ left: `${(t / dur) * 100}%`, background: sp.color }}
+            title={`${sp.label} · ${fmt(t)}`}
+            aria-label={`${sp.label} at ${fmt(t)}`}
+            onClick={() => onJump(jump)}
+          />
+        );
+      })}
     </div>
   );
 }
