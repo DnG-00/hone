@@ -8,6 +8,7 @@ import type { AimRecording } from '../../lib/aim/store';
 import { decodeTrace } from '../../lib/aim/types';
 import { href } from '../../lib/router';
 import { Card, CardBody, CardHeader, PageHeader } from '../ui';
+import { AdviceCard } from './AdviceCard';
 import { AimEmpty, GameSelect } from './AimShared';
 import { MissBreakdown } from './MissBreakdown';
 import { useAimRecordings } from './useAimRecordings';
@@ -31,6 +32,7 @@ export function AimPage() {
         <AimEmpty settings={settings} />
       ) : (
         <div className="space-y-4">
+          <AdviceCard recordings={recordings} />
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader title="Why you miss" description="All misses in these recordings. Hover a row for what it means." />
