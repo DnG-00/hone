@@ -83,14 +83,20 @@ export function CaptureSettings() {
               />
             )}
           </Field>
-          <Field label="Area captured around the crosshair" hint="Share of the game's width and height.">
+          <Field
+            label="Area captured around the crosshair"
+            hint="Hone only looks for targets inside this box, centred on your crosshair, to measure your flicks, reactions and misses. Targets outside it aren't tracked. A bigger box catches wide flicks but uses more CPU; if your PC can't keep up, fewer frames are recorded."
+          >
             {(id) => (
               <Select
                 id={id}
-                className="w-40"
+                className="w-48"
                 value={s.crop}
                 onChange={(crop) => update({ ...s, crop })}
-                options={[0.3, 0.5, 0.7].map((c) => ({ value: c, label: `${Math.round(c * 100)}%${c === 0.5 ? ' (default)' : ''}` }))}
+                options={[0.3, 0.5, 0.7, 1].map((c) => ({
+                  value: c,
+                  label: c === 1 ? 'Full screen (100%)' : `${Math.round(c * 100)}%${c === 0.5 ? ' (default)' : ''}`,
+                }))}
               />
             )}
           </Field>
