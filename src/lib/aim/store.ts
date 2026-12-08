@@ -7,7 +7,7 @@ import { aimUnits, horizontalFov } from './geometry';
 import { linkRun, runWindow, trimTo, type Segment } from './segment';
 import { isKovaaks, type AimGame, type AimSettings } from './settings';
 import { decodeTrace, encodeTrace, traceBytes, type AimTrace } from './types';
-import { toPrune, type CleanupRules } from './retention';
+import { toPrune, unfinishedToDrop, type CleanupRules } from './retention';
 import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
 import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
 
@@ -36,6 +36,11 @@ export interface AimRecording {
   video?: VideoRef | null;
   /** Kept by the user: never removed by the cleanup rules. */
   keep?: boolean;
+  /**
+   * A KovaaK's recording still waiting for its run's stats file. Cleared once
+   * linked; one that never links was a restarted or quit attempt.
+   */
+  pendingRun?: boolean;
 }
 
 interface Context {
@@ -107,6 +112,7 @@ export async function saveSegment(seg: Segment, ctx: Context, settings: AimSetti
     if (run) seg = trimTo(seg, runWindow(run)!);
   }
   const rec = build(seg, ctx, run, game, null);
+  if (isKovaaks(ctx.game) && !run) rec.pendingRun = true;
   await db.aimRecordings.put(rec);
   return rec;
 }
@@ -141,7 +147,7 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
   const run = rec.runId ? ((await db.runs.get(rec.runId)) ?? null) : null;
   const game = settings.games.find((g) => g.exe.toLowerCase() === rec.game.toLowerCase());
   const { frames, clicks } = decodeTrace(rec.trace);
-  const next = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id };
+  const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, pendingRun: rec.pendingRun };
   await db.aimRecordings.put(next);
   return next;
 }
@@ -160,6 +166,21 @@ export async function pruneRecordings(rules: CleanupRules, now = Date.now()): Pr
     await db.aimRecordings.update(r.id, { trace: null, bytes: 0, video: null });
   }
   return ids.size;
+}
+
+/**
+ * Delete KovaaK's attempts that never got a stats file (restarted or quit),
+ * with their video. `sinceMs` limits the check to recent recordings, so the
+ * capture loop doesn't read the whole table; at startup everything is checked.
+ * Returns how many went.
+ */
+export async function dropUnfinished(sinceMs = Infinity, now = Date.now()): Promise<number> {
+  const recs = Number.isFinite(sinceMs)
+    ? await db.aimRecordings.where('startedAt').above(new Date(now - sinceMs)).toArray()
+    : await db.aimRecordings.toArray();
+  const ids = unfinishedToDrop(recs.filter((r) => isKovaaks(r.game)), now);
+  for (const r of await db.aimRecordings.bulkGet(ids)) if (r) await deleteRecording(r);
+  return ids.length;
 }
 
 export async function setKeep(id: string, keep: boolean): Promise<void> {

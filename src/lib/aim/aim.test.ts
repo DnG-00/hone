@@ -6,7 +6,7 @@ import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './re
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runWindow, splitRecordings } from './segment';
 import { aimTrend, groupByScenario } from './format';
-import { toPrune } from './retention';
+import { toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
@@ -640,5 +640,47 @@ describe('cleanup rules', () => {
     const withKept = [rec('k', 2, 5, { keep: true }), ...recs];
     expect(toPrune(withKept, { ...none, maxStorageGB: 3.5, maxRecordings: 2, retentionDays: 1 }, now)).toEqual(['b', 'c', 'd']);
     expect(toPrune(withKept, { ...none, maxRecordings: 2 }, now)).toEqual(['c', 'd']);
+  });
+});
+
+describe("unfinished KovaaK's attempts", () => {
+  // The 8 Dec session that prompted this: finished runs (with a stats file) and
+  // the recordings Hone saved, as local times.
+  const at = (hms: string) => new Date(`2026-12-08T${hms}`).getTime();
+  const run = (scenario: string, start: string, end: string) =>
+    ({ id: scenario, scenario, playedAt: new Date(at(end)), challengeStart: `${start}.000` }) as unknown as Run;
+  const runs = [
+    run('WhisphereRawControl', '13:08:48', '13:09:48'),
+    run('Whisphere', '13:11:02', '13:12:01'),
+    run('Pokeball Frenzy Auto TE Wide', '13:28:10', '13:29:10'),
+    run('VT Controlsphere Novice S5 Hard', '13:31:44', '13:32:44'),
+    run('domiSwitch Easy', '13:44:46', '13:45:46'),
+  ];
+  const seg = (start: string, end: string) => ({ start: at(start), end: at(end) });
+
+  it('finds no run for restarted or quit attempts, and the run for finished ones', () => {
+    const attempts = [seg('13:08:32', '13:08:47'), seg('13:12:20', '13:12:38'), seg('13:30:05', '13:30:17'), seg('13:57:50', '13:57:58')];
+    for (const a of attempts) expect(linkRun(a, runs)).toBeNull();
+    expect(linkRun(seg('13:08:47', '13:09:50'), runs)?.scenario).toBe('WhisphereRawControl');
+    expect(linkRun(seg('13:10:59', '13:12:02'), runs)?.scenario).toBe('Whisphere');
+    expect(linkRun(seg('13:45:14', '13:45:56'), runs)?.scenario).toBe('domiSwitch Easy'); // started late, still over half
+  });
+
+  const now = at('14:00:00');
+  const rec = (id: string, endedAgoMs: number, extra: object = {}) => ({ id, endedAt: new Date(now - endedAgoMs), pendingRun: true, ...extra });
+
+  it('drops flagged attempts once the grace period has passed', () => {
+    expect(unfinishedToDrop([rec('old', UNFINISHED_GRACE_MS + 1), rec('fresh', 60_000)], now)).toEqual(['old']);
+  });
+
+  it('never drops kept, labelled, linked or older (unflagged) recordings', () => {
+    const late = UNFINISHED_GRACE_MS * 10;
+    const recs = [
+      rec('kept', late, { keep: true }),
+      rec('labelled', late, { label: 'Warm-up' }),
+      rec('linked', late, { pendingRun: undefined }),
+      rec('before this change', late, { pendingRun: undefined }),
+    ];
+    expect(unfinishedToDrop(recs, now)).toEqual([]);
   });
 });
