@@ -23,3 +23,80 @@ export function sumMisses(list: { missKinds: Record<MissKind, number> }[]): Reco
   for (const s of list) for (const k of MISS_KINDS) out[k] += s.missKinds[k] ?? 0;
   return out;
 }
+
+/** What a recording is filed under: the KovaaK's scenario, else the user's label; null when neither. */
+export const scenarioKey = (r: Pick<AimRecording, 'scenario' | 'label'>) => r.scenario ?? r.label ?? null;
+
+export interface ScenarioGroup {
+  /** Scenario or label; null for recordings with neither. */
+  name: string | null;
+  /** Newest first. */
+  recordings: AimRecording[];
+  last: Date;
+}
+
+/** Recordings by scenario, most recently played first; the unnamed group goes last. */
+export function groupByScenario(recs: readonly AimRecording[]): ScenarioGroup[] {
+  const map = new Map<string | null, AimRecording[]>();
+  for (const r of recs) {
+    const k = scenarioKey(r);
+    const list = map.get(k);
+    if (list) list.push(r);
+    else map.set(k, [r]);
+  }
+  const groups = [...map].map(([name, list]) => {
+    const recordings = [...list].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+    return { name, recordings, last: recordings[0].startedAt };
+  });
+  return groups.sort((a, b) => (a.name === null ? 1 : 0) - (b.name === null ? 1 : 0) || b.last.getTime() - a.last.getTime());
+}
+
+export interface AimTrendPoint {
+  id: string;
+  /** Recording start, epoch ms. */
+  t: number;
+  /** Clicking: hits / shots. */
+  hitRate: number | null;
+  /** Tracking: share of frames on the target. */
+  onTarget: number | null;
+  behind: number | null;
+  ahead: number | null;
+  /** Tracking: share of flicks after a dash that landed. */
+  dashLanded: number | null;
+  /** Share of misses that were overshoots / undershoots (shots, or tracking misses). */
+  overshoot: number | null;
+  undershoot: number | null;
+  /** Score of the linked KovaaK's run. */
+  score: number | null;
+}
+
+const share = (n: number, total: number) => (total > 0 ? n / total : null);
+
+/** One point per recording, oldest first, for the scenario trend chart. */
+export function aimTrend(recs: readonly AimRecording[], scores: ReadonlyMap<string, number> = new Map()): AimTrendPoint[] {
+  return [...recs]
+    .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime())
+    .map((r) => {
+      const s = r.summary;
+      const tr = s.tracking;
+      const flicks = tr?.dashFlicks;
+      const flickTotal = flicks ? flicks.landed + flicks.overshoot + flicks.undershoot : 0;
+      const misses = s.shots
+        ? { over: s.missKinds.overshoot, under: s.missKinds.undershoot, total: s.shots - s.hits }
+        : tr?.misses
+          ? { over: tr.misses.overshoot, under: tr.misses.undershoot, total: tr.misses.overshoot + tr.misses.undershoot }
+          : { over: 0, under: 0, total: 0 };
+      return {
+        id: r.id,
+        t: r.startedAt.getTime(),
+        hitRate: share(s.hits, s.shots),
+        onTarget: tr ? tr.onTarget : null,
+        behind: tr?.states?.behind ?? null,
+        ahead: tr?.states?.ahead ?? null,
+        dashLanded: flicks ? share(flicks.landed, flickTotal) : null,
+        overshoot: share(misses.over, misses.total),
+        undershoot: share(misses.under, misses.total),
+        score: r.runId ? (scores.get(r.runId) ?? null) : null,
+      };
+    });
+}

@@ -1,5 +1,5 @@
-import { db, getMeta, setMeta } from './db';
-import { decodeStats, isStatsFile, parseRun } from './parser';
+import { db } from './db';
+import { isStatsFile, parseRun } from './parser';
 import type { Run } from './types';
 
 export interface ImportResult {
@@ -15,8 +15,6 @@ export interface StatsText {
 
 /** Reads the contents of a batch of files, by name. */
 export type BatchReader = (names: string[]) => Promise<(StatsText | { name: string; error: string })[]>;
-
-const readFile = async (f: File) => decodeStats(new Uint8Array(await f.arrayBuffer()));
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const BATCH = 200;
@@ -53,51 +51,4 @@ export async function importByName(names: string[], read: BatchReader): Promise<
     result.added += fresh.length;
   }
   return result;
-}
-
-/** Import from a FileList (folder picker / <input webkitdirectory>). */
-export function importFiles(files: Iterable<File>): Promise<ImportResult> {
-  const byName = new Map([...files].map((f) => [baseName(f.name), f]));
-  return importByName([...byName.keys()], (names) =>
-    Promise.all(names.map(async (name) => ({ name, text: await readFile(byName.get(name)!) }))),
-  );
-}
-
-// ---- File System Access API (Chrome / Edge) --------------------------------
-
-const HANDLE_KEY = 'statsDirHandle';
-
-export const supportsDirectoryHandle = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
-
-export async function getSavedDirectory(): Promise<FileSystemDirectoryHandle | undefined> {
-  return getMeta<FileSystemDirectoryHandle>(HANDLE_KEY);
-}
-
-/** Ask the user for the stats folder once and remember the handle. */
-export async function pickDirectory(): Promise<FileSystemDirectoryHandle> {
-  const handle = await window.showDirectoryPicker({ id: 'kovaaks-stats', mode: 'read' });
-  await setMeta(HANDLE_KEY, handle);
-  return handle;
-}
-
-export async function forgetDirectory(): Promise<void> {
-  await db.meta.delete(HANDLE_KEY);
-}
-
-async function ensurePermission(handle: FileSystemDirectoryHandle): Promise<boolean> {
-  const opts = { mode: 'read' as const };
-  if ((await handle.queryPermission(opts)) === 'granted') return true;
-  return (await handle.requestPermission(opts)) === 'granted';
-}
-
-/** Rescan a remembered folder. Only files not yet imported are read. */
-export async function syncDirectory(handle: FileSystemDirectoryHandle): Promise<ImportResult> {
-  if (!(await ensurePermission(handle))) throw new Error('Permission to read the folder was denied.');
-  const files = new Map<string, FileSystemFileHandle>();
-  for await (const entry of handle.values()) {
-    if (entry.kind === 'file') files.set(entry.name, entry as FileSystemFileHandle);
-  }
-  return importByName([...files.keys()], (names) =>
-    Promise.all(names.map(async (name) => ({ name, text: await readFile(await files.get(name)!.getFile()) }))),
-  );
 }

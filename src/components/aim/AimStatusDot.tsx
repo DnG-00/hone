@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { applyAimSettings, startAimService, useAimStatus } from '../../lib/aim/service';
 import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { href } from '../../lib/router';
-import { secondary } from '../ImportBar';
+import { secondary } from '../ui';
 
 const colors = {
   off: 'bg-ink-3/40',

@@ -7,24 +7,16 @@ import { loadAimSettings, type AimSettings as Settings, gameName } from '../../l
 import type { AimRecording } from '../../lib/aim/store';
 import { decodeTrace } from '../../lib/aim/types';
 import { db } from '../../lib/db';
-import { isDesktop } from '../../lib/desktop';
 import { href } from '../../lib/router';
-import { btn } from '../ImportBar';
+import { btn } from '../ui';
 import { AimSettings } from './AimSettings';
 import { MissBreakdown } from './MissBreakdown';
-import { fmtDuration, recordingTitle, sumMisses } from '../../lib/aim/format';
+import { fmtDuration, groupByScenario, sumMisses } from '../../lib/aim/format';
+import { RecordingTable } from './RecordingTable';
 
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 
-const accuracy = (r: AimRecording) => (r.summary.shots ? r.summary.hits / r.summary.shots : null);
-
-function topMiss(r: AimRecording): MissKind | null {
-  let best: MissKind | null = null;
-  for (const k of MISS_KINDS) if (r.summary.missKinds[k] > (best ? r.summary.missKinds[best] : 0)) best = k;
-  return best;
-}
-
-/** Recordings list, miss-type overview, shot grouping and settings. */
+/** Home: miss-type overview, shot grouping, recordings by scenario, and settings. */
 export function AimPage() {
   const recordings = useLiveQuery(() => db.aimRecordings.orderBy('startedAt').reverse().toArray(), []);
   const [settings, setSettings] = useState<Settings>();
@@ -69,15 +61,13 @@ export function AimPage() {
               ))}
             </select>
           )}
-          {isDesktop && (
-            <button className={`${btn} text-ink-2 hover:text-ink`} onClick={() => setShowSettings((s) => !s)}>
-              {showSettings ? 'Hide settings' : 'Settings'}
-            </button>
-          )}
+          <button className={`${btn} text-ink-2 hover:text-ink`} onClick={() => setShowSettings((s) => !s)}>
+            {showSettings ? 'Hide settings' : 'Settings'}
+          </button>
         </div>
       </div>
 
-      {(showSettings || !isDesktop) && <AimSettings />}
+      {showSettings && <AimSettings />}
 
       {filtered.length === 0 ? (
         <div className="rounded-lg border border-line bg-surface p-6 text-sm text-ink-2">
@@ -94,7 +84,7 @@ export function AimPage() {
             </div>
             <ShotGrouping recordings={filtered} />
           </div>
-          <RecordingList recordings={filtered} settings={settings} />
+          <ScenarioGroups recordings={filtered} settings={settings} />
         </>
       )}
     </div>
@@ -188,54 +178,41 @@ function ShotGrouping({ recordings }: { recordings: AimRecording[] }) {
   );
 }
 
-function RecordingList({ recordings, settings }: { recordings: AimRecording[]; settings?: Settings }) {
+const GROUP_ROWS = 4;
+
+/** Recordings grouped by scenario; each header opens the scenario's aim profile. */
+function ScenarioGroups({ recordings, settings }: { recordings: AimRecording[]; settings?: Settings }) {
+  const groups = useMemo(() => groupByScenario(recordings), [recordings]);
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-      <table className="w-full min-w-[640px] text-sm">
-        <thead className="text-left text-xs text-ink-3">
-          <tr className="border-b border-line">
-            <th className="px-3 py-2 font-normal">Recording</th>
-            <th className="px-3 py-2 font-normal">Game</th>
-            <th className="px-3 py-2 font-normal">When</th>
-            <th className="px-3 py-2 text-right font-normal">Length</th>
-            <th className="px-3 py-2 text-right font-normal">Hit rate</th>
-            <th className="px-3 py-2 font-normal">Most misses</th>
-          </tr>
-        </thead>
-        <tbody>
-          {recordings.map((r) => {
-            const acc = accuracy(r);
-            const top = topMiss(r);
-            const t = r.summary.tracking;
-            return (
-              <tr key={r.id} className="border-b border-line last:border-0 hover:bg-surface-2">
-                <td className="px-3 py-2">
-                  <a className="font-medium text-ink hover:underline" href={href({ page: 'aimRecording', id: r.id })}>
-                    {recordingTitle(r, settings)}
+    <div className="space-y-4">
+      {groups.map((g) => {
+        const total = g.recordings.reduce((n, r) => n + r.summary.durationMs, 0);
+        return (
+          <section key={g.name ?? ''} className="space-y-2">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h3 className="text-base font-semibold">
+                {g.name === null ? (
+                  'Unnamed recordings'
+                ) : (
+                  <a className="hover:text-accent" href={href({ page: 'aimScenario', name: g.name })}>
+                    {g.name}
                   </a>
-                  {!r.trace && <span className="ml-2 text-xs text-ink-3">(no replay)</span>}
-                </td>
-                <td className="px-3 py-2 text-ink-2">{gameName(settings, r.game)}</td>
-                <td className="num px-3 py-2 text-ink-2">{r.startedAt.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</td>
-                <td className="num px-3 py-2 text-right text-ink-2">{fmtDuration(r.summary.durationMs)}</td>
-                <td className="num px-3 py-2 text-right">
-                  {acc !== null ? `${Math.round(acc * 100)}%` : t ? `${Math.round(t.onTarget * 100)}% on target` : '–'}
-                </td>
-                <td className="px-3 py-2 text-ink-2">
-                  {top ? (
-                    <span className="flex items-center gap-1.5">
-                      <span className="inline-block size-2 rounded-full" style={{ background: MISS_COLORS[top] }} />
-                      {MISS_LABELS[top]}
-                    </span>
-                  ) : (
-                    '–'
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                )}
+              </h3>
+              <span className="num text-xs text-ink-3">
+                {g.recordings.length} recording{g.recordings.length === 1 ? '' : 's'} · {fmtDuration(total)} · last{' '}
+                {g.last.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}
+              </span>
+              {g.name !== null && g.recordings.length > GROUP_ROWS && (
+                <a className="ml-auto text-xs text-accent hover:underline" href={href({ page: 'aimScenario', name: g.name })}>
+                  All {g.recordings.length} ›
+                </a>
+              )}
+            </div>
+            <RecordingTable recordings={g.name === null ? g.recordings : g.recordings.slice(0, GROUP_ROWS)} settings={settings} showTitle={g.name === null} />
+          </section>
+        );
+      })}
     </div>
   );
 }

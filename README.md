@@ -1,34 +1,36 @@
 # Hone
 
-A KovaaK's aim trainer tracker. It reads your stats folder and shows personal bests,
-score trends and sessions. Runs as a **desktop app** (Tauri) that finds the folder and
-imports new runs automatically, or as a **web app** in the browser. No account and no backend.
+Aim analysis for aim trainers, as a Windows desktop app (Tauri). Hone records your mouse and the
+targets while you play, then shows *how* you miss: overshoots, undershoots, late or early clicks,
+tracking that falls behind or runs ahead, all on a replay with your mouse trail. It reads KovaaK's
+stats folder to name recordings by scenario, convert movement to degrees, and rank you on
+benchmarks. No account and no backend.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev     # http://localhost:5173
-npm test        # parser and stats unit tests (cargo test in src-tauri for Rust)
-npm run build
+npm run tauri dev     # run the desktop app with hot reload
+npm test              # TypeScript unit tests (cargo test in src-tauri for Rust)
+npm run tauri build   # build installers into src-tauri/target/release/bundle
 ```
+
+The frontend only runs inside the desktop app; opening the Vite dev server in a browser shows a
+note saying so.
 
 ## Desktop app
 
-The desktop app wraps the same frontend in [Tauri](https://tauri.app). A small Rust layer
-(`src-tauri/src`) does what a browser can't:
+The app is a React frontend in [Tauri](https://tauri.app). The Rust layer (`src-tauri/src`)
+handles the stats folder and aim capture:
 
 - **Finds the stats folder** through Steam: the `SteamPath` registry value, then every
   library listed in `steamapps/libraryfolders.vdf`, so installs on other drives work too.
 - **Watches the folder** and imports each run a moment after the challenge ends.
 - Reads only `... Stats.csv` files inside that folder.
 
-Parsing, stats and storage are the shared TypeScript code.
-
-```bash
-npm run tauri dev     # run the desktop app with hot reload
-npm run tauri build   # build installers into src-tauri/target/release/bundle
-```
+Runs are deduplicated by filename, so re-importing is safe and only new files are parsed. If
+Steam can't find the folder, pick it yourself: Steam → right-click KovaaK's → Manage → Browse
+local files → FPSAimTrainer → stats.
 
 Requirements: [Rust](https://rustup.rs) and the
 [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS (on Windows,
@@ -37,22 +39,6 @@ the Microsoft C++ Build Tools; WebView2 ships with Windows 10/11).
 CI builds the Windows installer on every push to `main` or `dev`: open the workflow run
 under **Actions** and download the `hone-windows` artifact.
 
-## Importing runs (web app)
-
-KovaaK's writes one CSV per finished run to
-
-```
-C:\Program Files (x86)\Steam\steamapps\common\FPSAimTrainer\FPSAimTrainer\stats
-```
-
-(Steam → right-click KovaaK's → Manage → Browse local files → FPSAimTrainer → stats.)
-
-- **Chrome / Edge:** "Choose stats folder" uses the File System Access API. The folder
-  handle is saved in IndexedDB, so after each session you only press **Sync**.
-- **Any browser:** "Upload folder" (`<input webkitdirectory>`) reads the folder once.
-
-Runs are deduplicated by filename, so re-importing is safe and only new files are parsed.
-
 ## Benchmarks
 
 The **Benchmarks** page imports a public benchmark spreadsheet (Viscose, Voltaic, …) from its
@@ -60,7 +46,7 @@ Google Sheets link. Every tab with a `Scenario` column becomes a benchmark: scen
 category, one score threshold per rank, and your personal best ranked against them.
 
 - Data comes from Google's `gviz` CSV endpoint, which allows cross-origin requests, so it works
-  in the browser and in the desktop app. The rank names are fetched as a separate header row,
+  without a server. The rank names are fetched as a separate header row,
   because that export blanks text cells in mostly-numeric columns.
 - Rank columns are the first run of named numeric columns after the scenario column. Named
   columns after a gap (e.g. "Viscose") are reference players' scores, not ranks.
@@ -81,7 +67,7 @@ category, one score threshold per rank, and your personal best ranked against th
   - If the layout isn't recognised or a formula can't be evaluated, Hone falls back to its
     built-in method (energy as in Voltaic, or the lowest rank across subcategories as in
     Viscose). The Current rank tile says which was used.
-- The per-subcategory breakdown (radar, categories, Focus next, Train) uses the built-in method,
+- The per-subcategory breakdown (radar, categories, Focus next) uses the built-in method,
   since sheets don't consistently calculate it.
 
 ## Analysis
@@ -105,44 +91,15 @@ The **Analysis** page rates you with the selected benchmark's **own method** (th
   subcategory, rings in the sheet's rank colours), a category breakdown, and the three weakest
   subcategories with what to play next. Defaults to the benchmark tab you've played most.
 
-The Train page's focus blocks and the AI coach's summary use the same method.
-
-Also on the Analysis page, and elsewhere:
+Also on the Analysis page:
 
 - **Progress trends / plateaus:** a robust (Theil–Sen) trend over each scenario's last 20 runs
-  plus runs since the last PB → improving / steady / plateau / declining. Shown on the Analysis
-  page, as a column on the Scenarios list and as a badge on each scenario page.
+  plus runs since the last PB → improving / steady / plateau / declining.
 - **Sensitivity & FOV changes:** runs are split into periods of unchanged settings; for each
   change, every scenario played on both sides compares its first 10 runs after the change with
-  what its last 10 runs before (and their trend) predicted. Changes are also marked on each
-  scenario's score chart.
-- **Warm-up (Sessions page):** score of the nth run in a session relative to that scenario's
-  median, and how many runs it takes to reach your normal level.
-- **Speed vs accuracy (scenario page):** accuracy vs average time-to-kill per run for scenarios
-  with kills, with the correlation explained in plain language.
+  what its last 10 runs before (and their trend) predicted.
 
-## Train
-
-Generates a session routine for 15–60 minutes: a warm-up on familiar scenarios (length from
-warm-up detection), focus blocks on your three weakest benchmark subcategories (the scenario
-closest to its next rank, or one you haven't tried), and a PB attempt on the scenario closest to
-ranking up. Without a benchmark it focuses on plateaued and neglected scenarios. Copy it as text.
-
-## AI coach (optional)
-
-The **Coach** page answers questions about your training with Claude (`claude-opus-5-5`), using
-**your own Anthropic API key**:
-
-- Requests go straight from the browser to `api.anthropic.com`; Hone has no server. The key is
-  kept in memory unless you tick "remember", which stores it in this browser's localStorage.
-- Each conversation sends a plain-text summary of your stats (scenarios, trends, settings
-  changes, warm-up, benchmark rating, suggested routine). "What the coach sees" shows it.
-- The summary is part of a cached system prompt, so follow-up questions are cheaper. Replies
-  stream and can be stopped. Server-side refusal fallback is enabled (`fallbacks: "default"`),
-  so a falsely declined request is retried on a fallback model.
-- The SDK is loaded only when the coach is used.
-
-## Aim analysis (desktop app, Windows)
+## Aim analysis (Windows)
 
 Stats files say how well you scored, not *how* you missed. The **Aim** page measures that from
 recordings of your aim trainer: any trainer (KovaaK's, Aim Lab, Aimbeast, …), since it works from the
@@ -205,10 +162,15 @@ screen rather than the game's files.
   file times (median over chunks); a *Sync* control shifts the video a frame at a time if it is
   off. The recording folder is found through the Steam install (it can be moved in Steam's
   settings; pick it in Hone if it isn't found). Steam's own files are never changed.
+- **Pages:** the Aim home lists recordings grouped by scenario, with misses and shot grouping
+  across all of them. Each scenario opens an aim profile: findings from the latest recording, a
+  trend of its aim metrics (hit rate and overshoot/undershoot share for clicking; on target,
+  behind/ahead and dash flicks landed for tracking) with the KovaaK's score as a faint line, the
+  miss breakdown, and every recording. Benchmark and Analysis scenario links open this page.
 - **Storage:** screen frames are analysed in memory and discarded. Recordings (target positions,
   mouse movement, clicks; about 150–400 KB per minute) and their summaries are kept in the app's
   local database. Replays and their video copies are removed after 30 days by default (7/30/90
-  days or forever); findings stay. Nothing is uploaded; the optional coach receives only summary numbers.
+  days or forever); findings stay. Nothing is uploaded.
 - "Save debug frames" writes a few captured crops with the detections to the app data folder, for
   checking detection on a new game.
 
@@ -218,24 +180,21 @@ screen rather than the game's files.
 | --- | --- |
 | `src/lib/types.ts` | `Run` data model |
 | `src/lib/parser.ts` | Filename + CSV parser (kill log, weapon table, `Key:,Value` section) |
-| `src/lib/stats.ts` | Scenario summaries, rolling average, PB detection, session grouping |
+| `src/lib/stats.ts` | Scenario summaries, PB detection, session grouping |
 | `src/lib/db.ts` | Dexie (IndexedDB) schema |
-| `src/lib/importer.ts` | Folder upload and File System Access sync |
-| `src/lib/insights.ts` | Trends/plateaus, warm-up, settings periods and changes, correlation |
-| `src/lib/routine.ts` | Training routine generator |
-| `src/lib/coach.ts` | AI coach: stats summary and streaming Claude requests |
+| `src/lib/importer.ts` | Imports new stats files, deduplicated by name |
+| `src/lib/insights.ts` | Trends/plateaus, settings periods and changes |
 | `src/lib/sheetFormulas.ts` | .xlsx reader, formula translation, HyperFormula evaluation, discovery of score/rank cells |
 | `src/lib/sheetRank.ts` | Current rank from sheet formulas with built-in fallback |
 | `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
-| `src/lib/categories.ts` | Maps played scenarios to benchmark categories |
 | `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |
 | `src/lib/desktop.ts` | Desktop bridge: folder detection, sync and live watching |
-| `src/components/` | Scenario list, scenario detail with charts, sessions |
+| `src/components/` | App shell, Benchmarks and Analysis pages, shared UI |
 | `src-tauri/src/steam.rs` | Steam library / stats folder detection |
 | `src-tauri/src/stats.rs` | Listing, reading and watching stats files |
 | `src-tauri/src/aim/` | Aim capture: colour detection and tracking, frame buffer, Windows focus/capture/raw input, Steam Game Recording clips |
 | `src/lib/aim/` | Recordings: splitting, units, miss/flick/tracking analysis, replay, storage, capture service |
-| `src/components/aim/` | Aim page, recording page with replay, settings, header status |
+| `src/components/aim/` | Aim home (recordings by scenario), scenario aim profile, recording page with replay, settings, header status |
 
 ### Parsing notes
 
@@ -254,6 +213,7 @@ Dropping real exported files in there and adding cases is the best way to harden
 - [x] **v1 – Tracker:** import, scenario list with PBs and play counts, score/accuracy charts with rolling average, sessions
 - [x] **v2 – Analysis:** scenario categories, per-category rating, skill radar, accuracy vs TTK, sens/FOV impact, plateau detection
 - [x] **v3 – Recommendations:** weakest-category suggestions, routines, warm-up detection, optional LLM coach
+- [x] **v4 – Aim first:** Aim is the home page with a per-scenario aim profile; the score pages, Train, Coach and the web version were removed
 - [ ] Optional: global comparison via the unofficial KovaaK's leaderboard endpoints (undocumented, may break)
 - [x] Tauri desktop app that auto-detects and watches the stats folder
 - [x] Aim analysis from screen capture: miss types, flicks, tracking, replays (Windows)

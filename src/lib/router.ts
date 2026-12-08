@@ -1,42 +1,29 @@
 import { useEffect, useState } from 'react';
 
 export type Route =
-  | { page: 'scenarios' }
-  | { page: 'scenario'; name: string }
-  | { page: 'sessions' }
-  | { page: 'benchmarks'; id?: string }
-  | { page: 'analysis'; id?: string }
-  | { page: 'train' }
-  | { page: 'coach' }
   | { page: 'aim' }
-  | { page: 'aimRecording'; id: string };
+  | { page: 'aimRecording'; id: string }
+  | { page: 'aimScenario'; name: string }
+  | { page: 'benchmarks'; id?: string }
+  | { page: 'analysis'; id?: string };
 
+/** Unknown and retired pages (scenarios, sessions, train, coach) land on Aim. */
 export function parseHash(hash: string): Route {
   const [, page, arg] = hash.replace(/^#/, '').split('/');
-  if (page === 'scenario' && arg) return { page: 'scenario', name: decodeURIComponent(arg) };
-  if (page === 'sessions') return { page: 'sessions' };
-  if (page === 'train') return { page: 'train' };
-  if (page === 'coach') return { page: 'coach' };
-  if (page === 'aim') return arg ? { page: 'aimRecording', id: decodeURIComponent(arg) } : { page: 'aim' };
-  if (page === 'analysis') return { page: 'analysis', id: arg ? decodeURIComponent(arg) : undefined };
-  if (page === 'benchmarks') return { page: 'benchmarks', id: arg ? decodeURIComponent(arg) : undefined };
-  return { page: 'scenarios' };
+  const id = arg ? decodeURIComponent(arg) : undefined;
+  if (page === 'aim' && id) return { page: 'aimRecording', id };
+  if (page === 'scenario' && id) return { page: 'aimScenario', name: id };
+  if (page === 'analysis') return { page: 'analysis', id };
+  if (page === 'benchmarks') return { page: 'benchmarks', id };
+  return { page: 'aim' };
 }
 
 export function href(route: Route): string {
   switch (route.page) {
-    case 'scenario':
-      return `#/scenario/${encodeURIComponent(route.name)}`;
-    case 'sessions':
-      return '#/sessions';
-    case 'train':
-      return '#/train';
-    case 'coach':
-      return '#/coach';
-    case 'aim':
-      return '#/aim';
     case 'aimRecording':
       return `#/aim/${encodeURIComponent(route.id)}`;
+    case 'aimScenario':
+      return `#/scenario/${encodeURIComponent(route.name)}`;
     case 'analysis':
       return route.id ? `#/analysis/${encodeURIComponent(route.id)}` : '#/analysis';
     case 'benchmarks':

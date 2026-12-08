@@ -22,7 +22,7 @@ import { rankColor } from '../lib/rankColors';
 import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
-import { Tile } from './ScenarioList';
+import { Tile } from './ui';
 
 export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);

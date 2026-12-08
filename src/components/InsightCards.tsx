@@ -58,7 +58,7 @@ export function TrendsCard({ runs }: { runs: Run[] }) {
 function TrendRow({ scenario, trend }: { scenario: string; trend: Trend }) {
   return (
     <li className="text-sm">
-      <a href={href({ page: 'scenario', name: scenario })} className="block truncate hover:text-accent" title={scenario}>
+      <a href={href({ page: 'aimScenario', name: scenario })} className="block truncate hover:text-accent" title={scenario}>
         {scenario}
       </a>
       <span className="num text-xs text-ink-3">

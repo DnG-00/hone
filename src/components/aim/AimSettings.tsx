@@ -15,7 +15,7 @@ import { deleteAllAimData, pruneTraces, storageBytes } from '../../lib/aim/store
 import { steamInfo, type SteamInfo } from '../../lib/aim/videos';
 import { open } from '@tauri-apps/plugin-dialog';
 import { formatBytes } from '../../lib/aim/format';
-import { btn, primary, secondary } from '../ImportBar';
+import { btn, primary, secondary } from '../ui';
 
 const field = 'rounded-md border border-line bg-surface px-2 py-1 text-sm outline-none focus:border-accent';
 
