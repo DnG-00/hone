@@ -18,7 +18,7 @@ import { bestScores, mostPlayedBenchmark, rankText, rateBenchmark, valueRank, ty
 import type { Run } from '../lib/types';
 import { SettingsCard } from './InsightCards';
 import { BenchmarkPicker } from './BenchmarkPicker';
-import { ClosestRankUps, MissesByCategory, RankHistory } from './AnalysisCards';
+import { AdviceCard, ClosestRankUps, MissesByCategory, RankHistory } from './AnalysisCards';
 import { rankColor } from '../lib/rankColors';
 import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
@@ -91,6 +91,8 @@ function AnalysisView({
         <Tile label="Strongest" value={strongest?.category ?? '—'} sub={strongest ? catText(strongest) : undefined} />
         <Tile label="Weakest" value={weakest?.category ?? '—'} sub={weakest ? catText(weakest) : undefined} />
       </div>
+
+      <AdviceCard b={b} benchmarks={benchmarks} runs={runs} />
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="rounded-xl border border-line bg-surface shadow-xs p-4 lg:col-span-3">
