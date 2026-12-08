@@ -5,6 +5,7 @@ export { Card, CardBody, CardHeader } from './card';
 export { ConfirmProvider } from './dialog';
 export { Field, Input, UnitInput, controlClass } from './field';
 export { Heading } from './heading';
+export { HintTooltips, InfoTip } from './hint';
 export { Menu, MenuItem, Popover } from './menu';
 export { PrivacyNote } from './notice';
 export { Empty, PageHeader } from './page';
