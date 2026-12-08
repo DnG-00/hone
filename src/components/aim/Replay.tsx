@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
-import { secondary } from '../ui';
+import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
+import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
 
@@ -521,8 +522,6 @@ export function Replay({
     }
   };
 
-  const select = 'rounded-md border border-line bg-surface px-2 py-1 text-sm';
-
   return (
     <div ref={box} tabIndex={0} onKeyDown={onKey} className="outline-none" aria-label="Replay (Space play/pause, arrows step, Shift+arrows previous/next miss)">
       {isVideo && video ? (
@@ -554,89 +553,101 @@ export function Replay({
         </div>
       )}
       {videoError && <p className="mt-1 text-xs text-bad">The video for this recording couldn't be played; showing the reconstruction.</p>}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button
-          className={secondary}
+      <div className="mt-3 flex flex-wrap items-center gap-1">
+        <IconButton
+          variant="primary"
+          label={playing ? 'Pause' : 'Play'}
+          shortcut="Space"
           onClick={() => {
             if (!playing && time >= replay.duration) onTime(0);
             setPlaying((p) => !p);
           }}
         >
-          {playing ? 'Pause' : 'Play'}
-        </button>
-        <button className={secondary} onClick={() => step(-1)} title="Previous frame (←)" aria-label="Previous frame">
-          ‹
-        </button>
-        <button className={secondary} onClick={() => step(1)} title="Next frame (→)" aria-label="Next frame">
-          ›
-        </button>
+          {playing ? <Pause /> : <Play />}
+        </IconButton>
+        <IconButton label="Previous frame" shortcut="←" onClick={() => step(-1)}>
+          <StepBack />
+        </IconButton>
+        <IconButton label="Next frame" shortcut="→" onClick={() => step(1)}>
+          <StepForward />
+        </IconButton>
         {misses.length > 0 && (
           <>
-            <button className={secondary} onClick={() => jumpMiss(-1)} title={`Previous: ${jumpLabel.toLowerCase()} (Shift+←)`}>
-              ‹ {jumpLabel}
-            </button>
-            <button className={secondary} onClick={() => jumpMiss(1)} title={`Next: ${jumpLabel.toLowerCase()} (Shift+→)`}>
-              {jumpLabel} ›
-            </button>
+            <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+            <Tooltip label={`Previous ${jumpLabel.toLowerCase()} (Shift+←)`}>
+              <Button variant="ghost" size="md" onClick={() => jumpMiss(-1)}>
+                <ChevronLeft /> {jumpLabel}
+              </Button>
+            </Tooltip>
+            <Tooltip label={`Next ${jumpLabel.toLowerCase()} (Shift+→)`}>
+              <Button variant="ghost" size="md" onClick={() => jumpMiss(1)}>
+                {jumpLabel} <ChevronRight />
+              </Button>
+            </Tooltip>
           </>
         )}
-        <span className="num text-sm text-ink-2">
-          {fmt(time)} / {fmt(replay.duration)}
+        <span className="num ml-2 text-sm text-ink-2">
+          {fmt(time)} <span className="text-ink-3">/ {fmt(replay.duration)}</span>
         </span>
-        <div className="ml-auto flex flex-wrap gap-2">
-          {isVideo && video && onVideoOffset && (
-            <span
-              className="flex items-center gap-1 text-sm text-ink-2"
-              title="If the trail and clicks don't line up with the video, shift the video a frame at a time."
-            >
-              Sync
-              <button className={secondary} onClick={() => onVideoOffset(video.offset - SYNC_STEP)} aria-label="Video earlier">
-                −
-              </button>
-              <span className="num w-14 text-center">
-                {video.offset > 0 ? '+' : ''}
-                {Math.round(video.offset)} ms
-              </span>
-              <button className={secondary} onClick={() => onVideoOffset(video.offset + SYNC_STEP)} aria-label="Video later">
-                +
-              </button>
-              {video.offset !== 0 && (
-                <button className="text-xs underline decoration-dotted" onClick={() => onVideoOffset(0)}>
-                  reset
-                </button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Select
+            aria-label="View"
+            className="h-8 w-40"
+            value={view}
+            onChange={setView}
+            options={[
+              ...(video && !videoError ? [{ value: 'video' as View, label: 'Video' }] : []),
+              { value: 'world' as View, label: 'World view' },
+              { value: 'crosshair' as View, label: 'Crosshair view' },
+              { value: 'overview' as View, label: 'Whole path' },
+            ]}
+          />
+          <Select
+            aria-label="Speed"
+            className="h-8 w-20"
+            value={speed}
+            onChange={setSpeed}
+            options={[0.25, 0.5, 1].map((v) => ({ value: v, label: `${v}×` }))}
+          />
+          <Popover
+            className="w-72 space-y-4"
+            trigger={
+              <Button size="sm" className="h-8" icon={<SlidersHorizontal />}>
+                Display
+              </Button>
+            }
+          >
+            <Field label="Trail length">
+              {(id) => (
+                <Select id={id} className="w-full" value={trailMs} onChange={setTrailMs} options={[250, 500, 1000, 2000].map((t) => ({ value: t, label: `${t / 1000} s` }))} />
               )}
-            </span>
-          )}
-          {shots.length > 0 && (
-            <label className="flex items-center gap-1.5 text-sm text-ink-2" title="Untick to see only the mouse trail">
-              <input type="checkbox" checked={showMarks} onChange={(e) => toggleMarks(e.target.checked)} />
-              Markers
-            </label>
-          )}
-          {isVideo && (
-            <label className="flex items-center gap-1.5 text-sm text-ink-2">
-              <input type="checkbox" checked={showDetections} onChange={(e) => setShowDetections(e.target.checked)} />
-              Show detections
-            </label>
-          )}
-          <select className={select} value={view} onChange={(e) => setView(e.target.value as View)} aria-label="View">
-            {video && !videoError && <option value="video">Video</option>}
-            <option value="world">World view</option>
-            <option value="crosshair">Crosshair view</option>
-            <option value="overview">Whole path</option>
-          </select>
-          <select className={select} value={speed} onChange={(e) => setSpeed(+e.target.value)} aria-label="Speed">
-            <option value={0.25}>0.25×</option>
-            <option value={0.5}>0.5×</option>
-            <option value={1}>1×</option>
-          </select>
-          <select className={select} value={trailMs} onChange={(e) => setTrailMs(+e.target.value)} aria-label="Trail length">
-            {[250, 500, 1000, 2000].map((t) => (
-              <option key={t} value={t}>
-                Trail {t / 1000}s
-              </option>
-            ))}
-          </select>
+            </Field>
+            {shots.length > 0 && <Switch checked={showMarks} onChange={toggleMarks} label="Markers" description="Off: only the mouse trail." />}
+            {isVideo && <Switch checked={showDetections} onChange={setShowDetections} label="Show detections" description="Outline what Hone saw as targets." />}
+            {isVideo && video && onVideoOffset && (
+              <Field label="Video sync" hint="If the trail and clicks don't line up with the video, shift it a frame at a time.">
+                {() => (
+                  <div className="flex items-center gap-1">
+                    <IconButton variant="secondary" size="icon-sm" label="Video earlier" onClick={() => onVideoOffset(video.offset - SYNC_STEP)}>
+                      <Minus />
+                    </IconButton>
+                    <span className="num w-16 text-center text-sm">
+                      {video.offset > 0 ? '+' : ''}
+                      {Math.round(video.offset)} ms
+                    </span>
+                    <IconButton variant="secondary" size="icon-sm" label="Video later" onClick={() => onVideoOffset(video.offset + SYNC_STEP)}>
+                      <Plus />
+                    </IconButton>
+                    {video.offset !== 0 && (
+                      <Button size="sm" variant="ghost" onClick={() => onVideoOffset(0)}>
+                        Reset
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </Field>
+            )}
+          </Popover>
         </div>
       </div>
       <input

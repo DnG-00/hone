@@ -30,6 +30,30 @@ async fn read_stats_files(dir: String, names: Vec<String>) -> Vec<stats::StatsFi
     stats::read(&PathBuf::from(dir), names)
 }
 
+fn theme_ext(path: &std::path::Path, allowed: &[&str]) -> Result<(), String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if allowed.contains(&ext.as_str()) { Ok(()) } else { Err(format!("Only {} files are supported.", allowed.join("/"))) }
+}
+
+/// Read a theme file the user picked (.json or .css, up to 1 MB).
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    let path = PathBuf::from(path);
+    theme_ext(&path, &["json", "css"])?;
+    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 1 << 20 {
+        return Err("The file is too large for a theme.".into());
+    }
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+/// Write an exported theme to the .json path the user picked.
+#[tauri::command]
+fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    theme_ext(&path, &["json"])?;
+    std::fs::write(&path, contents).map_err(|e| e.to_string())
+}
+
 /// Start watching `dir`; stops any previous watcher.
 #[tauri::command]
 fn watch_stats_dir(app: AppHandle, watcher: State<Watcher>, dir: String) -> Result<(), String> {
@@ -49,6 +73,8 @@ pub fn run() {
             list_stats_files,
             read_stats_files,
             watch_stats_dir,
+            read_text_file,
+            write_text_file,
             aim::aim_configure,
             aim::aim_status,
             aim::aim_take,

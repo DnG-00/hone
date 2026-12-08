@@ -10,19 +10,20 @@ import {
   Tooltip,
   type TooltipContentProps,
 } from 'recharts';
-import { rankStatus, sheetName, tabNames, type Benchmark } from '../lib/benchmark';
+import { sheetName, tabNames, type Benchmark } from '../lib/benchmark';
 import { db } from '../lib/db';
 import { fmtScore } from '../lib/format';
 import { href } from '../lib/router';
-import { bestScores, mostPlayedBenchmark, rateBenchmark, valueRank, type SubcategoryRating } from '../lib/rating';
+import { bestScores, mostPlayedBenchmark, rankText, rateBenchmark, valueRank, type SubcategoryRating } from '../lib/rating';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
-import { SettingsCard, TrendsCard } from './InsightCards';
+import { SettingsCard } from './InsightCards';
+import { ClosestRankUps, MissesByCategory, RankHistory } from './AnalysisCards';
 import { rankColor } from '../lib/rankColors';
 import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
-import { Tile } from './ui';
+import { Heading, Select, Stat as Tile } from './ui';
 
 export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
@@ -35,11 +36,11 @@ export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: strin
   return (
     <div className="space-y-6">
       {selected ? (
-        <AnalysisView benchmark={selected} benchmarks={benchmarks} bests={bests} />
+        <AnalysisView benchmark={selected} benchmarks={benchmarks} bests={bests} runs={runs} />
       ) : (
-        <div className="rounded-lg border border-line bg-surface p-6">
-          <h2 className="text-xl font-semibold">Skill analysis</h2>
-          <p className="mt-2 max-w-prose text-ink-2">
+        <div className="rounded-xl border border-line bg-surface shadow-xs p-6">
+          <Heading level="section">Skill analysis</Heading>
+          <p className="mt-2 text-ink-2">
             Skill ratings are measured against a benchmark's rank thresholds.{' '}
             <a href={href({ page: 'benchmarks' })} className="text-accent">
               Import a benchmark
@@ -48,8 +49,7 @@ export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: strin
           </p>
         </div>
       )}
-      <TrendsCard runs={runs} />
-      <SettingsCard runs={runs} />
+      <SettingsCard runs={runs} benchmarks={benchmarks} />
     </div>
   );
 }
@@ -58,10 +58,12 @@ function AnalysisView({
   benchmark: b,
   benchmarks,
   bests,
+  runs,
 }: {
   benchmark: Benchmark;
   benchmarks: Benchmark[];
   bests: Map<string, number>;
+  runs: Run[];
 }) {
   const rating = useMemo(() => rateBenchmark(b, bests), [b, bests]);
   const current = useCurrentRank(b, bests);
@@ -73,7 +75,6 @@ function AnalysisView({
   const rated = countedCats.filter((c) => c.subcategories.some((x) => x.counted && x.played));
   const strongest = [...rated].sort((x, y) => y.value - x.value)[0];
   const weakest = [...countedCats].sort((x, y) => x.value - y.value)[0];
-  const focus = [...counted].sort((x, y) => x.value - y.value).slice(0, 3);
   const energy = rating.method === 'energy';
   const catText = (c: (typeof rating.categories)[number]) =>
     energy ? `${rankText(c.value, b.ranks)} · ${Math.floor(c.energy ?? 0)} energy` : rankText(c.value, b.ranks);
@@ -82,30 +83,21 @@ function AnalysisView({
     <section className="space-y-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div>
-          <h2 className="text-2xl font-semibold">Skill analysis</h2>
+          <Heading level="page">Skill analysis</Heading>
           <p className="text-sm text-ink-3">
             Rated with {energy ? 'this benchmark’s energy system' : 'this benchmark’s rank rules'}.
           </p>
         </div>
-        <select
-          className="ml-auto rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
+        <Select
+          className="ml-auto w-72"
           aria-label="Benchmark"
           value={b.id}
-          onChange={(e) => (location.hash = href({ page: 'analysis', id: e.target.value }))}
-        >
-          {sheets.map(([id, tabs]) => {
+          onChange={(id) => (location.hash = href({ page: 'analysis', id }))}
+          options={sheets.flatMap(([, tabs]) => {
             const names = tabNames(tabs);
-            return (
-              <optgroup key={id} label={sheetName(tabs[0])}>
-                {tabs.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {sheetName(t)} – {names.get(t.id)}
-                  </option>
-                ))}
-              </optgroup>
-            );
+            return tabs.map((t) => ({ value: t.id, label: `${sheetName(t)} – ${names.get(t.id)}` }));
           })}
-        </select>
+        />
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -116,8 +108,8 @@ function AnalysisView({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <div className="rounded-lg border border-line bg-surface p-4 lg:col-span-3">
-          <h3 className="text-base font-medium text-ink-2">Skill radar</h3>
+        <div className="rounded-xl border border-line bg-surface shadow-xs p-4 lg:col-span-3">
+          <Heading level="card">Skill radar</Heading>
           {counted.length >= 3 ? (
             <SkillRadar subs={counted} b={b} />
           ) : (
@@ -125,8 +117,8 @@ function AnalysisView({
           )}
         </div>
 
-        <div className="rounded-lg border border-line bg-surface p-4 lg:col-span-2">
-          <h3 className="mb-3 text-base font-medium text-ink-2">Categories</h3>
+        <div className="rounded-xl border border-line bg-surface shadow-xs p-4 lg:col-span-2">
+          <Heading level="card" className="mb-3">Categories</Heading>
           <ul className="space-y-4">
             {rating.categories.map((c) => (
               <li key={c.category}>
@@ -160,31 +152,21 @@ function AnalysisView({
         </div>
       </div>
 
-      <div>
-        <h3 className="mb-2 text-sm font-medium text-ink-2">Focus next</h3>
-        <div className="grid gap-3 md:grid-cols-3">
-          {focus.map((s) => (
-            <FocusCard key={`${s.category}/${s.subcategory}`} sub={s} b={b} />
-          ))}
-        </div>
-      </div>
-
       <p className="text-xs text-ink-3">
         {energy
           ? 'Energy system (as in Voltaic): each score earns the energy of the rank it reaches plus progress towards the next. Only your best score per subcategory counts. Categories and your overall energy are the harmonic mean of their subcategories (Strafe doesn’t count), and you hold the highest rank whose energy you meet. A rank needs a score in every counted subcategory.'
           : 'Rank rules: each subcategory is the best rank you’ve reached in it, and categories and your current rank are the lowest rank across their subcategories. A rank needs a score in every subcategory.'}
       </p>
+
+      <ClosestRankUps b={b} bests={bests} rating={rating} />
+      <RankHistory b={b} runs={runs} />
+      <MissesByCategory b={b} />
+
     </section>
   );
 }
 
 /** "Velvet 40%" style label for a ladder value. */
-function rankText(value: number, ranks: string[]): string {
-  const { rank, progress } = valueRank(value, ranks.length);
-  if (rank < 0) return value > 0 ? 'Unranked' : 'Not played';
-  return rank === ranks.length - 1 && progress >= 1 ? ranks[rank] : `${ranks[rank]} +${Math.round(progress * 100)}%`;
-}
-
 function RatingBadge({ value, b, small = false, energy }: { value: number; b: Benchmark; small?: boolean; energy?: number }) {
   const { rank, progress } = valueRank(value, b.ranks.length);
   if (rank < 0) {
@@ -228,40 +210,6 @@ function RatingBar({ value, b }: { value: number; b: Benchmark }) {
           </span>
         );
       })}
-    </div>
-  );
-}
-
-function FocusCard({ sub, b }: { sub: SubcategoryRating; b: Benchmark }) {
-  const scenario = b.scenarios.find((s) => s.name === sub.best?.name);
-  const st = sub.best?.pb != null && scenario ? rankStatus(sub.best.pb, scenario.thresholds) : null;
-  const next = st && scenario ? scenario.thresholds.findIndex((t, i) => i > st.rank && t !== null) : -1;
-  const unplayed = sub.scenarios.filter((s) => s.pb === null);
-
-  return (
-    <div className="rounded-lg border border-line bg-surface p-4">
-      <div className="text-xs uppercase tracking-wide text-ink-3">{sub.category}</div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="font-medium">{sub.subcategory || sub.category}</span>
-        <RatingBadge value={sub.value} b={b} />
-      </div>
-      <p className="mt-2 text-sm text-ink-2">
-        {sub.best && st && next >= 0 ? (
-          <>
-            {sub.best.name}: <span className="num font-medium text-ink">+{fmtScore(Math.ceil(st.toNext!))}</span> to{' '}
-            {b.ranks[next]}
-          </>
-        ) : sub.best ? (
-          <>{sub.best.name} is at the top rank.</>
-        ) : (
-          <>Not played yet. Try {unplayed[0]?.name ?? 'a scenario'}.</>
-        )}
-      </p>
-      {sub.best && unplayed.length > 0 && (
-        <p className="mt-1 text-xs text-ink-3">
-          Also try: {unplayed.map((s) => s.name).join(', ')}
-        </p>
-      )}
     </div>
   );
 }

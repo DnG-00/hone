@@ -17,6 +17,24 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 ** 2).toFixed(1)} MB`;
 }
 
+/** Hit rate, or null when the recording had no shots (a tracking scenario). */
+export const accuracy = (r: AimRecording) => (r.summary.shots ? r.summary.hits / r.summary.shots : null);
+
+/** Hit rate as text, falling back to time on target for tracking. */
+export function hitRateText(r: AimRecording): string {
+  const acc = accuracy(r);
+  if (acc !== null) return `${Math.round(acc * 100)}%`;
+  const t = r.summary.tracking;
+  return t ? `${Math.round(t.onTarget * 100)}% on target` : '–';
+}
+
+/** The miss kind with the most misses, if any. */
+export function topMiss(r: AimRecording): MissKind | null {
+  let best: MissKind | null = null;
+  for (const k of MISS_KINDS) if (r.summary.missKinds[k] > (best ? r.summary.missKinds[best] : 0)) best = k;
+  return best;
+}
+
 /** Sum miss counts over several summaries. */
 export function sumMisses(list: { missKinds: Record<MissKind, number> }[]): Record<MissKind, number> {
   const out = Object.fromEntries(MISS_KINDS.map((k) => [k, 0])) as Record<MissKind, number>;

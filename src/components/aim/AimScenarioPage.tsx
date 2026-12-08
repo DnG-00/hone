@@ -7,7 +7,8 @@ import { loadAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { db } from '../../lib/db';
 import { fmtScore } from '../../lib/format';
 import { href } from '../../lib/router';
-import { Tile } from '../ui';
+import { ChevronLeft } from 'lucide-react';
+import { Button, Card, CardBody, CardHeader, Empty, Heading, PageHeader, Stat } from '../ui';
 import { MissBreakdown } from './MissBreakdown';
 import { RecordingTable } from './RecordingTable';
 
@@ -67,30 +68,32 @@ export function AimScenarioPage({ name }: { name: string }) {
   const total = sorted.reduce((n, r) => n + r.summary.durationMs, 0);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <a className="text-sm text-ink-3 hover:text-ink" href={href({ page: 'aim' })}>
-          ‹ Aim
-        </a>
-        <h2 className="text-2xl font-semibold">{name}</h2>
-        <p className="text-sm text-ink-3">How your aim on this scenario changes across recordings.</p>
-      </div>
+    <>
+      <PageHeader
+        back={
+          <Button variant="link" className="text-ink-3" asChild>
+            <a href={href({ page: 'aim' })}>
+              <ChevronLeft /> Aim
+            </a>
+          </Button>
+        }
+        title={name}
+        description="How your aim on this scenario changes across recordings."
+      />
 
       {sorted.length === 0 ? (
-        <div className="rounded-lg border border-line bg-surface p-6 text-sm text-ink-2">
-          No aim recordings of this scenario yet. Play it with recording turned on and it appears here.
-        </div>
+        <Empty title="No aim recordings of this scenario yet">Play it with aim capture on and it appears here.</Empty>
       ) : (
-        <>
+        <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Tile label="Recordings" value={String(sorted.length)} sub={fmtDuration(total)} />
-            <Tile
+            <Stat label="Recordings" value={String(sorted.length)} sub={fmtDuration(total)} />
+            <Stat
               label="Last recorded"
               value={latest.startedAt.toLocaleDateString(undefined, { dateStyle: 'medium' })}
               sub={latest.startedAt.toLocaleTimeString(undefined, { timeStyle: 'short' })}
             />
-            <Tile label="Best score" value={best !== null ? fmtScore(best) : '–'} sub={runs.length ? `${runs.length} runs` : 'No KovaaK’s runs'} />
-            <Tile label="Last score" value={lastRun ? fmtScore(lastRun.score) : '–'} />
+            <Stat label="Best score" value={best !== null ? fmtScore(best) : '–'} sub={runs.length ? `${runs.length} runs` : 'No KovaaK’s runs'} />
+            <Stat label="Last score" value={lastRun ? fmtScore(lastRun.score) : '–'} />
           </div>
 
           <LatestFindings notes={findings(latest.summary)} />
@@ -98,31 +101,37 @@ export function AimScenarioPage({ name }: { name: string }) {
           {trend.length > 1 && series.length > 0 && <TrendChart data={trend} series={series} hasScore={hasScore} />}
 
           {shots > 0 && (
-            <div className="rounded-lg border border-line bg-surface p-4">
-              <h3 className="text-sm font-medium text-ink-2">Why you miss</h3>
-              <p className="mb-3 text-xs text-ink-3">All misses in these recordings.</p>
-              <MissBreakdown counts={sumMisses(sorted.map((r) => r.summary))} />
-            </div>
+            <Card>
+              <CardHeader title="Why you miss" description="All misses in these recordings." />
+              <CardBody>
+                <MissBreakdown counts={sumMisses(sorted.map((r) => r.summary))} />
+              </CardBody>
+            </Card>
           )}
 
-          <RecordingTable recordings={sorted} settings={settings} showTitle={false} />
-        </>
+          <Card className="overflow-hidden">
+            <CardHeader className="pb-3" title="Recordings" />
+            <RecordingTable recordings={sorted} settings={settings} showTitle={false} bare />
+          </Card>
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
 function LatestFindings({ notes }: { notes: string[] }) {
   if (!notes.length) return null;
   return (
-    <div className="rounded-lg border border-line bg-surface p-4">
-      <h3 className="text-sm font-medium text-ink-2">From your latest recording</h3>
-      <ul className="mt-2 space-y-1 text-sm">
-        {notes.slice(0, 4).map((n) => (
-          <li key={n}>• {n}</li>
-        ))}
-      </ul>
-    </div>
+    <Card>
+      <CardHeader title="From your latest recording" />
+      <CardBody>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
+          {notes.slice(0, 4).map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      </CardBody>
+    </Card>
   );
 }
 
@@ -131,9 +140,10 @@ type TrendRow = AimTrendPoint & { n: number };
 /** Aim metrics per recording (left axis, %) with the run's score as faint context (right axis). */
 function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Series[]; hasScore: boolean }) {
   return (
-    <div className="rounded-lg border border-line bg-surface p-4">
+    <Card>
+      <CardBody className="pt-4">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h3 className="text-sm font-medium text-ink-2">Trend</h3>
+        <Heading level="card">Trend</Heading>
         <ul className="ml-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
           {series.map((s) => (
             <li key={s.key} className="flex items-center gap-1.5">
@@ -225,6 +235,7 @@ function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Seri
           )}
         </ComposedChart>
       </ResponsiveContainer>
-    </div>
+      </CardBody>
+    </Card>
   );
 }

@@ -11,8 +11,11 @@ describe('router', () => {
       { page: 'benchmarks', id: 'x' },
       { page: 'analysis' },
       { page: 'analysis', id: 'y' },
+      { page: 'settings' },
+      { page: 'settings', tab: 'storage' },
+      { page: 'ui' },
     ];
-    for (const r of routes) expect(parseHash(href(r))).toEqual(r.page === 'benchmarks' || r.page === 'analysis' ? { id: undefined, ...r } : r);
+    for (const r of routes) expect(parseHash(href(r))).toEqual(r.page === 'benchmarks' || r.page === 'analysis' ? { id: undefined, ...r } : r.page === 'settings' ? { tab: undefined, ...r } : r);
   });
 
   it('sends retired pages to Aim', () => {
