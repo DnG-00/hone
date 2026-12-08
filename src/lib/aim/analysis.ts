@@ -961,85 +961,117 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-/** Plain-language findings from a summary, most important first. */
-export function findings(s: AimSummary): string[] {
-  const out: string[] = [];
+/**
+ * One observation about a recording, with a stable id so the same problem can be
+ * spotted across recordings (see `src/lib/advice.ts`). `group` joins ids that
+ * describe the same problem measured two ways; `value` is the measurement.
+ */
+export interface Check {
+  id: CheckId;
+  group: string;
+  text: string;
+  value: number;
+}
+
+export type CheckId =
+  | `miss-${MissKind}`
+  | 'lean-left'
+  | 'lean-right'
+  | 'lean-above'
+  | 'lean-below'
+  | 'slow-reaction'
+  | 'trails-deg'
+  | 'trails-ms'
+  | 'leads-deg'
+  | 'leads-ms'
+  | 'vertical-tracking'
+  | 'behind-target'
+  | 'ahead-of-target'
+  | 'tracking-overshoot'
+  | 'tracking-undershoot'
+  | 'slow-turns'
+  | 'dash-flicks'
+  | 'shaky-tracking';
+
+const MISS_ADVICE: Record<MissKind, string> = {
+  overshoot: 'slow down the end of each flick',
+  undershoot: 'commit to the full distance; your flicks stop short',
+  early: 'let the crosshair arrive before clicking',
+  late: 'click as you cross the target rather than after',
+  'off-axis': 'aim the flick straight at the target; the error is sideways',
+  static: 'make a small correction before clicking when you are just off',
+};
+
+/** Observations about how the player aims in one recording, most important first. */
+export function checks(s: AimSummary): Check[] {
+  const out: Check[] = [];
+  const add = (id: CheckId, text: string, value: number, group: string = id) => out.push({ id, group, text, value });
   const misses = s.shots - s.hits;
   if (s.shots >= 10 && misses >= 5) {
     const sorted = MISS_KINDS.map((k) => [k, s.missKinds[k]] as const).sort((a, b) => b[1] - a[1]);
     const [top, n] = sorted[0];
     const share = n / misses;
-    if (share >= 0.35) {
-      const advice: Record<MissKind, string> = {
-        overshoot: 'slow down the end of each flick, or try a slightly lower sensitivity',
-        undershoot: 'commit to the full distance; your flicks stop short',
-        early: 'let the crosshair arrive before clicking',
-        late: 'click as you cross the target rather than after',
-        'off-axis': 'aim the flick straight at the target; the error is sideways',
-        static: 'make a small correction before clicking when you are just off',
-      };
-      out.push(`${pct(share)} of your misses are ${MISS_LABELS[top].toLowerCase()}s: ${advice[top]}.`);
-    }
+    if (share >= 0.35) add(`miss-${top}`, `${pct(share)} of your misses are ${MISS_LABELS[top].toLowerCase()}s: ${MISS_ADVICE[top]}.`, share);
     const bias = Math.hypot(s.biasX, s.biasY);
     if (bias > 0.15) {
-      const dir =
-        Math.abs(s.biasX) > Math.abs(s.biasY) ? (s.biasX > 0 ? 'right of' : 'left of') : s.biasY > 0 ? 'below' : 'above';
-      out.push(`Your misses lean ${dir} the target (on average ${bias.toFixed(2)}°).`);
+      const side = Math.abs(s.biasX) > Math.abs(s.biasY) ? (s.biasX > 0 ? 'right' : 'left') : s.biasY > 0 ? 'below' : 'above';
+      const dir = side === 'right' || side === 'left' ? `${side} of` : side;
+      add(`lean-${side}`, `Your misses lean ${dir} the target (on average ${bias.toFixed(2)}°).`, bias);
     }
   }
-  if (s.flicks && s.flicks.count >= 5) {
-    if (s.flicks.corrections !== null && s.flicks.corrections >= 1)
-      out.push(
-        `Flicks need ${s.flicks.corrections.toFixed(1)} corrections on average: the first movement often doesn't land.`,
-      );
-    if (s.flicks.reactionMs !== null && s.flicks.reactionMs > 300)
-      out.push(`You start moving ${Math.round(s.flicks.reactionMs)} ms after a target appears (median).`);
-  }
+  if (s.flicks && s.flicks.count >= 5 && s.flicks.reactionMs !== null && s.flicks.reactionMs > 300)
+    add('slow-reaction', `You start moving ${Math.round(s.flicks.reactionMs)} ms after a target appears (median).`, s.flicks.reactionMs);
   const t = s.tracking;
   if (t) {
     if (t.lagMs === null && Math.abs(t.lagDeg) >= 0.3)
-      out.push(
-        t.lagDeg > 0
-          ? `While tracking you trail the target by about ${t.lagDeg.toFixed(1)}°; anticipate its movement more.`
-          : `While tracking you run ahead of the target by about ${(-t.lagDeg).toFixed(1)}°.`,
-      );
+      if (t.lagDeg > 0) add('trails-deg', `While tracking you trail the target by about ${t.lagDeg.toFixed(1)}°; anticipate its movement more.`, t.lagDeg, 'trails');
+      else add('leads-deg', `While tracking you run ahead of the target by about ${(-t.lagDeg).toFixed(1)}°.`, -t.lagDeg, 'leads');
     if (t.lagMs !== null && Math.abs(t.lagMs) >= 15)
-      out.push(
-        t.lagMs > 0
-          ? `While tracking you trail the target by about ${Math.round(t.lagMs)} ms; anticipate its movement more.`
-          : `While tracking you run ahead of the target by about ${Math.round(-t.lagMs)} ms.`,
-      );
-    if (t.errY > t.errX * 1.3 && t.errY > 0.2) out.push('Your vertical tracking error is larger than horizontal.');
+      if (t.lagMs > 0) add('trails-ms', `While tracking you trail the target by about ${Math.round(t.lagMs)} ms; anticipate its movement more.`, t.lagMs, 'trails');
+      else add('leads-ms', `While tracking you run ahead of the target by about ${Math.round(-t.lagMs)} ms.`, -t.lagMs, 'leads');
+    if (t.errY > t.errX * 1.3 && t.errY > 0.2) add('vertical-tracking', 'Your vertical tracking error is larger than horizontal.', t.errY / t.errX);
     const st = t.states;
     if (st && st.behind >= 0.2 && st.behind >= st.ahead * 2)
-      out.push(`You are behind the target ${pct(st.behind)} of the time and ahead of it ${pct(st.ahead)}: keep up with it, or aim a little ahead.`);
+      add('behind-target', `You are behind the target ${pct(st.behind)} of the time and ahead of it ${pct(st.ahead)}: keep up with it, or aim a little ahead.`, st.behind, 'trails');
     else if (st && st.ahead >= 0.15 && st.ahead >= st.behind)
-      out.push(`You are ahead of the target ${pct(st.ahead)} of the time (behind ${pct(st.behind)}): you lead it too much.`);
+      add('ahead-of-target', `You are ahead of the target ${pct(st.ahead)} of the time (behind ${pct(st.behind)}): you lead it too much.`, st.ahead, 'leads');
     const mi = t.misses;
     const nMiss = mi ? mi.overshoot + mi.undershoot : 0;
     if (mi && nMiss >= 5) {
       if (mi.overshoot / nMiss >= 0.65)
-        out.push(
+        add(
+          'tracking-overshoot',
           `While tracking, ${mi.overshoot} of the ${nMiss} times you came off the target you went past it (overshoot): slow down sooner when it slows or turns.`,
+          mi.overshoot / nMiss,
         );
       else if (mi.undershoot / nMiss >= 0.65)
-        out.push(
+        add(
+          'tracking-undershoot',
           `While tracking, ${mi.undershoot} of the ${nMiss} times you came off the target it got away from you (undershoot): match its speed, and react sooner when it speeds up.`,
+          mi.undershoot / nMiss,
         );
     }
     if (t.reversalMs !== null && t.reversalMs > 200)
-      out.push(`When the target changes direction you take ${Math.round(t.reversalMs)} ms to follow.`);
+      add('slow-turns', `When the target changes direction you take ${Math.round(t.reversalMs)} ms to follow.`, t.reversalMs);
     const fl = t.dashFlicks;
     const nFl = fl ? fl.overshoot + fl.undershoot + fl.landed : 0;
     if (fl && nFl >= 3 && fl.landed / nFl < 0.6) {
       const worse = fl.overshoot >= fl.undershoot ? 'overshoot' : 'undershoot';
-      out.push(
+      add(
+        'dash-flicks',
         `After a dash your flick lands on the target ${fl.landed} of ${nFl} times; the misses mostly ${worse} (${fl[worse]})` +
           (worse === 'overshoot' ? ': slow the end of the flick.' : ': commit to the full distance.'),
+        fl.landed / nFl,
       );
     }
-    if (t.jitterDeg > 0.25) out.push(`Your tracking is shaky (jitter ${t.jitterDeg.toFixed(2)}°); try a looser grip.`);
+    if (t.jitterDeg > 0.25) add('shaky-tracking', `Your tracking is shaky (jitter ${t.jitterDeg.toFixed(2)}°); try a looser grip.`, t.jitterDeg);
   }
+  return out;
+}
+
+/** Plain-language findings from a summary, most important first. */
+export function findings(s: AimSummary): string[] {
+  const out = checks(s).map((c) => c.text);
   if (s.units.sensSource !== 'settings')
     out.push(
       s.units.sensSource === 'estimated'
