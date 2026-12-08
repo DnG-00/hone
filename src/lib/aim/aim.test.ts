@@ -5,9 +5,11 @@ import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type Aim
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runWindow, splitRecordings } from './segment';
+import { aimTrend, groupByScenario } from './format';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
+import type { AimRecording } from './store';
 
 // ---- a tiny simulator: world-fixed targets seen through a moving crosshair ----
 
@@ -545,5 +547,56 @@ describe('settings', () => {
     expect(migrateAimSettings({ steamVideo: false, rateHz: 30 })).toMatchObject({ steamVideo: true, rateHz: 30, version: 2 });
     // Turned off after the change: stays off.
     expect(migrateAimSettings({ steamVideo: false, version: 2 }).steamVideo).toBe(false);
+  });
+});
+
+describe('scenario grouping and trend', () => {
+  const zero = { overshoot: 0, undershoot: 0, early: 0, late: 0, 'off-axis': 0, static: 0 };
+  const rec = (id: string, scenario: string | null, at: number, over: Partial<AimRecording> = {}): AimRecording =>
+    ({
+      id,
+      game: 'FPSAimTrainer',
+      label: null,
+      startedAt: new Date(T0 + at),
+      endedAt: new Date(T0 + at + 60_000),
+      runId: null,
+      scenario,
+      summary: { kind: 'clicking', durationMs: 60_000, shots: 0, hits: 0, missKinds: zero, tracking: null },
+      ...over,
+    }) as AimRecording;
+
+  it('groups by scenario, newest first, unnamed last', () => {
+    const groups = groupByScenario([
+      rec('a', 'Tile Frenzy', 1000),
+      rec('b', null, 9000),
+      rec('c', 'Sparky', 5000),
+      rec('d', 'Tile Frenzy', 7000),
+      rec('e', null, 0, { label: 'Valorant range' }),
+    ]);
+    expect(groups.map((g) => g.name)).toEqual(['Tile Frenzy', 'Sparky', 'Valorant range', null]);
+    expect(groups[0].recordings.map((r) => r.id)).toEqual(['d', 'a']);
+    expect(groups[0].last.getTime()).toBe(T0 + 7000);
+  });
+
+  it('extracts clicking and tracking metrics, oldest first', () => {
+    const clicking = rec('a', 'Tile Frenzy', 2000, {
+      runId: 'run1',
+      summary: { ...rec('x', null, 0).summary, shots: 10, hits: 6, missKinds: { ...zero, overshoot: 3, undershoot: 1 } },
+    });
+    const tracking = rec('b', 'Sparky', 1000, {
+      summary: {
+        ...rec('x', null, 0).summary,
+        kind: 'tracking',
+        tracking: {
+          onTarget: 0.5,
+          states: { on: 0.5, behind: 0.3, ahead: 0.1, off: 0.1 },
+          misses: { overshoot: 6, undershoot: 2, landed: 0 },
+          dashFlicks: { landed: 3, overshoot: 1, undershoot: 0, reactionMs: 150 },
+        },
+      } as AimRecording['summary'],
+    });
+    const [t, c] = aimTrend([clicking, tracking], new Map([['run1', 1234]]));
+    expect(t).toMatchObject({ id: 'b', hitRate: null, onTarget: 0.5, behind: 0.3, ahead: 0.1, dashLanded: 0.75, overshoot: 0.75, undershoot: 0.25, score: null });
+    expect(c).toMatchObject({ id: 'a', hitRate: 0.6, onTarget: null, overshoot: 0.75, undershoot: 0.25, score: 1234 });
   });
 });

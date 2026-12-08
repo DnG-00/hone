@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  web:
-    name: Web app (tests + build)
+  frontend:
+    name: Frontend (lint, tests, build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

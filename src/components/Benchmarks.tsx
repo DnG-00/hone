@@ -20,10 +20,9 @@ import { bestScores } from '../lib/rating';
 import { useCurrentRank } from '../lib/sheetRank';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
-import { btn, primary, secondary } from './ImportBar';
+import { btn, primary, secondary, Tile } from './ui';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
-import { Tile } from './ScenarioList';
 
 export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
@@ -442,7 +441,7 @@ function CategoryTable({
                 <td className="px-3 py-2">
                   {newSub && <div className="text-[11px] uppercase tracking-wide text-ink-3">{s.subcategory}</div>}
                   {row.playedName !== null ? (
-                    <a href={href({ page: 'scenario', name: row.playedName })} className="hover:text-accent">
+                    <a href={href({ page: 'aimScenario', name: row.playedName })} className="hover:text-accent">
                       {s.name}
                     </a>
                   ) : (

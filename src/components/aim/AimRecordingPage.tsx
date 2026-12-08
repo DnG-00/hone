@@ -21,7 +21,7 @@ import { decodeTrace } from '../../lib/aim/types';
 import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
-import { btn, primary, secondary } from '../ImportBar';
+import { btn, primary, secondary } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
 import { Replay, type LegendItem, type ReplayMark, type ReplaySpan } from './Replay';
@@ -93,7 +93,7 @@ export function AimRecordingPage({ id }: { id: string }) {
         <div className="mt-1 flex flex-wrap items-end gap-x-4 gap-y-2">
           {isKovaaks(rec.game) && rec.scenario ? (
             <h2 className="text-2xl font-semibold">
-              <a className="hover:underline" href={href({ page: 'scenario', name: rec.scenario })}>
+              <a className="hover:underline" href={href({ page: 'aimScenario', name: rec.scenario })}>
                 {rec.scenario}
               </a>
             </h2>

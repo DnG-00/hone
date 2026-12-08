@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { chooseStatsDir, resolveStatsDir, syncStatsDir, watchStatsDir } from '../lib/desktop';
 import type { ImportResult } from '../lib/importer';
-import { btn, primary, secondary, StatusText, type Status } from './ImportBar';
+import { btn, primary, secondary, StatusText, type Status } from './ui';
 
 /**
  * Desktop import controls: the folder is found through Steam (or picked once),
