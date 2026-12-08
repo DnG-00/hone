@@ -1,5 +1,7 @@
 import { forwardRef, useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
+import { InfoTip } from './hint';
+import { useHintTooltips } from './hint-context';
 
 export const controlClass =
   'h-9 rounded-ui border border-line-strong bg-surface px-2.5 text-sm text-ink shadow-xs outline-none transition-colors placeholder:text-ink-3 hover:border-ink-3 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50';
@@ -36,13 +38,17 @@ export function Field({
   className?: string;
 }) {
   const id = useId();
+  const tip = useHintTooltips() && !!hint;
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <label htmlFor={id} className="text-sm font-medium text-ink-2">
-        {label}
-      </label>
+      <div className="flex items-center gap-1.5">
+        <label htmlFor={id} className="text-sm font-medium text-ink-2">
+          {label}
+        </label>
+        {tip && <InfoTip>{hint}</InfoTip>}
+      </div>
       {children(id)}
-      {hint && <p className="text-xs text-ink-3">{hint}</p>}
+      {hint && !tip && <p className="text-xs text-ink-3">{hint}</p>}
       {error && <p className="text-xs text-bad">{error}</p>}
     </div>
   );

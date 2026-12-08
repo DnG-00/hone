@@ -2,7 +2,7 @@ import { FolderOpen, RefreshCw } from 'lucide-react';
 import { href } from '../../lib/router';
 import { changeStatsDir, rescanStats, useStatsSync } from '../../lib/statsSync';
 import { CaptureSettings, DebugSettings, StorageSettings, VideoSettings } from '../aim/AimSettings';
-import { Button, Card, CardBody, CardHeader, ImportSummary, PageHeader, PrivacyNote, TabList, TabPanel, Tabs } from '../ui';
+import { Button, Card, CardBody, CardHeader, HintTooltips, ImportSummary, PageHeader, PrivacyNote, TabList, TabPanel, Tabs } from '../ui';
 import { AppearanceSettings } from './AppearanceSettings';
 
 const SETTINGS_TABS = [
@@ -16,28 +16,32 @@ const SETTINGS_TABS = [
 export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
   const current = SETTINGS_TABS.some((t) => t.value === tab) ? tab : 'capture';
   return (
-    <>
-      <PageHeader title="Settings" />
-      <Tabs value={current} onChange={(t) => (location.hash = href({ page: 'settings', tab: t }))}>
-        <TabList tabs={[...SETTINGS_TABS]} />
-        <TabPanel value="capture">
-          <CaptureSettings />
-        </TabPanel>
-        <TabPanel value="video">
-          <VideoSettings />
-        </TabPanel>
-        <TabPanel value="storage">
-          <StorageSettings />
-        </TabPanel>
-        <TabPanel value="appearance">
-          <AppearanceSettings />
-        </TabPanel>
-        <TabPanel value="data">
-          <StatsFolderCard />
-          <DebugSettings />
-        </TabPanel>
-      </Tabs>
-    </>
+    // One step larger than the shared components' defaults, for this page only;
+    // card headings (`h3.text-xs`) two steps, so they stand out.
+    <div className="[&_.text-sm]:text-[15px] [&_.text-xs]:text-[13px] [&_h3.text-xs]:text-[15px]">
+      <HintTooltips>
+        <PageHeader title="Settings" />
+        <Tabs value={current} onChange={(t) => (location.hash = href({ page: 'settings', tab: t }))}>
+          <TabList tabs={[...SETTINGS_TABS]} />
+          <TabPanel value="capture">
+            <CaptureSettings />
+          </TabPanel>
+          <TabPanel value="video">
+            <VideoSettings />
+          </TabPanel>
+          <TabPanel value="storage">
+            <StorageSettings />
+          </TabPanel>
+          <TabPanel value="appearance">
+            <AppearanceSettings />
+          </TabPanel>
+          <TabPanel value="data">
+            <StatsFolderCard />
+            <DebugSettings />
+          </TabPanel>
+        </Tabs>
+      </HintTooltips>
+    </div>
   );
 }
 
