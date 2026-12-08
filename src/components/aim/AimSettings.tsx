@@ -8,8 +8,12 @@ import {
   type AimGame,
   type AimSettings as Settings,
   type ColorRange,
+  isWhite,
+  WHITE,
 } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneTraces, storageBytes } from '../../lib/aim/store';
+import { steamInfo, type SteamInfo } from '../../lib/aim/videos';
+import { open } from '@tauri-apps/plugin-dialog';
 import { formatBytes } from '../../lib/aim/format';
 import { btn, primary, secondary } from '../ImportBar';
 
@@ -78,6 +82,10 @@ export function AimSettings() {
             movement, clicks), on this PC. Nothing is uploaded. It reads the screen like OBS does and never touches
             the game's memory. Aim Lab has an anti-cheat for ranked modes; screen capture is what streaming tools
             do, but use it there at your own judgement.
+          </p>
+          <p>
+            Optionally, replays can show the actual scenario: Hone copies the part of Steam's background game
+            recording that matches each recording. You can switch that on in the settings afterwards.
           </p>
           <p>Capture costs a few percent of one CPU core. You can turn it off at any time from the dot in the header.</p>
         </div>
@@ -181,6 +189,8 @@ export function AimSettings() {
         )}
       </section>
 
+      <SteamVideo s={s} update={update} />
+
       <section className="flex flex-wrap gap-x-8 gap-y-4">
         <label className="text-sm">
           <span className="block text-ink-2">Frames analysed per second</span>
@@ -221,8 +231,8 @@ export function AimSettings() {
         </label>
       </section>
       <p className="text-xs text-ink-3">
-        Older recordings keep their findings but lose the replay. Replays use {bytes === undefined ? '…' : formatBytes(bytes)}{' '}
-        (about 150–400 KB per minute of play).
+        Older recordings keep their findings but lose the replay and video. Replays and videos use {bytes === undefined ? '…' : formatBytes(bytes)}{' '}
+        (replay data is about 150–400 KB per minute of play; video depends on Steam's recording quality).
       </p>
 
       <section className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
@@ -265,19 +275,28 @@ function ColorPicker({
     <div className="flex items-center gap-2">
       <span
         className="inline-block size-4 shrink-0 rounded-full border border-line"
-        style={{ background: shown ? `hsl(${rangeHue(shown)} 90% 55%)` : 'transparent' }}
+        style={{ background: shown ? (isWhite(shown) ? '#fff' : `hsl(${rangeHue(shown)} 90% 55%)`) : 'transparent' }}
         title={value ? 'Manual' : detected ? 'Detected automatically' : 'Not detected yet'}
       />
       <select
         className={field}
-        value={value ? 'manual' : 'auto'}
-        onChange={(e) => onChange(e.target.value === 'auto' ? null : hueRange(detected ? rangeHue(detected) : 0))}
+        value={value ? (isWhite(value) ? 'white' : 'manual') : 'auto'}
+        onChange={(e) =>
+          onChange(
+            e.target.value === 'auto'
+              ? null
+              : e.target.value === 'white'
+                ? WHITE
+                : hueRange(detected && !isWhite(detected) ? rangeHue(detected) : 0),
+          )
+        }
         aria-label="Target colour mode"
       >
         <option value="auto">Auto</option>
-        <option value="manual">Manual</option>
+        <option value="manual">Colour</option>
+        <option value="white">White</option>
       </select>
-      {value && (
+      {value && !isWhite(value) && (
         <input
           type="range"
           min={0}
@@ -290,5 +309,82 @@ function ColorPicker({
         />
       )}
     </div>
+  );
+}
+
+/** Steam Game Recording as the video source for replays. */
+function SteamVideo({ s, update }: { s: Settings; update: (next: Settings) => void }) {
+  const [info, setInfo] = useState<(SteamInfo & { at: number }) | null>(null);
+  useEffect(() => {
+    if (!s.steamVideo || !isDesktop) return;
+    let live = true;
+    const load = () =>
+      steamInfo(s.steamFolder)
+        .catch((): SteamInfo => ({ roots: [], newest: null }))
+        .then((i) => live && setInfo({ ...i, at: Date.now() }));
+    load();
+    const t = setInterval(load, 15_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [s.steamVideo, s.steamFolder]);
+
+  const choose = async () => {
+    const dir = await open({ directory: true, title: "Select Steam's game recording folder" });
+    if (typeof dir === 'string') update({ ...s, steamFolder: dir });
+  };
+  const recent = info?.newest != null && info.at - info.newest < 10 * 60_000;
+
+  return (
+    <section>
+      <h4 className="text-sm font-medium text-ink-2">Video</h4>
+      <label className="mt-1 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={s.steamVideo} onChange={(e) => update({ ...s, steamVideo: e.target.checked })} />
+        <span>
+          Use Steam's game recording as replay video
+          <span className="block text-xs text-ink-3">
+            The replay then shows the actual scenario with your mouse trail and clicks on top. Hone doesn't record
+            video itself: turn on <span className="text-ink-2">Steam → Settings → Game Recording → Record in background</span>{' '}
+            and launch the aim trainer through Steam. Right after each recording Hone copies the matching part (video
+            only) into its own folder, because Steam deletes old footage; Steam's own files are left alone. Copies are
+            deleted with the replays after the period below.
+          </span>
+        </span>
+      </label>
+      {s.steamVideo && (
+        <div className="mt-2 space-y-1 pl-6 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-ink-2">Steam recording folder:</span>
+            <span className="break-all font-mono text-xs">
+              {info === null ? '…' : (info.roots[0] ?? (s.steamFolder ? 'not a Steam recording folder' : 'not found'))}
+            </span>
+            <button className={secondary} onClick={choose}>
+              Choose folder…
+            </button>
+            {s.steamFolder && (
+              <button className={btn} onClick={() => update({ ...s, steamFolder: '' })}>
+                Find automatically
+              </button>
+            )}
+          </div>
+          {info && info.roots.length === 0 && (
+            <p className="text-xs text-warn">
+              Hone can't find Steam's recordings. If you moved the folder in Steam's Game Recording settings, choose
+              it here (the folder that holds <span className="font-mono">gamerecordings</span>, or that folder itself).
+            </p>
+          )}
+          {info && info.roots.length > 0 && (
+            <p className="text-xs text-ink-3">
+              {recent
+                ? 'Steam is recording.'
+                : info.newest
+                  ? `Steam last recorded ${new Date(info.newest).toLocaleString()}. If it should be recording now, check that background recording is on.`
+                  : 'No footage yet. Check that background recording is on in Steam.'}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

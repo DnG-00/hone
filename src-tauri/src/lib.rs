@@ -53,7 +53,12 @@ pub fn run() {
             aim::aim_status,
             aim::aim_take,
             aim::aim_list_windows,
-            aim::aim_save_debug
+            aim::aim_save_debug,
+            aim::aim_videos,
+            aim::aim_delete_video,
+            aim::aim_delete_all_videos,
+            aim::aim_steam_info,
+            aim::aim_steam_clip
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hone");

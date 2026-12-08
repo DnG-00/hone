@@ -2,6 +2,7 @@
 // (targets relative to the crosshair) and raw mouse movement. No AI involved;
 // every number can be traced back to the frames.
 import { pxToDeg, type AimUnits } from './geometry';
+import { crosshairOn, edgeToCrosshair } from './shape';
 import type { AimClick, AimFrame, AimTarget } from './types';
 
 export type MissKind = 'overshoot' | 'undershoot' | 'early' | 'late' | 'off-axis' | 'static';
@@ -47,6 +48,46 @@ const DIRECTION_MS = 300;
 const LATE_MS = 150;
 /** A target that disappears this soon after a click was hit (ms). */
 const KILL_MS = 150;
+/**
+ * How far from a killed target's centre a click still counts (radii). The radius
+ * is that of a circle with the target's area, so a square's corners are at ~1.25.
+ */
+const KILL_RADII = 1.3;
+/** The same with the target's outline known: only a little detection slack. */
+const KILL_OUTLINE = 1.15;
+
+/** A killed target stays gone at least this long (ms); a detector dropout comes back. */
+const GONE_MS = 100;
+
+/**
+ * Whether the target `tg` (seen in frame `i`) disappeared within KILL_MS after
+ * the click and stayed gone for GONE_MS. "Gone" means no target where it would
+ * now be on screen (shifted by the mouse movement since), whatever its id: a
+ * target the detector loses for a frame, or tracks under a new id, was not killed.
+ */
+function killed(frames: readonly AimFrame[], i: number, clickT: number, tg: AimTarget, u: AimUnits): boolean {
+  const rad = Math.PI / 180;
+  let cx = 0;
+  let cy = 0;
+  let goneAt: number | null = null;
+  for (let j = i + 1; j < frames.length; j++) {
+    const f = frames[j];
+    if (goneAt === null && f.t > clickT + KILL_MS) return false;
+    if (goneAt !== null && f.t > goneAt + GONE_MS) return true;
+    cx += f.dx;
+    cy += f.dy;
+    const px = tg.x - u.focal * Math.tan(cx * u.degPerCount * rad);
+    const py = tg.y - u.focal * Math.tan(cy * u.degPerCount * rad);
+    const there = f.targets.some((x) => Math.hypot(x.x - px, x.y - py) <= Math.max(tg.r, x.r));
+    if (there) {
+      if (goneAt !== null) return false; // it came back
+    } else {
+      goneAt ??= f.t;
+    }
+  }
+  // The recording ended while it was gone.
+  return goneAt !== null;
+}
 
 export interface Shot {
   t: number;
@@ -112,6 +153,8 @@ export interface AimSummary {
   fps: number;
   shots: number;
   hits: number;
+  /** Hits matched to the game's own count (KovaaK's run). */
+  calibrated?: boolean;
   missKinds: Record<MissKind, number>;
   /** Mean miss position relative to the target, degrees (+x = right of it, +y = below it). */
   biasX: number;
@@ -206,28 +249,46 @@ function heldAt(clicks: readonly AimClick[], t: number): boolean {
 
 // ---- shots ----------------------------------------------------------------
 
-export function analyseShots(frames: readonly AimFrame[], clicks: readonly AimClick[], u: AimUnits): Shot[] {
-  const shots: Shot[] = [];
+/** The game's own count for a run (KovaaK's stats), to calibrate hits against. */
+export interface KnownHits {
+  hits: number;
+  shots: number;
+}
+
+/**
+ * Whether Hone's clicks can be calibrated against the game's count: about the
+ * same number of shots (Hone only sees clicks with a target in the captured area).
+ */
+const calibratable = (n: number, known: KnownHits | undefined): known is KnownHits =>
+  !!known && known.shots > 0 && n >= known.shots * 0.85 && n <= known.shots * 1.15;
+
+export function analyseShots(frames: readonly AimFrame[], clicks: readonly AimClick[], u: AimUnits, known?: KnownHits): Shot[] {
+  const shots: (Shot & { missKind: MissKind; score: number })[] = [];
   const deg = (px: number) => pxToDeg(px, u.focal);
   const sp = speeds(frames, u.degPerCount);
+  const rad = Math.PI / 180;
   for (const c of clicks) {
     if (!c.down) continue;
     const i = frameAt(frames, c.t);
     const f = frames[i];
     if (!f || Math.abs(f.t - c.t) > 100) continue;
-    const tg = nearest(f.targets);
-    if (!tg) continue;
+    const seen = nearest(f.targets);
+    if (!seen) continue;
+    // Move the target by the mouse movement between this frame and the click:
+    // in a fast flick the crosshair travels a long way in a few milliseconds.
+    const next = frames[i + 1];
+    const frac = next && next.t > f.t ? Math.min(1, Math.max(0, (c.t - f.t) / (next.t - f.t))) : 0;
+    const shift = (counts: number) => u.focal * Math.tan(frac * counts * u.degPerCount * rad);
+    const tg = next ? { ...seen, x: seen.x - shift(next.dx), y: seen.y - shift(next.dy) } : seen;
     const dist = Math.hypot(tg.x, tg.y);
-    let hit = dist <= tg.r * 1.1;
-    if (!hit) {
-      // The target disappeared right after the click: it was killed.
-      for (let j = i + 1; j < frames.length && frames[j].t <= c.t + KILL_MS; j++) {
-        if (!frames[j].targets.some((x) => x.id === tg.id)) {
-          hit = dist <= tg.r * 2;
-          break;
-        }
-      }
-    }
+    // Edge of the target towards the crosshair: its outline when known (any
+    // shape), else the radius of a circle with its area.
+    const reach = edgeToCrosshair(tg);
+    const outlined = !!tg.shape;
+    let hit = outlined ? dist <= reach + 1 : dist <= reach * 1.1;
+    // Just outside (a square target's corners, when only a circle is known), but the target was killed.
+    const kill = dist <= reach * (outlined ? KILL_OUTLINE : KILL_RADII) && killed(frames, i, c.t, seen, u);
+    if (!hit && kill) hit = true;
     // Movement over the last DIRECTION_MS.
     let mx = 0;
     let my = 0;
@@ -246,27 +307,30 @@ export function analyseShots(frames: readonly AimFrame[], clicks: readonly AimCl
     const dirY = still ? 0 : my / Math.hypot(mx, my);
     const along = errX * dirX + errY * dirY;
     const across = errX * dirY - errY * dirX;
-    let kind: MissKind | null = null;
-    if (!hit) {
-      let wasOn = false;
-      for (let k = i - 1; k >= 0 && frames[k].t >= c.t - LATE_MS; k--) {
-        const p = frames[k].targets.find((x) => x.id === tg.id);
-        if (p && Math.hypot(p.x, p.y) <= p.r) wasOn = true;
-      }
-      // Still moving through the target at the click = late; stopped beyond it = overshoot.
-      if (wasOn && sp[i] >= 5) kind = 'late';
-      else if (still) kind = 'static';
-      else if (Math.abs(across) > Math.abs(along)) kind = 'off-axis';
-      else if (along < 0) kind = 'overshoot';
-      else kind = speed > EARLY_SPEED ? 'early' : 'undershoot';
+    // What kind of miss it would be.
+    let wasOn = false;
+    for (let k = i - 1; k >= 0 && frames[k].t >= c.t - LATE_MS; k--) {
+      const p = frames[k].targets.find((x) => x.id === tg.id);
+      if (p && crosshairOn(p)) wasOn = true;
     }
+    // Still moving through the target at the click = late; stopped beyond it = overshoot.
+    let missKind: MissKind;
+    if (wasOn && sp[i] >= 5) missKind = 'late';
+    else if (still) missKind = 'static';
+    else if (Math.abs(across) > Math.abs(along)) missKind = 'off-axis';
+    else if (along < 0) missKind = 'overshoot';
+    else missKind = speed > EARLY_SPEED ? 'early' : 'undershoot';
+    const errRadii = dist / Math.max(1, reach);
     shots.push({
       t: c.t,
       hit,
-      kind,
+      kind: hit ? null : missKind,
+      missKind,
+      // For calibration: closer is more likely a hit; a killed target even more so.
+      score: errRadii * (kill ? 0.8 : 1),
       errX,
       errY,
-      errRadii: dist / Math.max(1, tg.r),
+      errRadii,
       along,
       across,
       dirX,
@@ -275,7 +339,18 @@ export function analyseShots(frames: readonly AimFrame[], clicks: readonly AimCl
       targetId: tg.id,
     });
   }
-  return shots;
+  // The game knows which clicks hit. When Hone saw about as many shots, the
+  // clicks closest to their target are the hits, as many as the game counted:
+  // this corrects detected targets that look bigger than they are (glow).
+  if (calibratable(shots.length, known)) {
+    const want = Math.round((shots.length * known.hits) / known.shots);
+    const order = shots.map((_, k) => k).sort((a, b) => shots[a].score - shots[b].score);
+    order.forEach((k, rank) => {
+      shots[k].hit = rank < want;
+      shots[k].kind = rank < want ? null : shots[k].missKind;
+    });
+  }
+  return shots.map(({ missKind: _m, score: _s, ...shot }) => shot);
 }
 
 // ---- flicks ---------------------------------------------------------------
@@ -321,7 +396,7 @@ export function analyseFlicks(frames: readonly AimFrame[], shots: readonly Shot[
     let settle: number | null = null;
     for (let j = onset; j <= i; j++) {
       const p = frames[j].targets.find((x) => x.id === s.targetId);
-      if (p && Math.hypot(p.x, p.y) <= p.r * 1.5) {
+      if (p && crosshairOn(p, 1.5)) {
         settle = s.t - frames[j].t;
         break;
       }
@@ -366,7 +441,7 @@ export function analyseTracking(
     if (onlyWhileHeld && !heldAt(clicks, f.t)) return;
     const tg = nearest(f.targets);
     if (!tg) return;
-    samples.push({ i, id: tg.id, ex: deg(tg.x), ey: deg(tg.y), on: Math.hypot(tg.x, tg.y) <= tg.r });
+    samples.push({ i, id: tg.id, ex: deg(tg.x), ey: deg(tg.y), on: crosshairOn(tg) });
   });
   if (samples.length < 30) return null;
 
@@ -460,7 +535,7 @@ export function analyseTracking(
 
 // ---- summary --------------------------------------------------------------
 
-export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[], u: AimUnits): AimAnalysis {
+export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[], u: AimUnits, known?: KnownHits): AimAnalysis {
   const start = frames[0]?.t ?? 0;
   const end = frames[frames.length - 1]?.t ?? start;
   const durationMs = Math.max(1, end - start);
@@ -470,7 +545,7 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
   const kind: ScenarioKind =
     heldShare > 0.3 || downs === 0 ? 'tracking' : clickRate >= 0.3 && heldShare < 0.15 ? 'clicking' : 'mixed';
 
-  const shots = kind === 'tracking' ? [] : analyseShots(frames, clicks, u);
+  const shots = kind === 'tracking' ? [] : analyseShots(frames, clicks, u, known);
   const flicks = analyseFlicks(frames, shots, u);
   const tracking = kind === 'clicking' ? null : analyseTracking(frames, clicks, u, heldShare > 0.3);
 
@@ -488,6 +563,7 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
       fps: frames.length / (durationMs / 1000),
       shots: shots.length,
       hits: shots.length - misses.length,
+      calibrated: calibratable(shots.length, known),
       missKinds,
       // Miss position relative to the target = -(target relative to crosshair).
       biasX: -mean(misses.map((m) => m.errX)),

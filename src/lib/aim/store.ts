@@ -7,6 +7,8 @@ import { aimUnits, horizontalFov } from './geometry';
 import { linkRun, runWindow, trimTo, type Segment } from './segment';
 import { isKovaaks, type AimGame, type AimSettings } from './settings';
 import { decodeTrace, encodeTrace, traceBytes, type AimTrace } from './types';
+import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
+import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
 
 export interface AimRecording {
   id: string;
@@ -29,6 +31,8 @@ export interface AimRecording {
   trace: AimTrace | null;
   bytes: number;
   summary: AimSummary;
+  /** Saved video of the recording (desktop app, if video is on); removed with the replay. */
+  video?: VideoRef | null;
 }
 
 interface Context {
@@ -48,10 +52,17 @@ function settingsFor(run: Run | null, game: AimGame | undefined, screenW: number
   return { hfov: game?.hfov ?? null, cm360: game?.cm360 ?? null, dpi: game?.dpi ?? null };
 }
 
-function build(seg: Segment, ctx: Context, run: Run | null, game: AimGame | undefined, label: string | null): AimRecording {
+function build(
+  seg: Segment,
+  ctx: Context,
+  run: Run | null,
+  game: AimGame | undefined,
+  label: string | null,
+  video: VideoRef | null = null,
+): AimRecording {
   const s = settingsFor(run, game, ctx.screenW, ctx.screenH);
   const units = aimUnits(seg.frames, { screenW: ctx.screenW, screenH: ctx.screenH, ...s });
-  const { summary } = analyse(seg.frames, seg.clicks, units);
+  const { summary } = analyse(seg.frames, seg.clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
   const trace = encodeTrace(seg.frames, seg.clicks);
   return {
     id: `${ctx.game}-${Math.round(seg.start)}`,
@@ -67,6 +78,7 @@ function build(seg: Segment, ctx: Context, run: Run | null, game: AimGame | unde
     trace,
     bytes: traceBytes(trace),
     summary,
+    video,
   };
 }
 
@@ -104,7 +116,7 @@ export async function linkRecent(settings: AimSettings, sinceMs = 30 * 60_000): 
     const { frames, clicks } = decodeTrace(r.trace);
     const seg = trimTo({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, runWindow(run)!);
     const game = settings.games.find((g) => g.exe.toLowerCase() === r.game.toLowerCase());
-    const next = build(seg, r, run, game, r.label);
+    const next = build(seg, r, run, game, r.label, r.video ?? null);
     await db.transaction('rw', db.aimRecordings, async () => {
       await db.aimRecordings.delete(r.id);
       await db.aimRecordings.put(next);
@@ -120,7 +132,7 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
   const run = rec.runId ? ((await db.runs.get(rec.runId)) ?? null) : null;
   const game = settings.games.find((g) => g.exe.toLowerCase() === rec.game.toLowerCase());
   const { frames, clicks } = decodeTrace(rec.trace);
-  const next = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label), id: rec.id };
+  const next = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id };
   await db.aimRecordings.put(next);
   return next;
 }
@@ -131,18 +143,68 @@ export async function pruneTraces(retentionDays: number): Promise<number> {
   const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
   const old = await db.aimRecordings.where('startedAt').below(cutoff).toArray();
   const stale = old.filter((r) => r.trace);
-  for (const r of stale) await db.aimRecordings.update(r.id, { trace: null, bytes: 0 });
+  for (const r of stale) {
+    if (r.video) await deleteVideo(r.video.name).catch(() => {});
+    await db.aimRecordings.update(r.id, { trace: null, bytes: 0, video: null });
+  }
   return stale.length;
 }
 
 export async function storageBytes(): Promise<number> {
   let total = 0;
   await db.aimRecordings.each((r) => {
-    total += r.bytes;
+    total += r.bytes + (r.video?.bytes ?? 0);
   });
   return total;
 }
 
 export async function deleteAllAimData(): Promise<void> {
   await db.aimRecordings.clear();
+  await deleteAllVideos();
+}
+
+export async function deleteRecording(rec: AimRecording): Promise<void> {
+  await db.aimRecordings.delete(rec.id);
+  if (rec.video) await deleteVideo(rec.video.name).catch(() => {});
+}
+
+/** Recordings Steam has no footage of (no need to ask again this session). */
+const noFootage = new Set<string>();
+
+/**
+ * Copy Steam's footage of recent recordings that have no video yet. Recordings
+ * older than `sinceMs` are skipped: Steam has likely deleted their footage.
+ * Returns how many got a video.
+ */
+/** Look for Steam footage of one recording now; attaches it when found. */
+export async function findSteamVideo(rec: AimRecording, folder: string): Promise<SteamClip> {
+  const clip = await steamClip(folder, rec.startedAt.getTime(), rec.endedAt.getTime());
+  if (clip.status === 'ready' && clip.video) {
+    await db.aimRecordings.update(rec.id, { video: toRef(clip.video) });
+    noFootage.delete(rec.id);
+  }
+  return clip;
+}
+
+export async function clipSteamVideos(folder: string, now = Date.now(), sinceMs = 15 * 60_000): Promise<number> {
+  const recent = await db.aimRecordings.where('startedAt').above(new Date(now - sinceMs)).toArray();
+  let attached = 0;
+  for (const r of recent) {
+    if (r.video || !r.trace || noFootage.has(r.id)) continue;
+    const clip = await steamClip(folder, r.startedAt.getTime(), r.endedAt.getTime());
+    if (clip.status === 'ready' && clip.video) {
+      await db.aimRecordings.update(r.id, { video: toRef(clip.video) });
+      attached++;
+    } else if (clip.status === 'none' && now - r.endedAt.getTime() > 30_000) {
+      noFootage.add(r.id);
+    }
+  }
+  return attached;
+}
+
+/** Delete videos no recording uses (too-short attempts, deleted recordings). */
+export async function cleanupVideos(videos: readonly VideoFile[], now = Date.now()): Promise<void> {
+  if (!videos.length) return;
+  const used = new Set((await db.aimRecordings.toArray()).flatMap((r) => (r.video ? [r.video.name] : [])));
+  for (const v of orphanVideos(videos, used, now)) await deleteVideo(v.name).catch(() => {});
 }

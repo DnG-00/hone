@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MISS_COLORS, MISS_LABELS, type Shot } from '../../lib/aim/analysis';
-import { indexAt, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
+import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
 import { secondary } from '../ImportBar';
 
-type View = 'world' | 'crosshair' | 'overview';
+type View = 'video' | 'world' | 'crosshair' | 'overview';
+
+/** One frame at 60 fps: the step of the video timing correction. */
+const SYNC_STEP = 1000 / 60;
 
 const VIEW_HELP: Record<View, string> = {
+  video: 'The recorded video, with your mouse trail and clicks drawn where they were.',
   world: 'Targets stay where they were in the game; the crosshair moves over them.',
   crosshair: 'Crosshair fixed in the centre, as you saw it.',
   overview: 'The whole recording at once.',
@@ -15,6 +19,110 @@ function cssVar(el: Element, value: string): string {
   const m = /^var\((--[\w-]+)\)$/.exec(value);
   return m ? getComputedStyle(el).getPropertyValue(m[1]).trim() : value;
 }
+
+/** Trail, clicks and detections projected onto the video (crosshair = centre). */
+function drawOverlay(o: {
+  ctx: CanvasRenderingContext2D;
+  w: number;
+  h: number;
+  i: number;
+  col: (v: string) => string;
+  replay: ReplayData;
+  shotIdx: { s: Shot; i: number; rt: number }[];
+  time: number;
+  trailMs: number;
+  focal: number;
+  screenW: number;
+  showDetections: boolean;
+}) {
+  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections } = o;
+  const scale = w / Math.max(1, screenW);
+  // Detections: offsets measured in the current frame itself.
+  const P = (dYaw: number, dPitch: number): [number, number] | null => {
+    if (Math.abs(dYaw) > 80 || Math.abs(dPitch) > 80) return null;
+    const [x, y] = projectDelta(dYaw, dPitch, focal);
+    return [w / 2 + x * scale, h / 2 + y * scale];
+  };
+  // Past aim directions, seen through the current camera.
+  const A = (k: number): [number, number] | null => {
+    const p = projectAim(replay.yaw[k], replay.pitch[k], replay.yaw[i], replay.pitch[i], focal);
+    return p && [w / 2 + p[0] * scale, h / 2 + p[1] * scale];
+  };
+  ctx.clearRect(0, 0, w, h);
+  if (showDetections) {
+    ctx.strokeStyle = col('var(--accent)');
+    ctx.lineWidth = 2;
+    for (const tg of replay.targets[i]) {
+      const p = P(tg.rx, tg.ry);
+      if (!p) continue;
+      ctx.beginPath();
+      if (tg.outline) {
+        // The target's real outline (degrees around its centre → pixels).
+        const px = (d: number) => focal * Math.tan((d * Math.PI) / 180) * scale;
+        tg.outline.forEach(([x, y], k) => (k ? ctx.lineTo(p[0] + px(x), p[1] + px(y)) : ctx.moveTo(p[0] + px(x), p[1] + px(y))));
+        ctx.closePath();
+      } else {
+        ctx.arc(p[0], p[1], Math.max(3, focal * Math.tan((tg.r * Math.PI) / 180) * scale), 0, Math.PI * 2);
+      }
+      ctx.stroke();
+    }
+  }
+  // Trail where the crosshair was, as seen from the current view; outlined to show on any background.
+  const [a, b] = trailRange(replay, time, trailMs);
+  ctx.lineCap = 'round';
+  for (const pass of [0, 1]) {
+    for (let k = Math.max(1, a); k <= b; k++) {
+      const p0 = A(k - 1);
+      const p1 = A(k);
+      if (!p0 || !p1) continue;
+      const age = 1 - (time - replay.t[k]) / trailMs;
+      ctx.globalAlpha = Math.max(0.2, Math.min(1, age));
+      ctx.lineWidth = pass === 0 ? 5 : 2.5;
+      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : speedColor(replay.speed[k], true);
+      ctx.beginPath();
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.lineTo(p1[0], p1[1]);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+  // Where Hone has the crosshair: the centre. It should sit on the game's crosshair.
+  for (const [lw, stroke] of [
+    [4, 'rgba(0,0,0,0.7)'],
+    [1.5, '#fff'],
+  ] as const) {
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = stroke;
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 8, h / 2);
+    ctx.lineTo(w / 2 + 8, h / 2);
+    ctx.moveTo(w / 2, h / 2 - 8);
+    ctx.lineTo(w / 2, h / 2 + 8);
+    ctx.stroke();
+  }
+  for (const { s, i: si, rt } of shotIdx) {
+    if (rt > time || time - rt > Math.max(trailMs, 1000)) continue;
+    const p = A(si);
+    if (!p) continue;
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], s.hit ? 5 : 6, 0, Math.PI * 2);
+    ctx.lineWidth = 2.5;
+    if (s.hit) {
+      ctx.fillStyle = col('var(--good)');
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = col(MISS_COLORS[s.kind ?? 'static']);
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+  }
+}
+
 
 const fmt = (ms: number) => {
   const s = Math.max(0, ms) / 1000;
@@ -30,6 +138,10 @@ export function Replay({
   shots,
   start,
   hfov,
+  focal,
+  screenW,
+  video,
+  onVideoOffset,
   time,
   onTime,
 }: {
@@ -38,12 +150,35 @@ export function Replay({
   /** Epoch ms of the first frame (shot times are epoch ms). */
   start: number;
   hfov: number;
+  /** Focal length (px) and width of the game area, to place the overlay on the video. */
+  focal: number;
+  screenW: number;
+  /**
+   * The recording's video, if there is one: playable URL, its first frame (epoch ms),
+   * and a manual correction (ms) added to that when the timing is slightly off.
+   */
+  video?: { src: string; start: number; offset: number } | null;
+  /** Save a new timing correction for the video. */
+  onVideoOffset?: (ms: number) => void;
   time: number;
   onTime: (ms: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>('world');
+  const [view, setView] = useState<View>(video ? 'video' : 'world');
+  const [showDetections, setShowDetections] = useState(false);
+  const [videoSize, setVideoSize] = useState<[number, number]>([16, 9]);
+  const [videoError, setVideoError] = useState(false);
+  // A video attached while the page is open (found in Steam's footage): show it.
+  const [videoFor, setVideoFor] = useState(video?.src ?? null);
+  if ((video?.src ?? null) !== videoFor) {
+    setVideoFor(video?.src ?? null);
+    setVideoError(false);
+    if (video) setView('video');
+  }
+  const videoEl = useRef<HTMLVideoElement>(null);
+  const isVideo = view === 'video' && !!video && !videoError;
+  const vStart = video ? video.start + video.offset : 0;
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(0.5);
   const [trailMs, setTrailMs] = useState(500);
@@ -68,9 +203,47 @@ export function Replay({
     return () => ro.disconnect();
   }, []);
 
-  // Playback.
+  // Playback of the video: the video drives the time.
   useEffect(() => {
-    if (!playing) return;
+    const v = videoEl.current;
+    if (!isVideo || !v || !video) return;
+    if (!playing) {
+      v.pause();
+      return;
+    }
+    v.playbackRate = speed;
+    let raf = 0;
+    let stopped = false;
+    const tick = () => {
+      if (stopped) return;
+      const ms = vStart + v.currentTime * 1000 - start;
+      if (v.ended || ms >= replay.duration) {
+        onTime(Math.min(ms, replay.duration));
+        setPlaying(false);
+        return;
+      }
+      onTime(Math.max(0, ms));
+      raf = requestAnimationFrame(tick);
+    };
+    v.play().then(tick, () => setPlaying(false));
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+      v.pause();
+    };
+  }, [isVideo, playing, speed, video, vStart, start, replay, onTime]);
+
+  // Scrubbing, stepping and jumping move the video while paused.
+  useEffect(() => {
+    const v = videoEl.current;
+    if (!isVideo || !v || !video || playing) return;
+    const target = Math.max(0, (start + time - vStart) / 1000);
+    if (Math.abs(v.currentTime - target) > 0.01) v.currentTime = target;
+  }, [time, isVideo, playing, video, vStart, start]);
+
+  // Playback of the reconstruction.
+  useEffect(() => {
+    if (!playing || isVideo) return;
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -86,9 +259,9 @@ export function Replay({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, replay, onTime]);
+  }, [playing, speed, replay, onTime, isVideo]);
 
-  const height = Math.round((width * 9) / 16);
+  const height = isVideo ? Math.round((width * videoSize[1]) / videoSize[0]) : Math.round((width * 9) / 16);
 
   // Draw.
   useEffect(() => {
@@ -105,6 +278,11 @@ export function Replay({
     const w = width;
     const h = height;
     const i = indexAt(replay, time);
+
+    if (isVideo) {
+      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections });
+      return;
+    }
 
     let cx: number;
     let cy: number;
@@ -146,7 +324,12 @@ export function Replay({
     if (view !== 'overview') {
       for (const tg of replay.targets[i]) {
         ctx.beginPath();
-        ctx.arc(X(tg.x), Y(tg.y), Math.max(2, tg.r * scale), 0, Math.PI * 2);
+        if (tg.outline) {
+          tg.outline.forEach(([x, y], k) => (k ? ctx.lineTo(X(tg.x + x), Y(tg.y + y)) : ctx.moveTo(X(tg.x + x), Y(tg.y + y))));
+          ctx.closePath();
+        } else {
+          ctx.arc(X(tg.x), Y(tg.y), Math.max(2, tg.r * scale), 0, Math.PI * 2);
+        }
         ctx.fillStyle = col('var(--ink-3)');
         ctx.globalAlpha = 0.35;
         ctx.fill();
@@ -204,7 +387,7 @@ export function Replay({
       ctx.lineTo(px, py + 7);
       ctx.stroke();
     }
-  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov]);
+  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, focal, screenW]);
 
   const step = useCallback(
     (dir: number) => {
@@ -246,7 +429,31 @@ export function Replay({
 
   return (
     <div ref={box} tabIndex={0} onKeyDown={onKey} className="outline-none" aria-label="Replay (Space play/pause, arrows step, Shift+arrows previous/next miss)">
-      <canvas ref={canvas} style={{ width, height }} className="block rounded-md" />
+      {isVideo && video ? (
+        <div className="relative overflow-hidden rounded-md bg-black" style={{ width, height }}>
+          <video
+            ref={videoEl}
+            src={video.src}
+            preload="auto"
+            muted
+            playsInline
+            className="absolute inset-0 size-full"
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              if (v.videoWidth && v.videoHeight) setVideoSize([v.videoWidth, v.videoHeight]);
+              v.currentTime = Math.max(0, (start + timeRef.current - vStart) / 1000);
+            }}
+            onError={() => {
+              setVideoError(true);
+              setView('world');
+            }}
+          />
+          <canvas ref={canvas} style={{ width, height }} className="pointer-events-none absolute inset-0" />
+        </div>
+      ) : (
+        <canvas ref={canvas} style={{ width, height }} className="block rounded-md" />
+      )}
+      {videoError && <p className="mt-1 text-xs text-bad">The video for this recording couldn't be played; showing the reconstruction.</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
           className={secondary}
@@ -273,7 +480,37 @@ export function Replay({
           {fmt(time)} / {fmt(replay.duration)}
         </span>
         <div className="ml-auto flex flex-wrap gap-2">
+          {isVideo && video && onVideoOffset && (
+            <span
+              className="flex items-center gap-1 text-sm text-ink-2"
+              title="If the trail and clicks don't line up with the video, shift the video a frame at a time."
+            >
+              Sync
+              <button className={secondary} onClick={() => onVideoOffset(video.offset - SYNC_STEP)} aria-label="Video earlier">
+                −
+              </button>
+              <span className="num w-14 text-center">
+                {video.offset > 0 ? '+' : ''}
+                {Math.round(video.offset)} ms
+              </span>
+              <button className={secondary} onClick={() => onVideoOffset(video.offset + SYNC_STEP)} aria-label="Video later">
+                +
+              </button>
+              {video.offset !== 0 && (
+                <button className="text-xs underline decoration-dotted" onClick={() => onVideoOffset(0)}>
+                  reset
+                </button>
+              )}
+            </span>
+          )}
+          {isVideo && (
+            <label className="flex items-center gap-1.5 text-sm text-ink-2">
+              <input type="checkbox" checked={showDetections} onChange={(e) => setShowDetections(e.target.checked)} />
+              Show detections
+            </label>
+          )}
           <select className={select} value={view} onChange={(e) => setView(e.target.value as View)} aria-label="View">
+            {video && !videoError && <option value="video">Video</option>}
             <option value="world">World view</option>
             <option value="crosshair">Crosshair view</option>
             <option value="overview">Whole path</option>

@@ -168,14 +168,24 @@ screen rather than the game's files.
   vertical error and reaction to direction changes. Errors are in degrees (from the FOV) and
   target radii; sensitivity comes from the run, the game's settings, or is estimated from how
   targets move with the mouse. Findings are written in plain language.
-- **Replay:** a reconstruction from the recorded numbers (no video): mouse movement integrated
-  into view angles with the targets placed in the same space, a fading mouse trail shaded by speed,
-  click markers by miss type, world/crosshair/whole-path views, 0.25–1× speed, frame stepping and
+- **Replay:** a reconstruction from the recorded numbers: mouse movement integrated into view
+  angles with the targets placed in the same space, a fading mouse trail shaded by speed, click
+  markers by miss type, world/crosshair/whole-path views, 0.25–1× speed, frame stepping and
   jumping between misses.
+- **Video (optional, from Steam):** Hone doesn't record video itself. With *Steam → Settings → Game
+  Recording → Record in background* on and the trainer launched through Steam, Hone copies the
+  part of Steam's footage that matches each recording right after it ends (Steam deletes old
+  footage). The replay then shows the real scenario with the trail, crosshair and click markers
+  drawn on top. Steam stores footage as fragmented-MP4 chunks (`gamerecordings/video/bg_*`); Hone
+  joins the video chunks covering the recording (±1 s) into one MP4 in its app data folder
+  (`aim-video/`), with timestamps moved to start at 0. Wall-clock timing comes from the chunks'
+  file times (median over chunks); a *Sync* control shifts the video a frame at a time if it is
+  off. The recording folder is found through the Steam install (it can be moved in Steam's
+  settings; pick it in Hone if it isn't found). Steam's own files are never changed.
 - **Storage:** screen frames are analysed in memory and discarded. Recordings (target positions,
   mouse movement, clicks; about 150–400 KB per minute) and their summaries are kept in the app's
-  local database. Replays are removed after 30 days by default (7/30/90 days or forever); findings
-  stay. Nothing is uploaded; the optional coach receives only summary numbers.
+  local database. Replays and their video copies are removed after 30 days by default (7/30/90
+  days or forever); findings stay. Nothing is uploaded; the optional coach receives only summary numbers.
 - "Save debug frames" writes a few captured crops with the detections to the app data folder, for
   checking detection on a new game.
 
@@ -200,7 +210,7 @@ screen rather than the game's files.
 | `src/components/` | Scenario list, scenario detail with charts, sessions |
 | `src-tauri/src/steam.rs` | Steam library / stats folder detection |
 | `src-tauri/src/stats.rs` | Listing, reading and watching stats files |
-| `src-tauri/src/aim/` | Aim capture: colour detection and tracking, frame buffer, Windows focus/capture/raw input |
+| `src-tauri/src/aim/` | Aim capture: colour detection and tracking, frame buffer, Windows focus/capture/raw input, Steam Game Recording clips |
 | `src/lib/aim/` | Recordings: splitting, units, miss/flick/tracking analysis, replay, storage, capture service |
 | `src/components/aim/` | Aim page, recording page with replay, settings, header status |
 

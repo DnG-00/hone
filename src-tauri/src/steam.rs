@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 const STATS_SUBDIR: [&str; 5] = ["steamapps", "common", "FPSAimTrainer", "FPSAimTrainer", "stats"];
 
 /// Candidate Steam install folders, most likely first.
-fn steam_roots() -> Vec<PathBuf> {
+pub fn steam_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
 
     #[cfg(windows)]

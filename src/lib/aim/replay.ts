@@ -4,6 +4,7 @@
 // targets moving around a fixed crosshair ("crosshair").
 import type { Shot } from './analysis';
 import { pxToDeg, type AimUnits } from './geometry';
+import { outline } from './shape';
 import type { AimFrame } from './types';
 
 export interface ReplayTarget {
@@ -16,6 +17,8 @@ export interface ReplayTarget {
   /** Relative to the crosshair (degrees). */
   rx: number;
   ry: number;
+  /** Outline points relative to the centre (degrees), when the detector measured one. */
+  outline?: [number, number][];
 }
 
 export interface Replay {
@@ -64,7 +67,16 @@ export function buildReplay(frames: readonly AimFrame[], u: AimUnits): Replay {
         const ry = pxToDeg(tg.y, u.focal);
         const r = pxToDeg(tg.r, u.focal);
         grow(ya + rx, pa + ry, r);
-        return { id: tg.id, x: ya + rx, y: pa + ry, r, rx, ry };
+        const pts = outline(tg);
+        return {
+          id: tg.id,
+          x: ya + rx,
+          y: pa + ry,
+          r,
+          rx,
+          ry,
+          ...(pts.length ? { outline: pts.map(([x, y]): [number, number] => [pxToDeg(x, u.focal), pxToDeg(y, u.focal)]) } : {}),
+        };
       }),
     );
   });
@@ -128,4 +140,39 @@ export function smoothCamera(r: Replay, halfMs: number): { x: Float64Array; y: F
     y[i] = (sy[b + 1] - sy[a]) / c;
   }
   return { x, y };
+}
+
+/**
+ * Screen offset (px from the centre) of the direction the crosshair pointed at
+ * (`yaw`, `pitch`) as seen from the camera now (`yaw0`, `pitch0`): a real 3D
+ * perspective projection, so turning while looking up or down bends the path
+ * like the game does. Angles in degrees; pitch positive = down (screen y down).
+ * The pitch at the start of a recording is unknown and taken as level.
+ * `null` when the point is behind the camera.
+ */
+export function projectAim(yaw: number, pitch: number, yaw0: number, pitch0: number, focal: number): [number, number] | null {
+  const r = Math.PI / 180;
+  const clamp = (p: number) => Math.max(-89, Math.min(89, p)) * r;
+  const [ps, th] = [yaw * r, clamp(pitch)];
+  const [ps0, th0] = [yaw0 * r, clamp(pitch0)];
+  // Direction in the world: x right, y down, z forward.
+  const dx = Math.cos(th) * Math.sin(ps);
+  const dy = Math.sin(th);
+  const dz = Math.cos(th) * Math.cos(ps);
+  // Into the camera: undo its yaw, then its pitch.
+  const x1 = dx * Math.cos(ps0) - dz * Math.sin(ps0);
+  const z1 = dx * Math.sin(ps0) + dz * Math.cos(ps0);
+  const y2 = dy * Math.cos(th0) - z1 * Math.sin(th0);
+  const z2 = dy * Math.sin(th0) + z1 * Math.cos(th0);
+  if (z2 < 0.05) return null;
+  return [(focal * x1) / z2, (focal * y2) / z2];
+}
+
+/**
+ * Screen offset (px from the centre) of a point `dYaw`/`dPitch` degrees away
+ * from where the crosshair points now. Used to draw past aim points on video.
+ */
+export function projectDelta(dYaw: number, dPitch: number, focal: number): [number, number] {
+  const r = Math.PI / 180;
+  return [focal * Math.tan(dYaw * r), focal * Math.tan(dPitch * r)];
 }

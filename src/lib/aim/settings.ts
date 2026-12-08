@@ -7,7 +7,13 @@ export interface ColorRange {
   h_max: number;
   s_min: number;
   v_min: number;
+  /** Most saturation allowed (low = white/grey targets); 1 when missing. */
+  s_max?: number;
 }
+
+/** Bright white targets (e.g. KovaaK's Tile Frenzy); same as the Rust side. */
+export const WHITE: ColorRange = { h_min: 0, h_max: 360, s_min: 0, v_min: 0.85, s_max: 0.2 };
+export const isWhite = (c: ColorRange) => (c.s_max ?? 1) < 0.5;
 
 export interface AimGame {
   /** Process name, e.g. "FPSAimTrainer-Win64-Shipping.exe". */
@@ -30,6 +36,10 @@ export interface AimSettings {
   crop: number;
   /** Days to keep replays (0 = forever); summaries are kept regardless. */
   retentionDays: number;
+  /** Copy Steam's background game recording of each recording (desktop app). */
+  steamVideo: boolean;
+  /** Steam's game recording folder; empty = find it automatically. */
+  steamFolder: string;
 }
 
 export const KOVAAKS_EXE = 'FPSAimTrainer-Win64-Shipping.exe';
@@ -46,6 +56,8 @@ export const DEFAULT_SETTINGS: AimSettings = {
   rateHz: 60,
   crop: 0.5,
   retentionDays: 30,
+  steamVideo: false,
+  steamFolder: '',
 };
 
 const KEY = 'aimSettings';

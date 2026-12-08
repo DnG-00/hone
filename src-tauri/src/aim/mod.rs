@@ -6,6 +6,8 @@
 
 pub mod detect;
 pub mod recorder;
+pub mod steam;
+pub mod videofmt;
 #[cfg(windows)]
 mod win;
 
@@ -27,7 +29,7 @@ pub struct GameConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AimConfig {
     pub enabled: bool,
     pub games: Vec<GameConfig>,
@@ -41,6 +43,19 @@ impl Default for AimConfig {
     fn default() -> Self {
         Self { enabled: false, games: Vec::new(), rate_hz: 60, crop: 0.5 }
     }
+}
+
+/// A finished recording video.
+#[derive(Clone, Debug, Serialize)]
+pub struct VideoFile {
+    /// File name inside the video folder.
+    pub name: String,
+    /// Full path, for playback.
+    pub path: String,
+    /// First and last frame, epoch ms.
+    pub start: f64,
+    pub end: f64,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -168,6 +183,112 @@ pub fn aim_save_debug(app: AppHandle, aim: State<Aim>, count: u32) -> Result<Str
     Ok(dir.to_string_lossy().into_owned())
 }
 
+fn video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("aim-video");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Finished recording videos, oldest first.
+#[tauri::command]
+pub fn aim_videos(app: AppHandle) -> Result<Vec<VideoFile>, String> {
+    let dir = video_dir(&app)?;
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some((start, end)) = videofmt::parse_video_name(&name) {
+            out.push(VideoFile {
+                path: e.path().to_string_lossy().into_owned(),
+                name,
+                start: start as f64,
+                end: end as f64,
+                bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    Ok(out)
+}
+
+/// Delete one finished video by file name (only names Hone writes are accepted).
+#[tauri::command]
+pub fn aim_delete_video(app: AppHandle, name: String) -> Result<(), String> {
+    if videofmt::parse_video_name(&name).is_none() {
+        return Err("not a recording video".into());
+    }
+    match std::fs::remove_file(video_dir(&app)?.join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Delete all finished videos.
+#[tauri::command]
+pub fn aim_delete_all_videos(app: AppHandle) -> Result<(), String> {
+    for v in aim_videos(app.clone())? {
+        let _ = std::fs::remove_file(&v.path);
+    }
+    Ok(())
+}
+
+fn steam_roots(folder: Option<String>) -> Vec<std::path::PathBuf> {
+    match folder.filter(|f| !f.trim().is_empty()) {
+        Some(f) => steam::resolve_root(std::path::Path::new(f.trim())).into_iter().collect(),
+        None => steam::find_roots(),
+    }
+}
+
+/// Steam Game Recording folders: `folder` if given (the user picked it), else found.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamInfo {
+    pub roots: Vec<String>,
+    /// When Steam last wrote footage, epoch ms.
+    pub newest: Option<f64>,
+}
+
+#[tauri::command]
+pub async fn aim_steam_info(folder: Option<String>) -> SteamInfo {
+    let roots = steam_roots(folder);
+    SteamInfo { newest: steam::newest_write(&roots), roots: roots.iter().map(|r| r.to_string_lossy().into_owned()).collect() }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamClip {
+    /// "ready" | "pending" (Steam is still writing it) | "none"
+    pub status: String,
+    pub video: Option<VideoFile>,
+    /// Why there is no video (status "none").
+    pub reason: Option<String>,
+    /// Footage Steam has, epoch ms ranges (status "none").
+    pub spans: Vec<(f64, f64)>,
+}
+
+/// Copy Steam's footage of `start`..`end` (epoch ms) into Hone's video folder.
+#[tauri::command]
+pub async fn aim_steam_clip(app: AppHandle, folder: Option<String>, start: f64, end: f64) -> Result<SteamClip, String> {
+    let roots = steam_roots(folder);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
+    Ok(match steam::make_clip(&roots, start, end, &video_dir(&app)?, now)? {
+        steam::Clip::Ready { path, start, end, bytes } => SteamClip {
+            status: "ready".into(),
+            video: Some(VideoFile {
+                name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                path: path.to_string_lossy().into_owned(),
+                start,
+                end,
+                bytes,
+            }),
+            reason: None,
+            spans: Vec::new(),
+        },
+        steam::Clip::Pending => SteamClip { status: "pending".into(), video: None, reason: None, spans: Vec::new() },
+        steam::Clip::None(w) => SteamClip { status: "none".into(), video: None, reason: Some(w.reason), spans: w.spans },
+    })
+}
+
 /// Write a BGRA crop as a 32-bit BMP (no image crate needed).
 pub fn write_bmp(path: &std::path::Path, img: &detect::Image) -> std::io::Result<()> {
     let (w, h) = (img.width as u32, img.height as u32);
@@ -210,5 +331,8 @@ mod tests {
         let json = r#"{"enabled":true,"games":[{"exe":"a.exe","color":null}],"rateHz":60,"crop":0.5}"#;
         let c: AimConfig = serde_json::from_str(json).unwrap();
         assert!(c.enabled && c.games[0].exe == "a.exe" && c.rate_hz == 60);
+        // Missing fields take their defaults.
+        let d: AimConfig = serde_json::from_str("{}").unwrap();
+        assert!(d.rate_hz == 60 && !d.enabled);
     }
 }

@@ -1,13 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { analyse, findings, MISS_COLORS, MISS_LABELS, nearest, type AimSummary } from '../../lib/aim/analysis';
 import { aimUnits, pxToDeg } from '../../lib/aim/geometry';
 import { buildReplay } from '../../lib/aim/replay';
 import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../lib/aim/settings';
-import { reanalyse, type AimRecording } from '../../lib/aim/store';
+import { deleteRecording, findSteamVideo, reanalyse, type AimRecording } from '../../lib/aim/store';
+import { videoSrc, type SteamClip } from '../../lib/aim/videos';
+import { isDesktop } from '../../lib/desktop';
 import { decodeTrace } from '../../lib/aim/types';
 import { db } from '../../lib/db';
+import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
 import { btn, primary, secondary } from '../ImportBar';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
@@ -20,6 +23,7 @@ const deg = (v: number | null | undefined, d = 2) => (v === null || v === undefi
 
 export function AimRecordingPage({ id }: { id: string }) {
   const rec = useLiveQuery(() => db.aimRecordings.get(id), [id]);
+  const run = useLiveQuery(async () => (rec?.runId ? ((await db.runs.get(rec.runId)) ?? null) : null), [rec?.runId]);
   const labels = useLiveQuery(async () => {
     const all = await db.aimRecordings.toArray();
     return [...new Set(all.map((r) => r.label).filter((l): l is string => !!l))].sort();
@@ -37,7 +41,7 @@ export function AimRecordingPage({ id }: { id: string }) {
     const { frames, clicks } = decodeTrace(rec.trace);
     if (frames.length < 2) return null;
     const units = aimUnits(frames, rec);
-    const analysis = analyse(frames, clicks, units);
+    const analysis = analyse(frames, clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
     const replay = buildReplay(frames, units);
     const start = frames[0].t;
     // Angle to the nearest target over time, ~600 points.
@@ -49,7 +53,7 @@ export function AimRecordingPage({ id }: { id: string }) {
         return { s: (f.t - start) / 1000, err: tg ? pxToDeg(Math.hypot(tg.x, tg.y), units.focal) : null };
       });
     return { units, analysis, replay, start, error };
-  }, [rec]);
+  }, [rec, run]);
 
   if (rec === undefined) return null;
   if (!rec) {
@@ -86,7 +90,7 @@ export function AimRecordingPage({ id }: { id: string }) {
             className={`${btn} ml-auto text-ink-3 hover:text-bad`}
             onClick={async () => {
               if (!confirm('Delete this recording?')) return;
-              await db.aimRecordings.delete(rec.id);
+              await deleteRecording(rec);
               location.hash = href({ page: 'aim' });
             }}
           >
@@ -104,6 +108,7 @@ export function AimRecordingPage({ id }: { id: string }) {
       )}
 
       <Tiles s={summary} />
+      {run && summary.shots > 0 && <HitCheck s={summary} run={run} />}
 
       {data ? (
         <div className="rounded-lg border border-line bg-surface p-4">
@@ -112,9 +117,14 @@ export function AimRecordingPage({ id }: { id: string }) {
             shots={data.analysis.shots}
             start={data.start}
             hfov={data.units.hfov}
+            focal={data.units.focal}
+            screenW={data.units.screenW}
+            video={rec.video ? { src: videoSrc(rec.video.path), start: rec.video.start, offset: rec.video.offset ?? 0 } : null}
+            onVideoOffset={(offset) => rec.video && db.aimRecordings.update(rec.id, { video: { ...rec.video, offset } })}
             time={time}
             onTime={onTime}
           />
+          {!rec.video && isDesktop && settings && <NoVideo rec={rec} settings={settings} />}
         </div>
       ) : (
         <div className="rounded-lg border border-line bg-surface p-4 text-sm text-ink-3">
@@ -320,5 +330,108 @@ function LabelEditor({ id, value, title, suggestions }: { id: string; value: str
         Cancel
       </button>
     </form>
+  );
+}
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+
+/** Why a recording has no video, and a way to look for Steam's footage again. */
+function NoVideo({ rec, settings }: { rec: AimRecording; settings: AimSettings }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<SteamClip | { status: 'error'; reason: string } | null>(null);
+  const look = useCallback(async () => {
+    setBusy(true);
+    try {
+      const r = await findSteamVideo(rec, settings.steamFolder);
+      setResult(r);
+      return r;
+    } catch (e) {
+      setResult({ status: 'error', reason: String(e) });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [rec, settings.steamFolder]);
+
+  // Look by itself once when the page opens (and again while Steam is still
+  // writing the footage); the replay switches to the video when it is found.
+  const looked = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!settings.steamVideo || looked.current === rec.id) return;
+    looked.current = rec.id;
+    const attempt = async (left: number) => {
+      const r = await look();
+      if (r?.status === 'pending' && left > 0)
+        setTimeout(() => {
+          if (mounted.current) attempt(left - 1);
+        }, 5000);
+    };
+    attempt(12);
+  }, [rec.id, settings.steamVideo, look]);
+  return (
+    <div className="mt-3 space-y-1 border-t border-line pt-3 text-sm text-ink-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>
+          {settings.steamVideo
+            ? busy
+              ? 'Looking for Steam’s footage of this recording…'
+              : 'No video for this recording.'
+            : 'No video: using Steam’s game recording as replay video is off (Aim settings → Video).'}
+        </span>
+        <button className={secondary} onClick={look} disabled={busy}>
+          {busy ? 'Looking…' : 'Look for Steam video'}
+        </button>
+      </div>
+      {result?.status === 'pending' && <p className="text-xs text-ink-3">Steam is still writing that footage; try again in a few seconds.</p>}
+      {(result?.status === 'none' || result?.status === 'error') && (
+        <div className="text-xs text-warn">
+          <p className="break-words">{result.reason}</p>
+          {'spans' in result && result.spans && result.spans.length > 0 && (
+            <p className="text-ink-3">
+              This recording: {clock(rec.startedAt.getTime())}–{clock(rec.endedAt.getTime())}. Steam has footage from{' '}
+              {result.spans.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ')}.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Hone's hit count next to the game's own, to show how well detection works. */
+function HitCheck({ s, run }: { s: AimSummary; run: Run }) {
+  const shots = run.hits + run.misses;
+  if (!shots) return null;
+  const pct = (a: number, b: number) => `${Math.round((a / b) * 100)}%`;
+  const diff = Math.abs(s.hits / s.shots - run.hits / shots);
+  if (s.calibrated)
+    return (
+      <p className="text-xs text-ink-3">
+        KovaaK&apos;s counted {run.hits} hits of {shots} shots ({pct(run.hits, shots)}). Hone saw {s.shots} clicks and
+        counts the {s.hits} closest to their target as the hits, so hits match the game; the rest are misses, typed by
+        how you moved.
+      </p>
+    );
+  return (
+    <p className="text-xs text-ink-3">
+      KovaaK&apos;s counted {run.hits} hits of {shots} shots ({pct(run.hits, shots)}); Hone counted {s.hits} of {s.shots} clicks (
+      {pct(s.hits, s.shots)}).{' '}
+      {diff > 0.1 ? (
+        <span className="text-warn">
+          That&apos;s quite different: target detection may be off for this scenario (check “Show detections” in the replay,
+          or set the target colour in Aim settings).
+        </span>
+      ) : (
+        'Close enough: detection looks right.'
+      )}{' '}
+      {s.shots < shots * 0.8 && 'Hone saw fewer clicks: only clicks with a target in the captured centre area count.'}
+    </p>
   );
 }

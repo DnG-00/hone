@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Run } from '../types';
 import { analyse, analyseShots, analyseTracking, findings } from './analysis';
 import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type AimUnits } from './geometry';
-import { buildReplay, indexAt, trailRange } from './replay';
+import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
+import { orphanVideos, type VideoFile } from './videoMatch';
 import { linkRun, runWindow, splitRecordings } from './segment';
+import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
 
 // ---- a tiny simulator: world-fixed targets seen through a moving crosshair ----
@@ -152,6 +154,85 @@ describe('shots and miss types', () => {
     ]);
     expect(analyseShots(frames, click(330), UNITS)[0].kind).toBe('off-axis');
   });
+
+  /** Crosshair stops at `stop`° (target at 10°, radius 0.5°), clicks at 400 ms; targets given. */
+  const killShot = (stop: number, targets: SimTarget[]) =>
+    analyseShots(simulate(700, (t) => [ease(0, stop, 100, 300)(t), 0], targets), click(400), UNITS)[0];
+
+  it('a click just off a target that is then killed is a hit', () => {
+    // 1.2 radii off (a square target's corner), target gone right after the click.
+    const s = killShot(10.6, [{ id: 1, pos: () => [10, 0], r: 0.5, from: 0, to: 410 }]);
+    expect(s.hit).toBe(true);
+  });
+
+  it('a target that disappears is not a kill when the click was clearly off', () => {
+    expect(killShot(10.8, [{ id: 1, pos: () => [10, 0], r: 0.5, from: 0, to: 410 }]).hit).toBe(false);
+  });
+
+  it('moves the target by the mouse movement between the frame and the click', () => {
+    // Frame at 0 ms: target 1.5 radii right. By the next frame (16 ms) the flick has
+    // brought it to the centre; the click is halfway, at 0.75 radii.
+    const counts = Math.round((Math.atan(30 / F) * 180) / Math.PI / DPC);
+    const frames: AimFrame[] = [
+      { t: T0, dx: 0, dy: 0, targets: [{ id: 1, x: 30, y: 0, r: 20 }] },
+      { t: T0 + 16, dx: counts, dy: 0, targets: [{ id: 1, x: 0, y: 0, r: 20 }] },
+      { t: T0 + 32, dx: 0, dy: 0, targets: [{ id: 1, x: 0, y: 0, r: 20 }] },
+    ];
+    const s = analyseShots(frames, click(8), UNITS)[0];
+    expect(s.hit).toBe(true);
+    expect(s.errRadii).toBeCloseTo(0.75, 1);
+  });
+
+  it('calibrates hits to the game\'s own count', () => {
+    // Three clicks at 0.2, 0.9 and 1.05 radii: all inside Hone's tolerance.
+    const frames: AimFrame[] = [];
+    for (let t = 0; t < 900; t += 10) {
+      const x = t < 300 ? 4 : t < 600 ? 18 : 21;
+      frames.push({ t: T0 + t, dx: 0, dy: 0, targets: [{ id: Math.floor(t / 300) + 1, x, y: 0, r: 20 }] });
+    }
+    const clicks = [...click(100), ...click(400), ...click(700)];
+    expect(analyseShots(frames, clicks, UNITS).map((s) => s.hit)).toEqual([true, true, true]);
+    // The game says 2 of 3 hit: the furthest becomes a miss, with a miss type.
+    const cal = analyseShots(frames, clicks, UNITS, { hits: 2, shots: 3 });
+    expect(cal.map((s) => s.hit)).toEqual([true, true, false]);
+    expect(cal[2].kind).not.toBeNull();
+    // Too few shots seen to compare: left alone.
+    expect(analyseShots(frames, clicks, UNITS, { hits: 2, shots: 10 }).map((s) => s.hit)).toEqual([true, true, true]);
+  });
+
+  it('uses the target outline when there is one', () => {
+    // A tall pill, 10 px wide and 40 px high, centred on the crosshair's right.
+    const pill = (k: number) => {
+      const a = ((k + 0.5) * Math.PI * 2) / 16;
+      return Math.min(5 / Math.max(1e-9, Math.abs(Math.cos(a))), 20 / Math.max(1e-9, Math.abs(Math.sin(a))));
+    };
+    const shape = Array.from({ length: 16 }, (_, k) => pill(k));
+    const r = Math.sqrt((10 * 40) / Math.PI); // ~11 px: a circle with its area
+    const shotAt = (x: number, y: number, withShape: boolean) => {
+      const tg = { id: 1, x, y, r, ...(withShape ? { shape } : {}) };
+      const frames: AimFrame[] = [0, 10, 20, 30].map((t) => ({ t: T0 + t, dx: 0, dy: 0, targets: [tg] }));
+      return analyseShots(frames, click(10), UNITS)[0];
+    };
+    // 8 px beside a 5 px half-width: a miss, though inside the equal-area circle.
+    expect(shotAt(-8, 0, false).hit).toBe(true);
+    expect(shotAt(-8, 0, true).hit).toBe(false);
+    // 15 px above the centre, inside the pill's length: a hit, though outside the circle.
+    expect(shotAt(0, 15, false).hit).toBe(false);
+    expect(shotAt(0, 15, true).hit).toBe(true);
+    // The edge towards the crosshair follows the shape.
+    expect(edge({ id: 1, x: 0, y: 0, r, shape }, 1, 0)).toBeLessThan(6);
+    expect(edge({ id: 1, x: 0, y: 0, r, shape }, 0, -1)).toBeGreaterThan(19);
+    expect(edge({ id: 1, x: 0, y: 0, r }, 1, 0)).toBe(r);
+  });
+
+  it('a target the detector loses for a frame was not killed', () => {
+    // Gone for one frame, then seen again in the same place under a new id.
+    const s = killShot(10.6, [
+      { id: 1, pos: () => [10, 0], r: 0.5, from: 0, to: 405 },
+      { id: 2, pos: () => [10, 0], r: 0.5, from: 415, to: 1e9 },
+    ]);
+    expect(s.hit).toBe(false);
+  });
 });
 
 describe('analyse', () => {
@@ -267,6 +348,18 @@ describe('trace and replay', () => {
     expect(back.frames[10].targets[0].x).toBeCloseTo(frames[10].targets[0].x, 3);
     expect(back.frames[10].t).toBeCloseTo(frames[10].t, 0);
     expect(back.clicks).toEqual(clicks);
+    // No outlines measured: none come back.
+    expect(back.frames[10].targets[0].shape).toBeUndefined();
+  });
+
+  it('keeps target outlines in the trace', () => {
+    const shape = Array.from({ length: 16 }, (_, k) => 10 + k);
+    const frames: AimFrame[] = [{ t: T0, dx: 0, dy: 0, targets: [{ id: 1, x: 5, y: 6, r: 12, shape }] }];
+    const back = decodeTrace(encodeTrace(frames, [])).frames[0].targets[0];
+    back.shape!.forEach((d, k) => expect(d).toBeCloseTo(shape[k], 0));
+    // Older traces without outlines still decode.
+    const old = { ...encodeTrace(frames, []), shapes: undefined };
+    expect(decodeTrace(old).frames[0].targets[0].shape).toBeUndefined();
   });
 
   it('keeps a still target fixed in world angles while the view moves', () => {
@@ -284,5 +377,39 @@ describe('trace and replay', () => {
     expect(r.t[b]).toBeLessThanOrEqual(500);
     expect(r.t[a]).toBeLessThanOrEqual(300);
     expect(indexAt(r, -5)).toBe(0);
+  });
+});
+
+describe('videos', () => {
+  const v = (start: number, end: number): VideoFile => ({ name: `${start}-${end}.mp4`, path: `/v/${start}-${end}.mp4`, start, end, bytes: 1 });
+
+  it('finds unused videos after a grace period', () => {
+    const videos = [v(0, 1000), v(5000, 9000), v(100_000, 110_000)];
+    expect(orphanVideos(videos, new Set(['5000-9000.mp4']), 150_000).map((x) => x.start)).toEqual([0]);
+  });
+
+  it('projects past aim points onto the screen', () => {
+    const [x, y] = projectDelta(HFOV / 2, 0, F);
+    expect(x).toBeCloseTo(W / 2, 6);
+    expect(y).toBe(0);
+    expect(projectDelta(-2, 1, F)[0]).toBeLessThan(0);
+  });
+
+  it('projects past aim directions in 3D', () => {
+    // Looking level, a yaw-only difference is the flat projection.
+    const [x, y] = projectAim(HFOV / 2, 0, 0, 0, F)!;
+    expect(x).toBeCloseTo(W / 2, 6);
+    expect(y).toBeCloseTo(0, 6);
+    // Same direction: the centre, whatever the angles.
+    const c = projectAim(30, -40, 30, -40, F)!;
+    expect(Math.hypot(c[0], c[1])).toBeLessThan(1e-9);
+    // Looking up 60°, a 10° turn at the same pitch moves less sideways than when level
+    // (horizontal circles shrink towards the pole) and curves upwards on screen.
+    const up = projectAim(10, -60, 0, -60, F)!;
+    const level = projectAim(10, 0, 0, 0, F)!;
+    expect(up[0]).toBeLessThan(level[0] * 0.6);
+    expect(up[1]).toBeLessThan(0); // up = negative y
+    // Behind the camera: not drawn.
+    expect(projectAim(180, 0, 0, 0, F)).toBeNull();
   });
 });

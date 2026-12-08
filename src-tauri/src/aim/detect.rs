@@ -12,11 +12,21 @@ pub struct ColorRange {
     pub h_max: f32,
     pub s_min: f32,
     pub v_min: f32,
+    /// Most saturation allowed: low for white/grey targets (any hue). 1 by default.
+    #[serde(default = "one")]
+    pub s_max: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 impl ColorRange {
+    /// Bright white targets (e.g. KovaaK's Tile Frenzy): any hue, almost no colour.
+    pub const WHITE: ColorRange = ColorRange { h_min: 0.0, h_max: 360.0, s_min: 0.0, v_min: 0.85, s_max: 0.2 };
+
     pub fn contains(&self, h: f32, s: f32, v: f32) -> bool {
-        if s < self.s_min || v < self.v_min {
+        if s < self.s_min || s > self.s_max || v < self.v_min {
             return false;
         }
         if self.h_min <= self.h_max {
@@ -86,6 +96,9 @@ pub struct Blob {
     pub cy: f32,
     /// Radius of a circle with the same area.
     pub r: f32,
+    /// Outline: distance from the centre to the edge in SHAPE_DIRS directions
+    /// (direction k at (k + 0.5)·360/SHAPE_DIRS degrees from +x, towards +y).
+    pub shape: [f32; SHAPE_DIRS],
     pub pixels: usize,
     /// Share of the bounding box covered (a circle covers ~0.785).
     pub fill: f32,
@@ -97,16 +110,19 @@ pub fn blobs(mask: &[bool], w: usize, h: usize, min_pixels: usize, max_pixels: u
     let mut seen = vec![false; mask.len()];
     let mut out = Vec::new();
     let mut stack = Vec::new();
+    let mut pixels: Vec<usize> = Vec::new();
     for start in 0..mask.len() {
         if !mask[start] || seen[start] {
             continue;
         }
         seen[start] = true;
         stack.push(start);
+        pixels.clear();
         let (mut n, mut sx, mut sy) = (0usize, 0f64, 0f64);
         let (mut x0, mut x1, mut y0, mut y1) = (usize::MAX, 0, usize::MAX, 0);
         while let Some(i) = stack.pop() {
             let (x, y) = (i % w, i / w);
+            pixels.push(i);
             n += 1;
             sx += x as f64;
             sy += y as f64;
@@ -134,18 +150,49 @@ pub fn blobs(mask: &[bool], w: usize, h: usize, min_pixels: usize, max_pixels: u
         let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
         let fill = n as f32 / (bw * bh);
         let aspect = bw.min(bh) / bw.max(bh);
-        // Targets are roughly round: reject lines, text and sparse noise.
-        if fill < 0.45 || aspect < 0.4 {
+        // Targets are compact (circles, squares, pills, bodies): reject thin lines,
+        // text and sparse noise.
+        if fill < 0.4 || aspect < 0.2 {
             continue;
         }
+        let (cx, cy) = ((sx / n as f64) as f32, (sy / n as f64) as f32);
         out.push(Blob {
-            cx: (sx / n as f64) as f32,
-            cy: (sy / n as f64) as f32,
+            cx,
+            cy,
+            shape: outline(&pixels, w, cx, cy),
             r: (n as f32 / std::f32::consts::PI).sqrt(),
             pixels: n,
             fill,
             aspect,
         });
+    }
+    out
+}
+
+/// Directions in a target's outline.
+pub const SHAPE_DIRS: usize = 16;
+
+/// Distance from (cx, cy) to the far edge of the pixels in each direction sector
+/// (pixel centres + half a pixel). Sectors no pixel falls in (thin parts) take the
+/// mean of their neighbours.
+fn outline(pixels: &[usize], w: usize, cx: f32, cy: f32) -> [f32; SHAPE_DIRS] {
+    let mut out = [0f32; SHAPE_DIRS];
+    let mut hit = [false; SHAPE_DIRS];
+    let sector = std::f32::consts::TAU / SHAPE_DIRS as f32;
+    for &i in pixels {
+        let (dx, dy) = ((i % w) as f32 - cx, (i / w) as f32 - cy);
+        let k = ((dy.atan2(dx).rem_euclid(std::f32::consts::TAU) / sector) as usize).min(SHAPE_DIRS - 1);
+        let d = (dx * dx + dy * dy).sqrt() + 0.5;
+        if d > out[k] {
+            out[k] = d;
+        }
+        hit[k] = true;
+    }
+    let filled = out;
+    for k in 0..SHAPE_DIRS {
+        if !hit[k] {
+            out[k] = ((filled[(k + SHAPE_DIRS - 1) % SHAPE_DIRS] + filled[(k + 1) % SHAPE_DIRS]) / 2.0).max(0.5);
+        }
     }
     out
 }
@@ -158,6 +205,9 @@ pub struct Target {
     pub x: f32,
     pub y: f32,
     pub r: f32,
+    /// Outline in pixels (see `Blob::shape`); all zero when unknown.
+    #[serde(default)]
+    pub shape: [f32; SHAPE_DIRS],
 }
 
 /// Gives targets stable ids across frames by nearest-centroid matching.
@@ -221,11 +271,15 @@ pub fn dominant_hue(img: &Image, step: usize) -> Option<ColorRange> {
     let mut bins = [0usize; 24];
     let step = step.max(1);
     let mut total = 0usize;
+    let mut white = 0usize;
     for y in (0..img.height).step_by(step) {
         for x in (0..img.width).step_by(step) {
             let (b, g, r) = img.bgr(x, y);
             let (h, s, v) = rgb_to_hsv(r, g, b);
             total += 1;
+            if ColorRange::WHITE.contains(h, s, v) {
+                white += 1;
+            }
             if s >= S_MIN && v >= V_MIN {
                 bins[((h / 15.0) as usize).min(23)] += 1;
             }
@@ -233,7 +287,13 @@ pub fn dominant_hue(img: &Image, step: usize) -> Option<ColorRange> {
     }
     let (best, &count) = bins.iter().enumerate().max_by_key(|(_, c)| **c)?;
     // Need a meaningful amount of colour (a target), but not a coloured background.
-    if count < 12 || count * 2 > total {
+    let plausible = |n: usize| n >= 12 && n * 2 <= total;
+    // White targets: more bright white than any one colour (a coloured glow around
+    // white targets is less than the targets themselves).
+    if plausible(white) && white >= count {
+        return Some(ColorRange::WHITE);
+    }
+    if !plausible(count) {
         return None;
     }
     let centre = best as f32 * 15.0 + 7.5;
@@ -242,6 +302,7 @@ pub fn dominant_hue(img: &Image, step: usize) -> Option<ColorRange> {
         h_max: (centre + 20.0).rem_euclid(360.0),
         s_min: S_MIN,
         v_min: V_MIN,
+        s_max: 1.0,
     })
 }
 
@@ -254,7 +315,7 @@ pub fn detect_targets(img: &Image, range: &ColorRange, step: usize, crop_origin:
     let s = step.max(1) as f32;
     blobs(&m, w, h, 4, area / 4)
         .into_iter()
-        .map(|b| Target { id: 0, x: crop_origin.0 + b.cx * s, y: crop_origin.1 + b.cy * s, r: b.r * s })
+        .map(|b| Target { id: 0, x: crop_origin.0 + b.cx * s, y: crop_origin.1 + b.cy * s, r: b.r * s, shape: b.shape.map(|d| d * s) })
         .collect()
 }
 
@@ -283,7 +344,7 @@ mod tests {
         data
     }
 
-    const RED: ColorRange = ColorRange { h_min: 340.0, h_max: 20.0, s_min: 0.5, v_min: 0.3 };
+    const RED: ColorRange = ColorRange { h_min: 340.0, h_max: 20.0, s_min: 0.5, v_min: 0.3, s_max: 1.0 };
 
     #[test]
     fn hsv_conversion() {
@@ -337,7 +398,7 @@ mod tests {
     #[test]
     fn tracks_ids_across_frames() {
         let mut tr = Tracker::default();
-        let t = |x: f32, y: f32| Target { id: 0, x, y, r: 5.0 };
+        let t = |x: f32, y: f32| Target { id: 0, x, y, r: 5.0, shape: [5.0; SHAPE_DIRS] };
         let a = tr.update(&[t(0.0, 0.0), t(100.0, 0.0)], 20.0);
         assert_eq!((a[0].id, a[1].id), (1, 2));
         // Both move a little; order swapped in the input.
@@ -358,5 +419,59 @@ mod tests {
         // A plain grey frame has no target colour.
         let grey = image(50, 50, &[]);
         assert!(dominant_hue(&Image { data: &grey, width: 50, height: 50, stride: 200 }, 1).is_none());
+    }
+
+    #[test]
+    fn picks_and_finds_white_targets() {
+        // White tiles with a cyan glow on grey walls (KovaaK's Tile Frenzy).
+        let data = image(200, 100, &[(50.0, 50.0, 20.0, (120, 230, 240)), (50.0, 50.0, 15.0, (250, 250, 250)), (150.0, 40.0, 12.0, (245, 250, 250))]);
+        let img = Image { data: &data, width: 200, height: 100, stride: 800 };
+        let r = dominant_hue(&img, 1).unwrap();
+        assert_eq!(r, ColorRange::WHITE);
+        let t = detect_targets(&img, &r, 2, (-100.0, -50.0));
+        assert_eq!(t.len(), 2, "{t:?}");
+        assert!(t.iter().any(|t| (t.x + 50.0).abs() < 1.5 && t.y.abs() < 1.5 && (t.r - 15.0).abs() < 2.0), "{t:?}");
+        // Grey walls and coloured targets are not white.
+        assert!(!r.contains(0.0, 0.0, 0.25));
+        assert!(!r.contains(180.0, 0.6, 0.95));
+    }
+
+    /// A mask from a predicate over (x, y).
+    fn mask_of(w: usize, h: usize, f: impl Fn(f32, f32) -> bool) -> Vec<bool> {
+        (0..w * h).map(|i| f((i % w) as f32, (i / w) as f32)).collect()
+    }
+
+    #[test]
+    fn outlines_follow_the_shape() {
+        // A 21×21 square centred at (30, 30): ~10.5 to the sides, ~14.8 to the corners.
+        let m = mask_of(60, 60, |x, y| (x - 30.0).abs() <= 10.0 && (y - 30.0).abs() <= 10.0);
+        let b = &blobs(&m, 60, 60, 4, 3000)[0];
+        let side = b.shape[0]; // sector 0..22.5°
+        let corner = b.shape[1].max(b.shape[2]); // around 45°
+        assert!((10.5..11.6).contains(&side), "{:?}", b.shape);
+        assert!((14.0..15.2).contains(&corner), "{:?}", b.shape);
+
+        // A tall pill (10 wide, 40 high): accepted now, ~5 to the sides, ~20 up and down.
+        let m = mask_of(60, 60, |x, y| {
+            let dy = (y - 30.0).abs().max(15.0) - 15.0;
+            ((x - 30.0).powi(2) + dy.powi(2)).sqrt() <= 5.0
+        });
+        let pills = blobs(&m, 60, 60, 4, 3000);
+        assert_eq!(pills.len(), 1);
+        let p = &pills[0];
+        assert!(p.shape[0] < 6.5 && p.shape[15] < 6.5, "{:?}", p.shape); // right
+        assert!(p.shape[4] > 18.0 && p.shape[11] > 18.0 && p.shape[12] > 18.0, "{:?}", p.shape); // down, up
+
+        // A rough body: head on a taller torso.
+        let m = mask_of(60, 80, |x, y| {
+            ((x - 30.0).powi(2) + (y - 15.0).powi(2)).sqrt() <= 6.0 || ((x - 30.0).abs() <= 8.0 && (21.0..60.0).contains(&y))
+        });
+        assert_eq!(blobs(&m, 60, 80, 4, 4000).len(), 1);
+    }
+
+    #[test]
+    fn older_colour_settings_still_load() {
+        let r: ColorRange = serde_json::from_str(r#"{"h_min":0,"h_max":20,"s_min":0.5,"v_min":0.3}"#).unwrap();
+        assert_eq!(r.s_max, 1.0);
     }
 }

@@ -1,6 +1,9 @@
 // Data the desktop app's aim capture produces (see src-tauri/src/aim), and the
 // compact form recordings are stored in.
 
+/** Bytes per target outline in a stored trace (one per direction). */
+const SHAPE_BYTES = 16;
+
 /** A detected target, in screen pixels relative to the crosshair (+x right, +y down). */
 export interface AimTarget {
   /** Stable across frames while the target is tracked. */
@@ -8,6 +11,8 @@ export interface AimTarget {
   x: number;
   y: number;
   r: number;
+  /** Outline: distance to the edge in 16 directions, pixels (see shape.ts); absent in older recordings. */
+  shape?: number[];
 }
 
 /** One processed capture frame. */
@@ -47,6 +52,11 @@ export interface AimTrace {
   counts: Uint8Array;
   /** id, x, y, r for every target of every frame, in frame order. */
   targets: Float32Array;
+  /**
+   * Outlines, 16 bytes per target in the same order: edge distance / r × 64
+   * (0 = unknown). Absent in recordings made before outlines.
+   */
+  shapes?: Uint8Array;
   clickT: Float32Array;
   clickDown: Uint8Array;
 }
@@ -62,6 +72,7 @@ export function encodeTrace(frames: readonly AimFrame[], clicks: readonly AimCli
     dy: new Int32Array(n),
     counts: new Uint8Array(n),
     targets: new Float32Array(total * 4),
+    shapes: new Uint8Array(total * SHAPE_BYTES),
     clickT: new Float32Array(clicks.length),
     clickDown: new Uint8Array(clicks.length),
   };
@@ -74,6 +85,10 @@ export function encodeTrace(frames: readonly AimFrame[], clicks: readonly AimCli
     trace.counts[i] = ts.length;
     for (const tg of ts) {
       trace.targets.set([tg.id, tg.x, tg.y, tg.r], k);
+      if (tg.shape?.length === SHAPE_BYTES && tg.r > 0) {
+        const o = (k / 4) * SHAPE_BYTES;
+        tg.shape.forEach((d, m) => (trace.shapes![o + m] = Math.max(1, Math.min(255, Math.round((d / tg.r) * 64)))));
+      }
       k += 4;
     }
   });
@@ -91,7 +106,12 @@ export function decodeTrace(trace: AimTrace): { frames: AimFrame[]; clicks: AimC
     const targets: AimTarget[] = [];
     for (let j = 0; j < trace.counts[i]; j++, k += 4) {
       const a = trace.targets;
-      targets.push({ id: a[k], x: a[k + 1], y: a[k + 2], r: a[k + 3] });
+      const tg: AimTarget = { id: a[k], x: a[k + 1], y: a[k + 2], r: a[k + 3] };
+      const o = (k / 4) * SHAPE_BYTES;
+      if (trace.shapes && trace.shapes[o] > 0) {
+        tg.shape = Array.from(trace.shapes.subarray(o, o + SHAPE_BYTES), (v) => (v / 64) * tg.r);
+      }
+      targets.push(tg);
     }
     frames.push({ t: trace.start + trace.t[i], targets, dx: trace.dx[i], dy: trace.dy[i] });
   }
@@ -110,6 +130,7 @@ export function traceBytes(trace: AimTrace): number {
     trace.dy.byteLength +
     trace.counts.byteLength +
     trace.targets.byteLength +
+    (trace.shapes?.byteLength ?? 0) +
     trace.clickT.byteLength +
     trace.clickDown.byteLength
   );

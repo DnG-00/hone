@@ -7,7 +7,8 @@ import { useSyncExternalStore } from 'react';
 import { isDesktop } from '../desktop';
 import { splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
-import { linkRecent, pruneTraces, saveSegment } from './store';
+import { cleanupVideos, clipSteamVideos, linkRecent, pruneTraces, saveSegment } from './store';
+import { listVideos } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
 export interface AimStatus {
@@ -78,6 +79,9 @@ async function drain() {
     pending = { frames: [...pending.frames, ...frames], clicks: [...pending.clicks, ...clicks] };
     await flush(Date.now());
     await linkRecent(settings);
+    // Copy Steam's footage soon after each recording: Steam deletes old footage.
+    if (settings.steamVideo && (await clipSteamVideos(settings.steamFolder))) savedListeners.forEach((l) => l());
+    await cleanupVideos(await listVideos());
   } catch (e) {
     console.warn('aim drain failed', e);
   } finally {
