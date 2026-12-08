@@ -86,9 +86,8 @@ function AnalysisView({
       />
       <BenchmarkPicker benchmarks={benchmarks} selected={b} page="analysis" />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-3">
         <CurrentRankTile current={current} b={b} />
-        <Tile label="Played" value={`${rating.played} / ${rating.total}`} sub="scenarios" />
         <Tile label="Strongest" value={strongest?.category ?? '—'} sub={strongest ? catText(strongest) : undefined} />
         <Tile label="Weakest" value={weakest?.category ?? '—'} sub={weakest ? catText(weakest) : undefined} />
       </div>
@@ -105,11 +104,12 @@ function AnalysisView({
 
         <div className="rounded-xl border border-line bg-surface shadow-xs p-4 lg:col-span-2">
           <Heading level="card" className="mb-3">Categories</Heading>
-          <ul className="space-y-4">
+          {/* One block per category: dividers between them, subcategories indented under a guide line. */}
+          <ul className="divide-y divide-line">
             {rating.categories.map((c) => (
-              <li key={c.category}>
+              <li key={c.category} className="py-4 first:pt-0 last:pb-0">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-base font-semibold">{c.category}</span>
+                  <span className="text-base font-semibold text-ink">{c.category}</span>
                   {c.subcategories.some((x) => x.counted) ? (
                     <RatingBadge value={c.value} b={b} energy={energy ? c.energy : undefined} />
                   ) : (
@@ -117,7 +117,7 @@ function AnalysisView({
                   )}
                 </div>
                 {c.subcategories.some((x) => x.counted) && <RatingBar value={c.value} b={b} />}
-                <ul className="mt-2 space-y-1">
+                <ul className="mt-3 ml-0.5 space-y-1.5 border-l-2 border-line pl-3">
                   {c.subcategories.map((s) => (
                     <li key={s.subcategory} className="num flex items-center justify-between gap-2 text-sm text-ink-2">
                       <span>
