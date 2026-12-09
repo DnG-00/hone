@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
-import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
@@ -296,6 +296,8 @@ export function Replay({
   const isVideo = view === 'video' && !!video && !videoError;
   const vStart = video ? video.start + video.offset : 0;
   const [playing, setPlaying] = useState(autoPlay);
+  // Where playback last stopped by reaching the end (ms), if it did.
+  const [endedAt, setEndedAt] = useState<number | null>(null);
   const [speed, setSpeed] = useState(0.5);
   const [trailMs, setTrailMs] = useState(500);
   const [width, setWidth] = useState(800);
@@ -375,7 +377,9 @@ export function Replay({
         return;
       }
       if (v.ended || ms >= replay.duration) {
-        onTime(Math.min(ms, replay.duration));
+        const at = Math.min(ms, replay.duration);
+        onTime(at);
+        setEndedAt(at);
         setPlaying(false);
         return;
       }
@@ -401,6 +405,31 @@ export function Replay({
     if (Math.abs(v.currentTime - target) > 0.01) v.currentTime = target;
   }, [time, isVideo, playing, video, vStart, start]);
 
+  // Moves to `t`, playing or paused. While playing the video drives the time, so the
+  // video itself has to move too, or it carries on from where it was (and at the end,
+  // straight away reports the end again).
+  const seek = useCallback(
+    (t: number) => {
+      const v = videoEl.current;
+      if (isVideo && v && video) v.currentTime = Math.max(0, (start + t - vStart) / 1000);
+      timeRef.current = t; // the reconstruction's playback reads it before the next render
+      onTime(t);
+    },
+    [isVideo, video, start, vStart, onTime],
+  );
+
+  // Play/pause. Playback that ran to the end (of the recording, or of the video if it
+  // ends first) stops there; the button then rewinds and plays again in one press.
+  // It's at the end until the time moves: the time it stopped at, remembered, as the
+  // video can end a moment before the recording does.
+  const atEnd = !playing && ((endedAt !== null && Math.abs(time - endedAt) < 1) || time >= replay.duration);
+  const togglePlay = () => {
+    if (atEnd) {
+      seek(loop?.from ?? 0);
+      setPlaying(true);
+    } else setPlaying((p) => !p);
+  };
+
   // Playback of the reconstruction.
   useEffect(() => {
     if (!playing || isVideo) return;
@@ -412,6 +441,7 @@ export function Replay({
       if (loopTo !== undefined && loopFrom !== undefined && next >= loopTo) next = loopFrom;
       if (next >= replay.duration) {
         onTime(replay.duration);
+        setEndedAt(replay.duration);
         setPlaying(false);
         return;
       }
@@ -575,8 +605,7 @@ export function Replay({
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ') {
       e.preventDefault();
-      if (!playing && timeRef.current >= replay.duration) onTime(0);
-      setPlaying((p) => !p);
+      togglePlay();
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
       if (e.shiftKey) jumpMiss(1);
@@ -645,14 +674,11 @@ export function Replay({
       <div className="mt-3 flex flex-wrap items-center gap-1">
         <IconButton
           variant="primary"
-          label={playing ? 'Pause' : 'Play'}
+          label={atEnd ? 'Replay from the start' : playing ? 'Pause' : 'Play'}
           shortcut="Space"
-          onClick={() => {
-            if (!playing && time >= replay.duration) onTime(loop?.from ?? 0);
-            setPlaying((p) => !p);
-          }}
+          onClick={togglePlay}
         >
-          {playing ? <Pause /> : <Play />}
+          {atEnd ? <RotateCcw /> : playing ? <Pause /> : <Play />}
         </IconButton>
         <IconButton label="Previous frame" shortcut="←" onClick={() => step(-1)}>
           <StepBack />
@@ -745,10 +771,7 @@ export function Replay({
         max={Math.max(1, replay.duration)}
         step={1}
         value={time}
-        onChange={(e) => {
-          setPlaying(false);
-          onTime(+e.target.value);
-        }}
+        onChange={(e) => seek(+e.target.value)}
         className="mt-2 w-full accent-[var(--accent)]"
         aria-label="Position"
       />
@@ -759,10 +782,7 @@ export function Replay({
         replay={replay}
         start={start}
         time={time}
-        onTime={(t) => {
-          setPlaying(false);
-          onTime(t);
-        }}
+        onTime={seek}
       />
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
         <span>{VIEW_HELP[view]}</span>
