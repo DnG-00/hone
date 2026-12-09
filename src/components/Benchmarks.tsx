@@ -1,5 +1,6 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   fetchBenchmarks,
   keepLabels,
@@ -14,6 +15,7 @@ import {
   type CellColor,
 } from '../lib/benchmark';
 import { db } from '../lib/db';
+import { isDesktop } from '../lib/desktop';
 import { fmtDate, fmtScore } from '../lib/format';
 import { href } from '../lib/router';
 import { bestScores } from '../lib/rating';
@@ -321,6 +323,14 @@ function BenchmarkView({
     }
   }
 
+  const sheetUrl = `https://docs.google.com/spreadsheets/d/${b.sheetId}/edit#gid=${b.gid}`;
+  // The app's webview ignores new-window links: open it in the default browser instead.
+  const openExternal = (e: MouseEvent) => {
+    if (!isDesktop) return;
+    e.preventDefault();
+    void openUrl(sheetUrl);
+  };
+
   async function remove() {
     if (!(await confirm({ title: `Remove “${sheetName(b)}”?`, body: 'All its tabs are removed. Your runs are not affected.', confirm: 'Remove', danger: true }))) return;
     await db.benchmarks.where('sheetId').equals(b.sheetId).delete();
@@ -348,7 +358,7 @@ function BenchmarkView({
                 showValue={false}
               />
               <Button asChild>
-                <a href={`https://docs.google.com/spreadsheets/d/${b.sheetId}/edit#gid=${b.gid}`} target="_blank" rel="noreferrer">
+                <a href={sheetUrl} target="_blank" rel="noreferrer" onClick={openExternal}>
                   <ExternalLink /> Open sheet
                 </a>
               </Button>

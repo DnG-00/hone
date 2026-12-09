@@ -78,6 +78,7 @@ fn watch_stats_dir(app: AppHandle, watcher: State<Watcher>, dir: String) -> Resu
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(Watcher::default())
         .manage(std::sync::Arc::new(aim::AimShared::new()))
         .invoke_handler(tauri::generate_handler![
