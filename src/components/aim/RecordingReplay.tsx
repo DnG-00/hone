@@ -2,7 +2,7 @@
 // the mouse trail, shot markers, tracking-miss stretches and timeline. Used by
 // the recording page and the Advice card's evidence clips, so both look and
 // behave the same.
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { MISS_COLORS, MISS_KINDS, MISS_LABELS, type AimAnalysis, type TrackMiss } from '../../lib/aim/analysis';
 import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import { buildReplay } from '../../lib/aim/replay';
@@ -19,6 +19,8 @@ export function RecordingReplay({
   loop,
   autoPlay,
   zoom,
+  compact,
+  toolbar,
 }: {
   rec: AimRecording;
   /** From `analyseRecording(rec, run)`. */
@@ -30,6 +32,10 @@ export function RecordingReplay({
   autoPlay?: boolean;
   /** Video view: magnify around the crosshair. */
   zoom?: number;
+  /** Just the player, for a short clip (see `Replay`). */
+  compact?: boolean;
+  /** More controls at the right end of the toolbar. */
+  toolbar?: ReactNode;
 }) {
   const { frames, units, analysis, start } = data;
   const replay = useMemo(() => buildReplay(frames, units), [frames, units]);
@@ -57,6 +63,8 @@ export function RecordingReplay({
       loop={loop}
       autoPlay={autoPlay}
       zoom={zoom}
+      compact={compact}
+      toolbar={toolbar}
     />
   );
 }

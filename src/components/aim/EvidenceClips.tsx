@@ -1,44 +1,19 @@
 // The Advice card's evidence popup: short looping clips of the moments a habit
 // showed up, across the recordings it came from.
 import { ChevronLeft, ChevronRight, Loader2, ZoomIn } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AdviceExample } from '../../lib/advice';
 import { MISS_COLORS, TRACK_STATE_COLORS, type MissKind, type TrackState } from '../../lib/aim/analysis';
-import { evidenceTimes, gatherClips, type Clip, type Moment } from '../../lib/aim/evidence';
-import { analyseRecording, type RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
+import { gatherClips, type Clip, type Moment } from '../../lib/aim/evidence';
+import { analyseRec, cachedAnalysis, momentsFor } from '../../lib/aim/evidenceCache';
+import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import type { AimRecording } from '../../lib/aim/store';
-import { db } from '../../lib/db';
 import { href } from '../../lib/router';
 import { Button, Dialog } from '../ui';
 import { RecordingReplay } from './RecordingReplay';
 
 /** Shown either side of a moment, ms. */
 const PAD_MS = 1500;
-
-// Kept for the session: decoding and analysing a whole recording is the slow
-// part. Analyses only for the last few recordings (they are large); moments for all.
-const momentCache = new Map<string, Moment[]>();
-const analysed = new Map<string, RecordingAnalysis | null>();
-const KEEP_ANALYSED = 6;
-
-async function analyseRec(rec: AimRecording): Promise<RecordingAnalysis | null> {
-  if (analysed.has(rec.id)) return analysed.get(rec.id)!;
-  const run = rec.trace && rec.runId ? await db.runs.get(rec.runId) : undefined;
-  const out = analyseRecording(rec, run);
-  analysed.set(rec.id, out);
-  while (analysed.size > KEEP_ANALYSED) analysed.delete(analysed.keys().next().value!);
-  return out;
-}
-
-async function momentsFor(rec: AimRecording, group: string): Promise<Moment[]> {
-  const key = `${rec.id}:${group}`;
-  const hit = momentCache.get(key);
-  if (hit) return hit;
-  const a = await analyseRec(rec);
-  const out = a ? evidenceTimes(group, a.analysis, a.frames) : [];
-  momentCache.set(key, out);
-  return out;
-}
 
 const toneColor = (tone: string) => MISS_COLORS[tone as MissKind] ?? TRACK_STATE_COLORS[tone as TrackState] ?? 'var(--ink-3)';
 
@@ -105,6 +80,34 @@ export function EvidenceClips({
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const current = clip ? (
+    <ClipPlayer
+      key={`${clip.rec.rec.id}:${clip.moment.t}`}
+      rec={clip.rec.rec}
+      moment={clip.moment}
+      extra={
+        <a href={href({ page: 'aimRecording', id: clip.rec.rec.id })} className="px-1 text-sm text-accent hover:underline" onClick={() => onOpenChange(false)}>
+          Open full recording →
+        </a>
+      }
+    />
+  ) : (
+    <div className="flex aspect-video items-center justify-center rounded-md bg-surface-2 text-sm text-ink-3">
+      {loading ? (
+        <span className="flex items-center gap-2">
+          <Loader2 className="size-4 animate-spin" /> Finding the moments…
+        </span>
+      ) : (
+        'No moments found in the saved recordings.'
+      )}
+    </div>
+  );
+  const arrow = (d: number) => (
+    <Button variant="ghost" size="sm" className="h-16 shrink-0 self-center px-1.5" onClick={() => go(d)} disabled={clips.length < 2} aria-label={d < 0 ? 'Previous clip' : 'Next clip'}>
+      {d < 0 ? <ChevronLeft className="size-6" /> : <ChevronRight className="size-6" />}
+    </Button>
+  );
+
   return (
     <Dialog
       open={open}
@@ -113,63 +116,46 @@ export function EvidenceClips({
         if (!o) setIndex(0);
       }}
       title={title}
-      className="w-[min(60rem,calc(100vw-2rem))]"
+      className="w-[min(64rem,calc(100vw-2rem))]"
       description={clips.length ? `Clip ${i + 1} of ${clips.length}${loading ? '…' : ''}` : undefined}
     >
+      {/* What this clip shows, first: the moment, then where it's from. */}
       {clip ? (
-        <ClipPlayer key={`${clip.rec.rec.id}:${clip.moment.t}`} rec={clip.rec.rec} moment={clip.moment} />
-      ) : (
-        <div className="flex aspect-video items-center justify-center rounded-md bg-surface-2 text-sm text-ink-3">
-          {loading ? (
-            <span className="flex items-center gap-2">
-              <Loader2 className="size-4 animate-spin" /> Finding the moments…
-            </span>
-          ) : (
-            'No moments found in the saved recordings.'
-          )}
-        </div>
-      )}
-
-      {clip ? (
-        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 text-sm">
-          <div>
-            <span className="font-medium text-ink">{clip.moment.label}</span>
-            <span className="text-ink-3">
-              {' '}
-              · {clip.rec.ex.scenario} · {fmtDate(clip.rec.ex.date)} · {clip.rec.ex.value} in this recording
-            </span>
-          </div>
-          <a href={href({ page: 'aimRecording', id: clip.rec.rec.id })} className="text-accent hover:underline" onClick={() => onOpenChange(false)}>
-            Open full recording →
-          </a>
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="flex items-center gap-2 text-base font-medium text-ink">
+            <span className="inline-block size-2.5 rounded-full" style={{ background: toneColor(clip.moment.tone) }} />
+            {clip.moment.label}
+          </span>
+          <span className="text-sm text-ink-3">
+            {clip.rec.ex.scenario} · {fmtDate(clip.rec.ex.date)} · {clip.rec.ex.value} in this recording
+          </span>
         </div>
       ) : null}
 
-      <div className="mt-3 flex items-center gap-2">
-        <Button variant="secondary" size="sm" onClick={() => go(-1)} disabled={clips.length < 2} aria-label="Previous clip">
-          <ChevronLeft className="size-4" />
-        </Button>
-        <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-          {clips.map((c, k) => (
+      <div className="flex gap-1">
+        {arrow(-1)}
+        <div className="min-w-0 flex-1">{current}</div>
+        {arrow(1)}
+      </div>
+
+      {/* Every clip as a dot in its kind's colour; the current one ringed. */}
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        {clips.map((c, k) => {
+          const label = `Clip ${k + 1}: ${c.moment.label} · ${c.rec.ex.scenario} · ${fmtDate(c.rec.ex.date)}`;
+          return (
             <button
               key={`${c.rec.rec.id}:${c.moment.t}`}
               type="button"
               onClick={() => setIndex(k)}
               aria-current={k === i}
-              title={`${c.rec.ex.scenario} · ${fmtDate(c.rec.ex.date)} · ${c.moment.label}`}
-              className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs tabular-nums ${
-                k === i ? 'border-accent bg-accent/10 text-ink' : 'border-line text-ink-2 hover:bg-surface-2'
-              }`}
-            >
-              <span className="inline-block size-2 rounded-full" style={{ background: toneColor(c.moment.tone) }} />
-              {k + 1}
-            </button>
-          ))}
-          {loading ? <Loader2 className="size-4 animate-spin self-center text-ink-3" aria-label="Loading more clips" /> : null}
-        </div>
-        <Button variant="secondary" size="sm" onClick={() => go(1)} disabled={clips.length < 2} aria-label="Next clip">
-          <ChevronRight className="size-4" />
-        </Button>
+              aria-label={label}
+              title={label}
+              className={`size-3 rounded-full transition-transform hover:scale-125 ${k === i ? 'ring-2 ring-accent ring-offset-2 ring-offset-surface' : 'opacity-60 hover:opacity-100'}`}
+              style={{ background: toneColor(c.moment.tone) }}
+            />
+          );
+        })}
+        {loading ? <Loader2 className="size-4 animate-spin text-ink-3" aria-label="Loading more clips" /> : null}
       </div>
     </Dialog>
   );
@@ -178,8 +164,8 @@ export function EvidenceClips({
 const fmtDate = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
 /** One moment in its recording's replay (video when saved), looping ±1.5 s: the same player as the recording page. */
-function ClipPlayer({ rec, moment }: { rec: AimRecording; moment: Moment }) {
-  const [data, setData] = useState<RecordingAnalysis | null | undefined>(() => (analysed.has(rec.id) ? analysed.get(rec.id) : undefined));
+function ClipPlayer({ rec, moment, extra }: { rec: AimRecording; moment: Moment; extra?: ReactNode }) {
+  const [data, setData] = useState<RecordingAnalysis | null | undefined>(() => cachedAnalysis(rec.id));
   useEffect(() => {
     if (data !== undefined) return;
     let stop = false;
@@ -203,20 +189,27 @@ function ClipPlayer({ rec, moment }: { rec: AimRecording; moment: Moment }) {
     );
   return (
     <div>
-      <RecordingReplay rec={rec} data={data} time={time ?? loop.from} onTime={setTime} loop={loop} autoPlay zoom={rec.video && zoom ? 2 : 1} />
-      <div className="mt-2 flex items-center justify-between text-xs text-ink-3">
-        <span>{rec.video ? 'Looping 3 s around the moment' : 'No video was saved for this recording; showing the reconstruction, looping 3 s around the moment.'}</span>
-        {rec.video ? (
-          <button
-            type="button"
-            onClick={() => setZoom((z) => !z)}
-            aria-pressed={zoom}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 ${zoom ? 'bg-surface-2 text-ink' : 'hover:bg-surface-2'}`}
-          >
-            <ZoomIn className="size-3.5" /> Zoom on crosshair
-          </button>
-        ) : null}
-      </div>
+      <RecordingReplay
+        rec={rec}
+        data={data}
+        time={time ?? loop.from}
+        onTime={setTime}
+        loop={loop}
+        autoPlay
+        zoom={rec.video && zoom ? 2 : 1}
+        compact
+        toolbar={
+          <>
+            {rec.video ? (
+              <Button size="sm" className="h-8" variant={zoom ? 'secondary' : 'ghost'} icon={<ZoomIn />} onClick={() => setZoom((z) => !z)} aria-pressed={zoom}>
+                Zoom
+              </Button>
+            ) : null}
+            {extra}
+          </>
+        }
+      />
+      {!rec.video ? <p className="mt-2 text-xs text-ink-3">No video was saved for this recording; showing the reconstruction.</p> : null}
     </div>
   );
 }

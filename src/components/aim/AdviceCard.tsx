@@ -1,8 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, Gauge, Play, Route, Target, TrendingUp } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronDown, Gauge, Loader2, Route, Target, TrendingUp } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ADVICE_WINDOW_DAYS, adviceFor, type Advice } from '../../lib/advice';
+import type { Moment } from '../../lib/aim/evidence';
+import { momentsFor } from '../../lib/aim/evidenceCache';
 import type { AimRecording } from '../../lib/aim/store';
+import { videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { href } from '../../lib/router';
 import { Card, CardBody, CardHeader } from '../ui';
@@ -82,39 +85,26 @@ function Tip({
   onPlay: () => void;
 }) {
   const Icon = ICONS[t.kind];
-  const canPlay = useMemo(() => {
-    if (!t.group || !t.examples?.length) return false;
-    const ids = new Set(t.examples.map((e) => e.id));
-    // Clips need the replay data, which is removed after the retention period.
-    return recordings.some((r) => ids.has(r.id) && !!r.trace);
+  // The example recordings that can still be replayed (the replay data is removed
+  // after the retention period), newest first.
+  const playable = useMemo(() => {
+    if (!t.group || !t.examples?.length) return [];
+    const byId = new Map(recordings.map((r) => [r.id, r]));
+    return t.examples.map((e) => byId.get(e.id)).filter((r): r is AimRecording => !!r?.trace);
   }, [t, recordings]);
   const detailId = `advice-${t.id}`;
 
   return (
-    <li className="py-3 first:pt-1 last:pb-0">
+    <li className="py-4 first:pt-1 last:pb-0">
       <div className="flex items-start gap-3">
-        <Icon className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
+        <Icon className="mt-0.5 size-5 shrink-0 text-ink-2" aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-ink">{t.title}</p>
-          <p className="text-sm text-ink-2">{t.text}</p>
-          {canPlay ? (
-            <button
-              type="button"
-              onClick={onPlay}
-              aria-label={`Play evidence clips: ${t.evidence}`}
-              className="num mt-0.5 flex items-center gap-1.5 text-left text-xs text-ink-3 hover:text-accent"
-            >
-              <Play className="size-3 shrink-0 fill-current" aria-hidden />
-              <span className="underline decoration-dotted underline-offset-2">{t.evidence}</span>
-            </button>
-          ) : (
-            <p className="num mt-0.5 text-xs text-ink-3">{t.evidence}</p>
-          )}
+          <p className="text-base font-semibold text-ink">{t.title}</p>
+          <p className="mt-0.5 text-sm leading-relaxed text-ink">{t.text}</p>
+          <p className="num mt-1.5 text-sm leading-relaxed text-ink-2">{t.evidence}</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <a href={href({ page: 'aimScenario', name: t.scenario })} className="whitespace-nowrap text-xs text-accent hover:underline">
-            See data →
-          </a>
+        <div className="flex shrink-0 items-start gap-2">
+          {t.group && playable.length ? <EvidenceTile group={t.group} recs={playable} evidence={t.evidence} onPlay={onPlay} /> : null}
           <button
             type="button"
             onClick={onToggle}
@@ -123,12 +113,12 @@ function Tip({
             aria-label={expanded ? 'Hide details' : 'Show details'}
             className="-m-1 rounded-md p-1 text-ink-3 hover:bg-surface-2 hover:text-ink"
           >
-            <ChevronDown className={`size-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`size-5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </div>
       {expanded ? (
-        <div id={detailId} className="ml-7 mt-2 space-y-2 rounded-md bg-surface-2 px-3 py-2.5 text-xs text-ink-2">
+        <div id={detailId} className="ml-8 mt-3 space-y-2.5 rounded-md bg-surface-2 px-4 py-3 text-sm leading-relaxed text-ink-2">
           <p>{t.why}</p>
           {t.trend ? <TrendLine trend={t.trend} /> : null}
           {t.examples?.length ? (
@@ -154,6 +144,75 @@ function Tip({
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** Hover to play it, a little either side. */
+const TILE_PAD_S = 1.5;
+
+/**
+ * A preview of a tip's clips: the moment of its first clip (from the newest example
+ * recording with a saved video), zoomed on the crosshair like the clips. Hovering
+ * plays it, slowed down; clicking opens every clip.
+ */
+function EvidenceTile({ group, recs, evidence, onPlay }: { group: string; recs: readonly AimRecording[]; evidence: string; onPlay: () => void }) {
+  const source = recs.find((r) => r.video);
+  // Undefined while the recording is analysed; null if it has no such moment.
+  const [moment, setMoment] = useState<Moment | null | undefined>(undefined);
+  useEffect(() => {
+    if (!source) return;
+    let stop = false;
+    momentsFor(source, group).then((ms) => !stop && setMoment(ms[0] ?? null));
+    return () => {
+      stop = true;
+    };
+  }, [source, group]);
+  const v = source?.video;
+  const at = v && moment ? Math.max(0, (moment.t - (v.start + (v.offset ?? 0))) / 1000) : null;
+  const el = useRef<HTMLVideoElement>(null);
+  const [ready, setReady] = useState(false);
+
+  const hover = (on: boolean) => {
+    const video = el.current;
+    if (!video || at === null) return;
+    video.currentTime = on ? Math.max(0, at - TILE_PAD_S) : at;
+    if (on) {
+      video.playbackRate = 0.5;
+      video.play().catch(() => {});
+    } else video.pause();
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onPlay}
+      onMouseEnter={() => hover(true)}
+      onMouseLeave={() => hover(false)}
+      aria-label={`Play evidence clips: ${evidence}`}
+      className="relative aspect-video w-44 overflow-hidden rounded-md bg-surface-2 ring-accent outline-none hover:ring-2 focus-visible:ring-2 sm:w-60"
+    >
+      {v && at !== null ? (
+        <video
+          ref={el}
+          src={videoSrc(v.path)}
+          muted
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={(e) => (e.currentTarget.currentTime = at)}
+          onSeeked={() => setReady(true)}
+          // Loop the moment while hovered.
+          onTimeUpdate={(e) => e.currentTarget.currentTime > at + TILE_PAD_S && (e.currentTarget.currentTime = Math.max(0, at - TILE_PAD_S))}
+          className={`absolute inset-0 size-full scale-200 object-cover transition-opacity ${ready ? 'opacity-100' : 'opacity-0'}`}
+        />
+      ) : null}
+      {source && (moment === undefined || (at !== null && !ready)) ? (
+        <span className="absolute inset-0 flex items-center justify-center">
+          <Loader2 className="size-5 animate-spin text-ink-3" aria-label="Loading preview" />
+        </span>
+      ) : !v || at === null ? (
+        <span className="absolute inset-0 flex items-center justify-center px-2 text-center text-xs text-ink-3">No video saved</span>
+      ) : null}
+    </button>
   );
 }
 

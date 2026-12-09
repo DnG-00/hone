@@ -204,6 +204,8 @@ export function Replay({
   loop,
   autoPlay = false,
   zoom = 1,
+  compact = false,
+  toolbar,
 }: {
   replay: ReplayData;
   shots: ReplayMark[];
@@ -236,6 +238,14 @@ export function Replay({
   autoPlay?: boolean;
   /** Video view: magnify the video and its overlay around the centre (the crosshair). */
   zoom?: number;
+  /**
+   * Just the player, for a short clip: play, frame steps and speed, with the slider
+   * and time over the loop. No view choice, display settings, miss jumps, timeline
+   * or key.
+   */
+  compact?: boolean;
+  /** More controls at the right end of the toolbar. */
+  toolbar?: ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -417,6 +427,9 @@ export function Replay({
     },
     [isVideo, video, start, vStart, onTime],
   );
+
+  // What the slider and time cover: a compact clip, just its loop; otherwise the whole recording.
+  const range = compact && loop ? { from: loop.from, to: Math.min(loop.to, replay.duration) } : { from: 0, to: replay.duration };
 
   // Play/pause. Playback that ran to the end (of the recording, or of the video if it
   // ends first) stops there; the button then rewinds and plays again in one press.
@@ -686,7 +699,7 @@ export function Replay({
         <IconButton label="Next frame" shortcut="→" onClick={() => step(1)}>
           <StepForward />
         </IconButton>
-        {misses.length > 0 && (
+        {!compact && misses.length > 0 && (
           <>
             <span className="mx-1 h-5 w-px bg-line" aria-hidden />
             <Tooltip label={`Previous ${jumpLabel.toLowerCase()} (Shift+←)`}>
@@ -702,21 +715,23 @@ export function Replay({
           </>
         )}
         <span className="num ml-2 text-sm text-ink-2">
-          {fmt(time)} <span className="text-ink-3">/ {fmt(replay.duration)}</span>
+          {fmt(time - range.from)} <span className="text-ink-3">/ {fmt(range.to - range.from)}</span>
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Select
-            aria-label="View"
-            className="h-8 w-40"
-            value={view}
-            onChange={setView}
-            options={[
-              ...(video && !videoError ? [{ value: 'video' as View, label: 'Video' }] : []),
-              { value: 'world' as View, label: 'World view' },
-              { value: 'crosshair' as View, label: 'Crosshair view' },
-              { value: 'overview' as View, label: 'Whole path' },
-            ]}
-          />
+          {!compact && (
+            <Select
+              aria-label="View"
+              className="h-8 w-40"
+              value={view}
+              onChange={setView}
+              options={[
+                ...(video && !videoError ? [{ value: 'video' as View, label: 'Video' }] : []),
+                { value: 'world' as View, label: 'World view' },
+                { value: 'crosshair' as View, label: 'Crosshair view' },
+                { value: 'overview' as View, label: 'Whole path' },
+              ]}
+            />
+          )}
           <Select
             aria-label="Speed"
             className="h-8 w-20"
@@ -724,68 +739,75 @@ export function Replay({
             onChange={setSpeed}
             options={[0.25, 0.5, 1].map((v) => ({ value: v, label: `${v}×` }))}
           />
-          <Popover
-            className="w-72 space-y-4"
-            trigger={
-              <Button size="sm" className="h-8" icon={<SlidersHorizontal />}>
-                Display
-              </Button>
-            }
-          >
-            <Field label="Trail length">
-              {(id) => (
-                <Select id={id} className="w-full" value={trailMs} onChange={setTrailMs} options={[250, 500, 1000, 2000].map((t) => ({ value: t, label: `${t / 1000} s` }))} />
-              )}
-            </Field>
-            {shots.length > 0 && <Switch checked={showMarks} onChange={toggleMarks} label="Markers" description="Off: only the mouse trail." />}
-            {isVideo && <Switch checked={showDetections} onChange={setShowDetections} label="Show detections" description="Outline what Hone saw as targets." />}
-            {isVideo && video && onVideoOffset && (
-              <Field label="Video sync" hint="If the trail and clicks don't line up with the video, shift it a frame at a time.">
-                {() => (
-                  <div className="flex items-center gap-1">
-                    <IconButton variant="secondary" size="icon-sm" label="Video earlier" onClick={() => onVideoOffset(video.offset - SYNC_STEP)}>
-                      <Minus />
-                    </IconButton>
-                    <span className="num w-16 text-center text-sm">
-                      {video.offset > 0 ? '+' : ''}
-                      {Math.round(video.offset)} ms
-                    </span>
-                    <IconButton variant="secondary" size="icon-sm" label="Video later" onClick={() => onVideoOffset(video.offset + SYNC_STEP)}>
-                      <Plus />
-                    </IconButton>
-                    {video.offset !== 0 && (
-                      <Button size="sm" variant="ghost" onClick={() => onVideoOffset(0)}>
-                        Reset
-                      </Button>
-                    )}
-                  </div>
+          {toolbar}
+          {!compact && (
+            <Popover
+              className="w-72 space-y-4"
+              trigger={
+                <Button size="sm" className="h-8" icon={<SlidersHorizontal />}>
+                  Display
+                </Button>
+              }
+            >
+              <Field label="Trail length">
+                {(id) => (
+                  <Select id={id} className="w-full" value={trailMs} onChange={setTrailMs} options={[250, 500, 1000, 2000].map((t) => ({ value: t, label: `${t / 1000} s` }))} />
                 )}
               </Field>
-            )}
-          </Popover>
+              {shots.length > 0 && <Switch checked={showMarks} onChange={toggleMarks} label="Markers" description="Off: only the mouse trail." />}
+              {isVideo && <Switch checked={showDetections} onChange={setShowDetections} label="Show detections" description="Outline what Hone saw as targets." />}
+              {isVideo && video && onVideoOffset && (
+                <Field label="Video sync" hint="If the trail and clicks don't line up with the video, shift it a frame at a time.">
+                  {() => (
+                    <div className="flex items-center gap-1">
+                      <IconButton variant="secondary" size="icon-sm" label="Video earlier" onClick={() => onVideoOffset(video.offset - SYNC_STEP)}>
+                        <Minus />
+                      </IconButton>
+                      <span className="num w-16 text-center text-sm">
+                        {video.offset > 0 ? '+' : ''}
+                        {Math.round(video.offset)} ms
+                      </span>
+                      <IconButton variant="secondary" size="icon-sm" label="Video later" onClick={() => onVideoOffset(video.offset + SYNC_STEP)}>
+                        <Plus />
+                      </IconButton>
+                      {video.offset !== 0 && (
+                        <Button size="sm" variant="ghost" onClick={() => onVideoOffset(0)}>
+                          Reset
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </Field>
+              )}
+            </Popover>
+          )}
         </div>
       </div>
       <input
         type="range"
-        min={0}
-        max={Math.max(1, replay.duration)}
+        min={range.from}
+        max={Math.max(range.from + 1, range.to)}
         step={1}
         value={time}
         onChange={(e) => seek(+e.target.value)}
         className="mt-2 w-full accent-[var(--accent)]"
         aria-label="Position"
       />
-      <Timeline
-        shots={showMarks ? shotIdx : []}
-        spans={showMarks ? spans : []}
-        states={states}
-        replay={replay}
-        start={start}
-        time={time}
-        onTime={seek}
-      />
-      <Key legend={showMarks ? legend : []} states={!!states} />
-      <p className="mt-1.5 text-xs text-ink-3">{VIEW_HELP[view]}</p>
+      {!compact && (
+        <>
+          <Timeline
+            shots={showMarks ? shotIdx : []}
+            spans={showMarks ? spans : []}
+            states={states}
+            replay={replay}
+            start={start}
+            time={time}
+            onTime={seek}
+          />
+          <Key legend={showMarks ? legend : []} states={!!states} />
+          <p className="mt-1.5 text-xs text-ink-3">{VIEW_HELP[view]}</p>
+        </>
+      )}
     </div>
   );
 }
