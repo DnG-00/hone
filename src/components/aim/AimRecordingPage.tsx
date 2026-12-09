@@ -1,23 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import {
-  analyse,
-  findings,
-  MISS_COLORS,
-  MISS_KINDS,
-  MISS_LABELS,
-  nearest,
-  type AimSummary,
-  type TrackMiss,
-} from '../../lib/aim/analysis';
-import { aimUnits, pxToDeg } from '../../lib/aim/geometry';
-import { buildReplay } from '../../lib/aim/replay';
+import { findings, nearest, type AimSummary } from '../../lib/aim/analysis';
+import { pxToDeg } from '../../lib/aim/geometry';
+import { analyseRecording } from '../../lib/aim/recordingAnalysis';
 import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { deleteRecording, findSteamVideo, reanalyse, setKeep, type AimRecording } from '../../lib/aim/store';
-import { videoSrc, type SteamClip } from '../../lib/aim/videos';
+import type { SteamClip } from '../../lib/aim/videos';
 import { isDesktop } from '../../lib/desktop';
-import { decodeTrace } from '../../lib/aim/types';
 import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
@@ -25,7 +15,7 @@ import { ChevronLeft, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lu
 import { Button, Card, CardBody, CardHeader, Empty, Input, Menu, MenuItem, PageHeader, Stat, useConfirm } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
-import { Replay, type LegendItem, type ReplayMark, type ReplaySpan } from './Replay';
+import { RecordingReplay } from './RecordingReplay';
 
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v)} ms`);
@@ -47,13 +37,9 @@ export function AimRecordingPage({ id }: { id: string }) {
   }, []);
 
   const data = useMemo(() => {
-    if (!rec?.trace) return null;
-    const { frames, clicks } = decodeTrace(rec.trace);
-    if (frames.length < 2) return null;
-    const units = aimUnits(frames, rec);
-    const analysis = analyse(frames, clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
-    const replay = buildReplay(frames, units);
-    const start = frames[0].t;
+    const a = rec ? analyseRecording(rec, run) : null;
+    if (!a) return null;
+    const { frames, units, start } = a;
     // Angle to the nearest target over time, ~600 points.
     const every = Math.max(1, Math.floor(frames.length / 600));
     const error = frames
@@ -62,16 +48,7 @@ export function AimRecordingPage({ id }: { id: string }) {
         const tg = nearest(f.targets);
         return { s: (f.t - start) / 1000, err: tg ? pxToDeg(Math.hypot(tg.x, tg.y), units.focal) : null };
       });
-    // Clicks are points; tracking misses are stretches, shown on the trail and
-    // timeline rather than as markers over the target.
-    const marks: ReplayMark[] = analysis.shots.map((s) => ({
-      t: s.t,
-      hit: s.hit,
-      color: s.hit ? 'var(--good)' : MISS_COLORS[s.kind ?? 'static'],
-      label: `${s.hit ? 'Hit' : MISS_LABELS[s.kind ?? 'static']} · ${deg(Math.hypot(s.errX, s.errY))} off (${s.errRadii.toFixed(1)}r) · ${Math.round(s.speed)}°/s`,
-    }));
-    const spans: ReplaySpan[] = (analysis.track?.misses ?? []).map(trackSpan);
-    return { units, analysis, replay, start, error, marks, spans };
+    return { ...a, error };
   }, [rec, run]);
 
   if (rec === undefined) return null;
@@ -132,22 +109,7 @@ export function AimRecordingPage({ id }: { id: string }) {
 
       {data ? (
         <Card className="p-4">
-          <Replay
-            replay={data.replay}
-            shots={data.marks}
-            legend={data.analysis.track ? TRACK_LEGEND : CLICK_LEGEND}
-            jumpLabel="Miss"
-            states={data.analysis.track?.states}
-            spans={data.spans}
-            start={data.start}
-            hfov={data.units.hfov}
-            focal={data.units.focal}
-            screenW={data.units.screenW}
-            video={rec.video ? { src: videoSrc(rec.video.path), start: rec.video.start, offset: rec.video.offset ?? 0 } : null}
-            onVideoOffset={(offset) => rec.video && db.aimRecordings.update(rec.id, { video: { ...rec.video, offset } })}
-            time={time}
-            onTime={onTime}
-          />
+          <RecordingReplay rec={rec} data={data} time={time} onTime={onTime} />
           {!rec.video && isDesktop && settings && <NoVideo rec={rec} settings={settings} />}
         </Card>
       ) : (
@@ -385,25 +347,6 @@ function LabelEditor({ id, value, title, suggestions }: { id: string; value: str
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString();
 
-const CLICK_LEGEND: LegendItem[] = [
-  { label: 'hit', color: 'var(--good)', hit: true },
-  ...MISS_KINDS.map((k) => ({ label: MISS_LABELS[k], color: MISS_COLORS[k] })),
-];
-/** Tracking misses use the click colours for overshoot and undershoot. */
-const TRACK_COLORS = { overshoot: MISS_COLORS.overshoot, undershoot: MISS_COLORS.undershoot, landed: 'var(--good)' };
-const TRACK_LABELS = { overshoot: 'Overshoot', undershoot: 'Undershoot', landed: 'Landed' };
-const trackSpan = (m: TrackMiss): ReplaySpan => ({
-  start: m.startT,
-  end: m.endT,
-  at: m.t,
-  color: TRACK_COLORS[m.kind],
-  label: m.group === 'dash' ? `Flick after dash: ${TRACK_LABELS[m.kind].toLowerCase()}` : TRACK_LABELS[m.kind],
-});
-const TRACK_LEGEND: LegendItem[] = [
-  { label: 'Overshoot', color: TRACK_COLORS.overshoot, shape: 'line' },
-  { label: 'Undershoot', color: TRACK_COLORS.undershoot, shape: 'line' },
-  { label: 'Flick after a dash that landed', color: TRACK_COLORS.landed, shape: 'line' },
-];
 
 /** Why a recording has no video, and a way to look for Steam's footage again. */
 function NoVideo({ rec, settings }: { rec: AimRecording; settings: AimSettings }) {

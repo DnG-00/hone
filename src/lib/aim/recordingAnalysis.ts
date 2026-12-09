@@ -1,0 +1,29 @@
+// Decoding and analysing one saved recording: the one place this is done, for
+// the recording page and the Advice card's evidence clips.
+import type { Run } from '../types';
+import { analyse, type AimAnalysis } from './analysis';
+import { aimUnits, type AimUnits } from './geometry';
+import type { AimRecording } from './store';
+import { decodeTrace, type AimFrame } from './types';
+
+export interface RecordingAnalysis {
+  frames: AimFrame[];
+  units: AimUnits;
+  analysis: AimAnalysis;
+  /** Epoch ms of the first frame. */
+  start: number;
+}
+
+/**
+ * The recording's frames, units and full analysis; null once its replay data
+ * was removed (or it is too short). With its KovaaK's run, hits are calibrated
+ * against the run's own count.
+ */
+export function analyseRecording(rec: AimRecording, run?: Pick<Run, 'hits' | 'misses'> | null): RecordingAnalysis | null {
+  if (!rec.trace) return null;
+  const { frames, clicks } = decodeTrace(rec.trace);
+  if (frames.length < 2) return null;
+  const units = aimUnits(frames, rec);
+  const analysis = analyse(frames, clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
+  return { frames, units, analysis, start: frames[0].t };
+}

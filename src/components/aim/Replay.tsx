@@ -201,6 +201,9 @@ export function Replay({
   onVideoOffset,
   time,
   onTime,
+  loop,
+  autoPlay = false,
+  zoom = 1,
 }: {
   replay: ReplayData;
   shots: ReplayMark[];
@@ -227,6 +230,12 @@ export function Replay({
   onVideoOffset?: (ms: number) => void;
   time: number;
   onTime: (ms: number) => void;
+  /** Play only this stretch (ms from the start), over and over. */
+  loop?: { from: number; to: number };
+  /** Start playing as soon as it's shown. */
+  autoPlay?: boolean;
+  /** Video view: magnify the video and its overlay around the centre (the crosshair). */
+  zoom?: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -256,11 +265,13 @@ export function Replay({
   const videoEl = useRef<HTMLVideoElement>(null);
   const isVideo = view === 'video' && !!video && !videoError;
   const vStart = video ? video.start + video.offset : 0;
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(autoPlay);
   const [speed, setSpeed] = useState(0.5);
   const [trailMs, setTrailMs] = useState(500);
   const [width, setWidth] = useState(800);
   const timeRef = useRef(time);
+  const loopFrom = loop?.from;
+  const loopTo = loop?.to;
   useEffect(() => {
     timeRef.current = time;
   }, [time]);
@@ -300,6 +311,18 @@ export function Replay({
     return () => ro.disconnect();
   }, []);
 
+  // The video's source is set here, not as a prop, so leaving can stop the download and free the decoder.
+  const videoUrl = isVideo ? (video?.src ?? null) : null;
+  useEffect(() => {
+    const v = videoEl.current;
+    if (!v || !videoUrl) return;
+    if (v.getAttribute('src') !== videoUrl) v.src = videoUrl;
+    return () => {
+      v.removeAttribute('src');
+      v.load();
+    };
+  }, [videoUrl]);
+
   // Playback of the video: the video drives the time.
   useEffect(() => {
     const v = videoEl.current;
@@ -314,6 +337,13 @@ export function Replay({
     const tick = () => {
       if (stopped) return;
       const ms = vStart + v.currentTime * 1000 - start;
+      if (loopTo !== undefined && loopFrom !== undefined && (v.ended || ms >= loopTo)) {
+        if (!v.seeking) v.currentTime = Math.max(0, (start + loopFrom - vStart) / 1000);
+        if (v.paused) v.play().catch(() => {});
+        onTime(loopFrom);
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       if (v.ended || ms >= replay.duration) {
         onTime(Math.min(ms, replay.duration));
         setPlaying(false);
@@ -322,13 +352,16 @@ export function Replay({
       onTime(Math.max(0, ms));
       raf = requestAnimationFrame(tick);
     };
-    v.play().then(tick, () => setPlaying(false));
+    // play() is interrupted if the video is still loading (autoPlay): try again once it can play.
+    const tryPlay = () => v.play().then(tick, () => !stopped && (v.readyState < 3 ? v.addEventListener('canplay', tryPlay, { once: true }) : setPlaying(false)));
+    tryPlay();
     return () => {
       stopped = true;
+      v.removeEventListener('canplay', tryPlay);
       cancelAnimationFrame(raf);
       v.pause();
     };
-  }, [isVideo, playing, speed, video, vStart, start, replay, onTime]);
+  }, [isVideo, playing, speed, video, vStart, start, replay, onTime, loopFrom, loopTo]);
 
   // Scrubbing, stepping and jumping move the video while paused.
   useEffect(() => {
@@ -344,8 +377,9 @@ export function Replay({
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
-      const next = timeRef.current + (now - last) * speed;
+      let next = timeRef.current + (now - last) * speed;
       last = now;
+      if (loopTo !== undefined && loopFrom !== undefined && next >= loopTo) next = loopFrom;
       if (next >= replay.duration) {
         onTime(replay.duration);
         setPlaying(false);
@@ -356,7 +390,7 @@ export function Replay({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, replay, onTime, isVideo]);
+  }, [playing, speed, replay, onTime, isVideo, loopFrom, loopTo]);
 
   const height = isVideo ? Math.round((width * videoSize[1]) / videoSize[0]) : Math.round((width * 9) / 16);
 
@@ -528,24 +562,25 @@ export function Replay({
     <div ref={box} tabIndex={0} onKeyDown={onKey} className="outline-none" aria-label="Replay (Space play/pause, arrows step, Shift+arrows previous/next miss)">
       {isVideo && video ? (
         <div className="relative overflow-hidden rounded-md bg-black" style={{ width, height }}>
-          <video
-            ref={videoEl}
-            src={video.src}
-            preload="auto"
-            muted
-            playsInline
-            className="absolute inset-0 size-full"
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (v.videoWidth && v.videoHeight) setVideoSize([v.videoWidth, v.videoHeight]);
-              v.currentTime = Math.max(0, (start + timeRef.current - vStart) / 1000);
-            }}
-            onError={() => {
-              setVideoError(true);
-              setView('world');
-            }}
-          />
-          <canvas ref={canvas} style={{ width, height }} className="pointer-events-none absolute inset-0" />
+          <div className="absolute inset-0 transition-transform" style={zoom > 1 ? { transform: `scale(${zoom})` } : undefined}>
+            <video
+              ref={videoEl}
+              preload="auto"
+              muted
+              playsInline
+              className="absolute inset-0 size-full"
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth && v.videoHeight) setVideoSize([v.videoWidth, v.videoHeight]);
+                v.currentTime = Math.max(0, (start + timeRef.current - vStart) / 1000);
+              }}
+              onError={() => {
+                setVideoError(true);
+                setView('world');
+              }}
+            />
+            <canvas ref={canvas} style={{ width, height }} className="pointer-events-none absolute inset-0" />
+          </div>
           {caption && <Caption {...caption} pos={captionPos} onMove={moveCaption} />}
         </div>
       ) : (
@@ -561,7 +596,7 @@ export function Replay({
           label={playing ? 'Pause' : 'Play'}
           shortcut="Space"
           onClick={() => {
-            if (!playing && time >= replay.duration) onTime(0);
+            if (!playing && time >= replay.duration) onTime(loop?.from ?? 0);
             setPlaying((p) => !p);
           }}
         >
@@ -900,11 +935,11 @@ function Timeline({
     <div className="relative h-5 flex-1 rounded-sm bg-surface-2/50">
       {shots
         .filter(({ s, rt }) => s.hit === hit && inView(rt))
-        .map(({ s, rt }) => {
+        .map(({ s, rt }, k) => {
           const label = `${fmt(rt)} · ${s.label ?? (s.hit ? 'Hit' : 'Miss')}`;
           return (
             <button
-              key={s.t}
+              key={`${s.t}:${k}`}
               type="button"
               className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[opacity,scale] hover:scale-150 ${rt > time ? 'opacity-40' : ''} ${
                 hit ? 'size-2' : 'size-3 border-2 bg-surface'
@@ -941,13 +976,14 @@ function Timeline({
           <div className="relative h-5 flex-1 rounded-sm bg-surface-2/50">
             {spans
               .filter((sp) => inView(sp.start - start, sp.end - start))
-              .map((sp) => {
+              .map((sp, k) => {
                 const t0 = Math.max(from, sp.start - start);
                 const t1 = Math.min(from + span, sp.end - start);
                 const label = `${sp.label} · ${fmt(sp.at - start)}`;
                 return (
                   <button
-                    key={sp.start}
+                    // A dash flick and a tracking miss can start together.
+                    key={`${sp.start}:${k}`}
                     type="button"
                     className={`absolute top-1 bottom-1 min-w-1 rounded-sm transition-opacity hover:brightness-125 ${sp.start - start > time ? 'opacity-40' : ''}`}
                     style={{ left: x(t0), width: `${((t1 - t0) / span) * 100}%`, background: sp.color }}

@@ -1,43 +1,42 @@
 // The Advice card's evidence popup: short looping clips of the moments a habit
 // showed up, across the recordings it came from.
 import { ChevronLeft, ChevronRight, Loader2, ZoomIn } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AdviceExample } from '../../lib/advice';
-import { analyse, MISS_COLORS, TRACK_STATE_COLORS, type MissKind, type TrackState } from '../../lib/aim/analysis';
+import { MISS_COLORS, TRACK_STATE_COLORS, type MissKind, type TrackState } from '../../lib/aim/analysis';
 import { evidenceTimes, gatherClips, type Clip, type Moment } from '../../lib/aim/evidence';
-import { aimUnits } from '../../lib/aim/geometry';
-import { buildReplay } from '../../lib/aim/replay';
+import { analyseRecording, type RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import type { AimRecording } from '../../lib/aim/store';
-import { decodeTrace } from '../../lib/aim/types';
-import { videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { href } from '../../lib/router';
 import { Button, Dialog } from '../ui';
-import { Replay } from './Replay';
+import { RecordingReplay } from './RecordingReplay';
 
-/** Seconds shown either side of a moment. */
-const PAD_S = 1.5;
-/** The moment ring shows this long around the moment, s. */
-const RING_S = 0.2;
+/** Shown either side of a moment, ms. */
+const PAD_MS = 1500;
 
-// Moments per recording and habit, kept for the session: finding them means
-// decoding and analysing the whole recording.
-const cache = new Map<string, Moment[]>();
+// Kept for the session: decoding and analysing a whole recording is the slow
+// part. Analyses only for the last few recordings (they are large); moments for all.
+const momentCache = new Map<string, Moment[]>();
+const analysed = new Map<string, RecordingAnalysis | null>();
+const KEEP_ANALYSED = 6;
+
+async function analyseRec(rec: AimRecording): Promise<RecordingAnalysis | null> {
+  if (analysed.has(rec.id)) return analysed.get(rec.id)!;
+  const run = rec.trace && rec.runId ? await db.runs.get(rec.runId) : undefined;
+  const out = analyseRecording(rec, run);
+  analysed.set(rec.id, out);
+  while (analysed.size > KEEP_ANALYSED) analysed.delete(analysed.keys().next().value!);
+  return out;
+}
 
 async function momentsFor(rec: AimRecording, group: string): Promise<Moment[]> {
   const key = `${rec.id}:${group}`;
-  const hit = cache.get(key);
+  const hit = momentCache.get(key);
   if (hit) return hit;
-  let out: Moment[] = [];
-  if (rec.trace) {
-    const run = rec.runId ? await db.runs.get(rec.runId) : undefined;
-    const { frames, clicks } = decodeTrace(rec.trace);
-    if (frames.length >= 2) {
-      const a = analyse(frames, clicks, aimUnits(frames, rec), run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
-      out = evidenceTimes(group, a, frames);
-    }
-  }
-  cache.set(key, out);
+  const a = await analyseRec(rec);
+  const out = a ? evidenceTimes(group, a.analysis, a.frames) : [];
+  momentCache.set(key, out);
   return out;
 }
 
@@ -97,6 +96,8 @@ export function EvidenceClips({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      // The replay uses the arrows to step frames when it has focus.
+      if (e.defaultPrevented) return;
       if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === 'ArrowRight') go(1);
     };
@@ -112,6 +113,7 @@ export function EvidenceClips({
         if (!o) setIndex(0);
       }}
       title={title}
+      className="w-[min(60rem,calc(100vw-2rem))]"
       description={clips.length ? `Clip ${i + 1} of ${clips.length}${loading ? '…' : ''}` : undefined}
     >
       {clip ? (
@@ -175,124 +177,46 @@ export function EvidenceClips({
 
 const fmtDate = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-/** One moment: the video looping ±1.5 s at half speed, or the replay when no video was saved. */
+/** One moment in its recording's replay (video when saved), looping ±1.5 s: the same player as the recording page. */
 function ClipPlayer({ rec, moment }: { rec: AimRecording; moment: Moment }) {
-  const [videoError, setVideoError] = useState(false);
-  if (rec.video && !videoError) return <VideoClip rec={rec} video={rec.video} moment={moment} onError={() => setVideoError(true)} />;
-  return <ReplayClip rec={rec} moment={moment} />;
-}
-
-function VideoClip({
-  rec,
-  video,
-  moment,
-  onError,
-}: {
-  rec: AimRecording;
-  video: NonNullable<AimRecording['video']>;
-  moment: Moment;
-  onError: () => void;
-}) {
-  const el = useRef<HTMLVideoElement>(null);
-  const [zoom, setZoom] = useState(true);
-  const [ring, setRing] = useState(false);
-  const at = (moment.t - (video.start + (video.offset ?? 0))) / 1000;
-  const from = Math.max(0, at - PAD_S);
-  const to = at + PAD_S;
-
-  const src = videoSrc(video.path);
-  // Load the video here (not as a prop) so the cleanup can free its decoder,
-  // then loop the window and show the ring at the moment.
+  const [data, setData] = useState<RecordingAnalysis | null | undefined>(() => (analysed.has(rec.id) ? analysed.get(rec.id) : undefined));
   useEffect(() => {
-    const v = el.current;
-    if (!v) return;
-    v.src = src;
-    v.defaultPlaybackRate = 0.5;
-    let raf = 0;
-    const tick = () => {
-      // Seeking before the video has loaded (or mid-seek) would restart the load every frame.
-      if (v.readyState >= 1 && !v.seeking && (v.currentTime >= to || v.ended || v.currentTime < from - 0.25)) v.currentTime = from;
-      setRing(Math.abs(v.currentTime - at) <= RING_S);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+    if (data !== undefined) return;
+    let stop = false;
+    analyseRec(rec).then((a) => !stop && setData(a));
     return () => {
-      cancelAnimationFrame(raf);
-      // Free the decoder when the clip changes or the popup closes.
-      v.removeAttribute('src');
-      v.load();
+      stop = true;
     };
-  }, [src, from, to, at]);
+  }, [rec, data]);
+  const loop = useMemo(() => {
+    const at = moment.t - (data?.start ?? 0);
+    return { from: Math.max(0, at - PAD_MS), to: at + PAD_MS };
+  }, [data, moment]);
+  const [time, setTime] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(true);
 
+  if (!data)
+    return (
+      <div className="flex aspect-video items-center justify-center rounded-md bg-surface-2 text-sm text-ink-3">
+        {data === null ? 'This recording has no replay.' : <Loader2 className="size-5 animate-spin" aria-label="Loading clip" />}
+      </div>
+    );
   return (
     <div>
-      <div className="relative aspect-video overflow-hidden rounded-md bg-black">
-        <video
-          ref={el}
-          muted
-          playsInline
-          autoPlay
-          preload="auto"
-          className="absolute inset-0 size-full object-contain transition-transform"
-          style={{ transform: zoom ? 'scale(2)' : undefined }}
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget;
-            v.playbackRate = 0.5;
-            v.currentTime = from;
-          }}
-          onPlay={(e) => (e.currentTarget.playbackRate = 0.5)}
-          onError={onError}
-        />
-        <div
-          className="pointer-events-none absolute left-1/2 top-1/2 size-16 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-opacity"
-          style={{ borderColor: toneColor(moment.tone), opacity: ring ? 1 : 0 }}
-          aria-hidden
-        />
-      </div>
+      <RecordingReplay rec={rec} data={data} time={time ?? loop.from} onTime={setTime} loop={loop} autoPlay zoom={rec.video && zoom ? 2 : 1} />
       <div className="mt-2 flex items-center justify-between text-xs text-ink-3">
-        <span>
-          {recordingTitleShort(rec)} · looping 3 s at half speed
-        </span>
-        <button
-          type="button"
-          onClick={() => setZoom((z) => !z)}
-          aria-pressed={zoom}
-          className={`flex items-center gap-1 rounded-md px-2 py-1 ${zoom ? 'bg-surface-2 text-ink' : 'hover:bg-surface-2'}`}
-        >
-          <ZoomIn className="size-3.5" /> Zoom on crosshair
-        </button>
+        <span>{rec.video ? 'Looping 3 s around the moment' : 'No video was saved for this recording; showing the reconstruction, looping 3 s around the moment.'}</span>
+        {rec.video ? (
+          <button
+            type="button"
+            onClick={() => setZoom((z) => !z)}
+            aria-pressed={zoom}
+            className={`flex items-center gap-1 rounded-md px-2 py-1 ${zoom ? 'bg-surface-2 text-ink' : 'hover:bg-surface-2'}`}
+          >
+            <ZoomIn className="size-3.5" /> Zoom on crosshair
+          </button>
+        ) : null}
       </div>
-    </div>
-  );
-}
-
-const recordingTitleShort = (r: AimRecording) => r.scenario ?? r.label ?? 'Recording';
-
-/** No video: the replay in crosshair view, starting just before the moment. */
-function ReplayClip({ rec, moment }: { rec: AimRecording; moment: Moment }) {
-  const data = useMemo(() => {
-    if (!rec.trace) return null;
-    const { frames } = decodeTrace(rec.trace);
-    if (frames.length < 2) return null;
-    const units = aimUnits(frames, rec);
-    return { units, replay: buildReplay(frames, units), start: frames[0].t };
-  }, [rec]);
-  const [time, setTime] = useState(() => (data ? Math.max(0, moment.t - data.start - PAD_S * 1000) : 0));
-  if (!data) return null;
-  return (
-    <div>
-      <p className="mb-2 text-xs text-ink-3">No video was saved for this recording; showing the replay instead.</p>
-      <Replay
-        replay={data.replay}
-        shots={[{ t: moment.t, hit: false, color: toneColor(moment.tone), label: moment.label }]}
-        legend={[{ label: moment.label, color: toneColor(moment.tone) }]}
-        start={data.start}
-        hfov={data.units.hfov}
-        focal={data.units.focal}
-        screenW={rec.screenW}
-        time={time}
-        onTime={setTime}
-      />
     </div>
   );
 }
