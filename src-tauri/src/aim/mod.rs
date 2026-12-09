@@ -215,7 +215,35 @@ fn use_video_dir(app: &AppHandle, dir: std::path::PathBuf) -> Result<std::path::
     app.asset_protocol_scope().allow_directory(&dir, true).map_err(|e| e.to_string())?;
     let default = default_video_dir(app)?;
     *VIDEO_DIR.lock().unwrap() = (dir != default).then(|| dir.clone());
+    remux_old_videos(dir.clone());
     Ok(dir)
+}
+
+/// Rewrite videos saved as fragments by earlier versions as regular MP4s (see
+/// `steam::progressive`), newest first, in the background. Once per folder per run; a video that is open
+/// (playing) can't be replaced and is done next time.
+fn remux_old_videos(dir: std::path::PathBuf) {
+    static DONE: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+    {
+        let mut done = DONE.lock().unwrap();
+        if done.contains(&dir) {
+            return;
+        }
+        done.push(dir.clone());
+    }
+    std::thread::spawn(move || {
+        let Ok(entries) = std::fs::read_dir(&dir) else { return };
+        let mut videos: Vec<(u64, std::path::PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| Some((videofmt::parse_video_name(&e.file_name().to_string_lossy())?.0, e.path())))
+            .collect();
+        videos.sort_by_key(|v| std::cmp::Reverse(v.0));
+        for (_, path) in videos {
+            if let Err(e) = steam::remux_file(&path) {
+                eprintln!("remux video {}: {e}", path.display());
+            }
+        }
+    });
 }
 
 /// Set the video folder (empty = default). Returns the folder in use.

@@ -136,6 +136,319 @@ pub fn clean_init(b: &[u8]) -> Vec<u8> {
     out
 }
 
+// ---- Remux ------------------------------------------------------------------------
+//
+// Steam's footage is fragmented MP4, made for streaming: a `moov` with empty tables,
+// then a `moof`+`mdat` per frame. A player opening a saved clip had to read the whole
+// file to find its frames (WebView2: about 6 s for 180 MB). A `sidx` index made it
+// open fast, but then WebView2 played any part it had already played once at under
+// half the frames: every loop of an evidence clip, every scrub back. So a clip is
+// saved as a regular MP4 instead: the same frames, untouched, in one `mdat`, with
+// the `moov`'s tables listing every frame's place, length, timing and key frames.
+// Players open it from the `moov` alone and seek straight to any frame. Nothing is
+// re-encoded.
+
+/// One frame of a fragmented clip.
+struct Sample {
+    pos: usize,
+    size: usize,
+    duration: u32,
+    /// Composition (display) time minus decode time.
+    cto: i64,
+    /// A key frame: decoding can start here.
+    key: bool,
+}
+
+/// Reads big-endian numbers one after another.
+struct Reader<'a> {
+    b: &'a [u8],
+    p: usize,
+}
+
+impl Reader<'_> {
+    fn u32(&mut self) -> Option<u32> {
+        let v = be_u32(self.b, self.p)? as u32;
+        self.p += 4;
+        Some(v)
+    }
+    fn u64(&mut self) -> Option<u64> {
+        let v = be_u64(self.b, self.p)?;
+        self.p += 8;
+        Some(v)
+    }
+    /// The next u32 if the flag says it's there.
+    fn opt(&mut self, there: bool) -> Option<Option<u32>> {
+        if there { self.u32().map(Some) } else { Some(None) }
+    }
+}
+
+/// Defaults for every fragment (`moov/mvex/trex`): duration, size, flags.
+type Defaults = (Option<u32>, Option<u32>, Option<u32>);
+
+fn trex_defaults(b: &[u8]) -> Defaults {
+    match find(b, &[b"moov", b"mvex", b"trex"]) {
+        Some((t, _)) => (be_u32(b, t + 20).map(|v| v as u32), be_u32(b, t + 24).map(|v| v as u32), be_u32(b, t + 28).map(|v| v as u32)),
+        None => (None, None, None),
+    }
+}
+
+/// Adds the frames of the `moof` at `o` (one track). Its `tfhd` says where its data
+/// starts and overrides the defaults; each `trun` lists frames with what differs.
+fn moof_samples(b: &[u8], o: usize, s: usize, defaults: Defaults, out: &mut Vec<Sample>) -> Option<()> {
+    let trafs: Vec<_> = boxes(b, o + 8, o + s).into_iter().filter(|(t, _, _)| t == b"traf").collect();
+    let [(_, to, ts)] = trafs[..] else { return None };
+    let (mut dur, mut size, mut flags) = defaults;
+    // Without a base offset, data is counted from the start of the moof.
+    let mut base = o;
+    let mut next = None;
+    for (t, bo, _) in boxes(b, to + 8, to + ts) {
+        let version = b[bo + 8];
+        let f = be_u32(b, bo + 8)? as u32 & 0xff_ffff;
+        let mut r = Reader { b, p: bo + 12 };
+        match &t {
+            b"tfhd" => {
+                r.u32()?; // track
+                if f & 1 != 0 {
+                    base = usize::try_from(r.u64()?).ok()?;
+                }
+                r.opt(f & 2 != 0)?; // sample description index
+                dur = r.opt(f & 8 != 0)?.or(dur);
+                size = r.opt(f & 0x10 != 0)?.or(size);
+                flags = r.opt(f & 0x20 != 0)?.or(flags);
+            }
+            b"trun" => {
+                let count = r.u32()? as usize;
+                let offset = r.opt(f & 1 != 0)?;
+                let first = r.opt(f & 4 != 0)?;
+                // At the offset from the base, or straight after the previous run.
+                let mut pos = match offset {
+                    Some(d) => base.checked_add_signed(d as i32 as isize)?,
+                    None => next.unwrap_or(base),
+                };
+                for k in 0..count {
+                    let duration = r.opt(f & 0x100 != 0)?.or(dur)?;
+                    let size = r.opt(f & 0x200 != 0)?.or(size)? as usize;
+                    let fl = r.opt(f & 0x400 != 0)?.or(if k == 0 { first } else { None }).or(flags).unwrap_or(0);
+                    let cto = match r.opt(f & 0x800 != 0)? {
+                        Some(c) if version == 1 => c as i32 as i64,
+                        Some(c) => c as i64,
+                        None => 0,
+                    };
+                    if pos.checked_add(size)? > b.len() {
+                        return None;
+                    }
+                    out.push(Sample { pos, size, duration, cto, key: fl & 0x0001_0000 == 0 });
+                    pos += size;
+                }
+                next = Some(pos);
+            }
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+/// A box from its type and contents.
+fn mk(ty: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(8 + body.len());
+    v.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+    v.extend_from_slice(ty);
+    v.extend_from_slice(body);
+    v
+}
+
+/// A table box (version 0 or 1, no flags) of entries of u32 fields.
+fn table(ty: &[u8; 4], version: u8, head: &[u32], entries: impl IntoIterator<Item = u32>) -> Vec<u8> {
+    let mut body = vec![version, 0, 0, 0];
+    for v in head.iter().copied().chain(entries) {
+        body.extend_from_slice(&v.to_be_bytes());
+    }
+    mk(ty, &body)
+}
+
+/// Runs of equal values: (count, value).
+fn runs<T: PartialEq + Copy>(v: impl Iterator<Item = T>) -> Vec<(u32, T)> {
+    let mut out: Vec<(u32, T)> = Vec::new();
+    for x in v {
+        match out.last_mut() {
+            Some((n, y)) if *y == x => *n += 1,
+            _ => out.push((1, x)),
+        }
+    }
+    out
+}
+
+/// The sample tables for these frames, stored one after another from `data_at`.
+fn sample_tables(samples: &[Sample], data_at: u64) -> Vec<u8> {
+    let n = samples.len() as u32;
+    let mut out = Vec::new();
+    let stts = runs(samples.iter().map(|s| s.duration));
+    out.extend(table(b"stts", 0, &[stts.len() as u32], stts.iter().flat_map(|&(c, d)| [c, d])));
+    if samples.iter().any(|s| s.cto != 0) {
+        let ctts = runs(samples.iter().map(|s| s.cto));
+        let version = u8::from(samples.iter().any(|s| s.cto < 0));
+        out.extend(table(b"ctts", version, &[ctts.len() as u32], ctts.iter().flat_map(|&(c, o)| [c, o as u32])));
+    }
+    out.extend(table(b"stsc", 0, &[1], [1, n, 1])); // one chunk holding every frame
+    out.extend(table(b"stsz", 0, &[0, n], samples.iter().map(|s| s.size as u32)));
+    out.extend(table(b"co64", 0, &[1], [(data_at >> 32) as u32, data_at as u32]));
+    if samples.iter().any(|s| !s.key) {
+        let keys: Vec<u32> = (1..=n).filter(|&k| samples[k as usize - 1].key).collect();
+        out.extend(table(b"stss", 0, &[keys.len() as u32], keys));
+    }
+    out
+}
+
+/// A child box's replacement (empty drops it), or None to keep it.
+type Edit<'a> = &'a dyn Fn(&[u8; 4], &[u8]) -> Option<Vec<u8>>;
+
+/// The container box at `o` rebuilt from its children: `edit` gives a child's
+/// replacement (empty drops it); other containers on the way down are rebuilt the
+/// same way, and anything else is copied.
+fn rebuild(b: &[u8], o: usize, s: usize, edit: Edit) -> Vec<u8> {
+    let mut body = Vec::with_capacity(s);
+    for (t, co, cs) in boxes(b, o + 8, o + s) {
+        if let Some(r) = edit(&t, &b[co..co + cs]) {
+            body.extend(r);
+        } else if matches!(&t, b"trak" | b"edts" | b"mdia" | b"minf" | b"stbl") {
+            body.extend(rebuild(b, co, cs, edit));
+        } else {
+            body.extend_from_slice(&b[co..co + cs]);
+        }
+    }
+    mk(&b[o + 4..o + 8], &body)
+}
+
+/// A copy of a full box with the duration (32-bit at `at32` in version 0, 64-bit at
+/// `at64` in version 1) set to `d`.
+fn with_duration(bx: &[u8], at32: usize, at64: usize, d: u64) -> Vec<u8> {
+    let mut v = bx.to_vec();
+    if v[8] == 1 {
+        v[at64..at64 + 8].copy_from_slice(&d.to_be_bytes());
+    } else {
+        v[at32..at32 + 4].copy_from_slice(&(d as u32).to_be_bytes());
+    }
+    v
+}
+
+/// A fragmented clip (one track) as a regular MP4: `ftyp`, the `moov` with every
+/// frame in its tables, and one `mdat` with the frames in the same order. Presents
+/// the same frames at the same times. None if it isn't a complete fragmented clip.
+pub fn progressive(b: &[u8]) -> Option<Vec<u8>> {
+    let top = boxes(b, 0, b.len());
+    if top.last().map(|&(_, o, s)| o + s) != Some(b.len()) {
+        return None;
+    }
+    let &(_, mo, ms) = top.iter().find(|(t, _, _)| t == b"moov")?;
+    if boxes(b, mo + 8, mo + ms).iter().filter(|(t, _, _)| t == b"trak").count() != 1 {
+        return None;
+    }
+    let defaults = trex_defaults(b);
+    let mut samples = Vec::new();
+    for &(t, o, s) in &top {
+        match &t {
+            b"moof" => moof_samples(b, o, s, defaults, &mut samples)?,
+            b"ftyp" | b"moov" | b"mdat" | b"free" | b"skip" | b"sidx" | b"styp" | b"prft" => {}
+            _ => return None,
+        }
+    }
+    if samples.is_empty() {
+        return None;
+    }
+
+    // Durations: the track's in its own units; the movie's (and the edit's) in the
+    // movie's, from where the edit list starts showing it.
+    let track = parse_init(b)?;
+    let media: u64 = samples.iter().map(|s| s.duration as u64).sum();
+    let (h, _) = find(b, &[b"moov", b"mvhd"])?;
+    let movie_scale = be_u32(b, if b[h + 8] == 1 { h + 28 } else { h + 20 })?.max(1);
+    let shown = media.saturating_sub(track.shift as u64);
+    let movie = u64::try_from((shown as u128 * movie_scale as u128).div_ceil(track.timescale as u128)).ok()?;
+    if media > u32::MAX as u64 || movie > u32::MAX as u64 {
+        return None; // over an hour at Steam's time scale: kept as it was
+    }
+
+    let payload: u64 = samples.iter().map(|s| s.size as u64).sum();
+    let large = payload + 8 > u32::MAX as u64;
+    let ftyp = mk(b"ftyp", b"isom\0\0\x02\0isomiso6mp41");
+    let moov = |data_at: u64| {
+        rebuild(b, mo, ms, &|t, bx| match t {
+            b"mvex" | b"ctts" | b"stss" | b"stsc" | b"stsz" | b"stco" | b"co64" => Some(Vec::new()),
+            b"stts" => Some(sample_tables(&samples, data_at)),
+            b"mvhd" => Some(with_duration(bx, 24, 32, movie)),
+            b"tkhd" => Some(with_duration(bx, 28, 36, movie)),
+            b"mdhd" => Some(with_duration(bx, 24, 32, media)),
+            // One edit: it now lasts as long as the frames it shows.
+            b"elst" if be_u32(bx, 12) == Some(1) => Some(with_duration(bx, 16, 16, movie)),
+            _ => None,
+        })
+    };
+    // The tables' size doesn't depend on where the frames start.
+    let data_at = (ftyp.len() + moov(0).len() + if large { 16 } else { 8 }) as u64;
+    let mut out = Vec::with_capacity((data_at + payload) as usize);
+    out.extend(ftyp);
+    out.extend(moov(data_at));
+    if large {
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(b"mdat");
+        out.extend_from_slice(&(payload + 16).to_be_bytes());
+    } else {
+        out.extend_from_slice(&((payload + 8) as u32).to_be_bytes());
+        out.extend_from_slice(b"mdat");
+    }
+    for s in &samples {
+        out.extend_from_slice(&b[s.pos..s.pos + s.size]);
+    }
+    Some(out)
+}
+
+/// Whether the file at `path` is still fragmented: a `moof` (or the `sidx` earlier
+/// versions added) comes before any `mdat`. Reads only box headers.
+fn is_fragmented(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else { return false };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut o = 0u64;
+    let mut h = [0u8; 16];
+    while o + 16 <= len {
+        if f.seek(SeekFrom::Start(o)).is_err() || f.read_exact(&mut h).is_err() {
+            return false;
+        }
+        match &h[4..8] {
+            b"moof" | b"sidx" => return true,
+            b"mdat" => return false,
+            _ => {}
+        }
+        let size = match u32::from_be_bytes(h[..4].try_into().unwrap()) {
+            1 => u64::from_be_bytes(h[8..16].try_into().unwrap()),
+            s => s as u64,
+        };
+        if size < 8 {
+            return false;
+        }
+        o += size;
+    }
+    false
+}
+
+/// Rewrite a clip saved fragmented (by earlier versions) as a regular MP4.
+/// Ok(false) if it is one already, or can't be. Written beside it and renamed over
+/// it, so a failure leaves it as it was.
+pub fn remux_file(path: &Path) -> Result<bool, String> {
+    if !is_fragmented(path) {
+        return Ok(false);
+    }
+    let b = fs::read(path).map_err(|e| e.to_string())?;
+    let Some(out) = progressive(&b) else { return Ok(false) };
+    let tmp = path.with_extension("remux.part");
+    fs::write(&tmp, &out).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(true)
+}
+
 // ---- Sessions -----------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -415,6 +728,8 @@ pub fn make_clip(roots: &[PathBuf], start: f64, end: f64, out_dir: &Path, now: f
         let b = fs::read(&s.chunks[i].path).map_err(|e| e.to_string())?;
         out.extend(rebase_chunk(&b, base).ok_or("unexpected chunk layout")?);
     }
+    // As fragments, the player reads the whole file before it can play.
+    let out = progressive(&out).unwrap_or(out);
     // Presentation time 0 shows media time `shift` (edit list).
     let shift_ms = s.track.shift as f64 * 1000.0 / s.track.timescale as f64;
     let first = (cover[0].1 + shift_ms - CAPTURE_DELAY_MS).round();
@@ -513,7 +828,9 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().len(), bytes);
         let b = fs::read(&path).unwrap();
         assert!(parse_init(&b).unwrap().video);
-        assert_eq!(chunk_start(&b[find(&b, &[b"moof"]).unwrap().0..]), Some(0));
+        // Still shows from the B-frame delay on (0.2 s), which `start` counts in.
+        assert_eq!(parse_init(&b).unwrap().shift, parse_init(&fragmented(&root, 1, 4)).unwrap().shift);
+        assert!(parse_init(&b).unwrap().shift > 0);
         // Nothing before the footage.
         let Clip::None(w) = make_clip(std::slice::from_ref(&root), t0 - 60_000.0, t0 - 50_000.0, &out, now).unwrap() else { panic!() };
         assert!(w.reason.contains("doesn't cover"));
@@ -522,6 +839,111 @@ mod tests {
         // No folder at all.
         let Clip::None(w) = make_clip(&[], t0, t0 + 1000.0, &out, now).unwrap() else { panic!() };
         assert!(w.reason.contains("wasn't found"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A clip as it was saved before it was remuxed: init plus the chunks covering it.
+    fn fragmented(root: &Path, first: usize, last: usize) -> Vec<u8> {
+        let s = read_session(&session_dirs(root)[0]).unwrap();
+        let mut out = clean_init(&fs::read(&s.init).unwrap());
+        let base = (s.chunks[first].media_ms * s.track.timescale as f64 / 1000.0).round() as u64;
+        for c in &s.chunks[first..=last] {
+            out.extend(rebase_chunk(&fs::read(&c.path).unwrap(), base).unwrap());
+        }
+        out
+    }
+
+    /// The u32 fields of a table box in `moov/trak/mdia/minf/stbl`, after version and flags.
+    fn fields(b: &[u8], ty: &[u8; 4]) -> Option<Vec<u32>> {
+        let (o, s) = find(b, &[b"moov", b"trak", b"mdia", b"minf", b"stbl", ty])?;
+        Some((o + 12..o + s).step_by(4).map(|p| be_u32(b, p).unwrap() as u32).collect())
+    }
+
+    #[test]
+    fn saves_clips_as_regular_mp4() {
+        let t0 = 1_700_000_300_000.0;
+        let root = fixture(t0);
+        let out = root.parent().unwrap().join("out");
+        let Clip::Ready { path, .. } = make_clip(std::slice::from_ref(&root), t0 + 2200.0, t0 + 3500.0, &out, t0 + 60_000.0).unwrap() else { panic!() };
+        let b = fs::read(&path).unwrap();
+        let top: Vec<[u8; 4]> = boxes(&b, 0, b.len()).into_iter().map(|(t, _, _)| t).collect();
+        assert_eq!(top, [*b"ftyp", *b"moov", *b"mdat"]);
+        assert!(find(&b, &[b"moov", b"mvex"]).is_none());
+        assert!(!is_fragmented(&path));
+
+        // The same frames as the fragments (chunks 1..4), in order, where the tables say.
+        let frag = fragmented(&root, 1, 4);
+        let mut frames = Vec::new();
+        for (t, o, s) in boxes(&frag, 0, frag.len()) {
+            if &t == b"moof" {
+                moof_samples(&frag, o, s, trex_defaults(&frag), &mut frames).unwrap();
+            }
+        }
+        let n = frames.len();
+        assert!(n > 10);
+        let stsz = fields(&b, b"stsz").unwrap();
+        assert_eq!(stsz[..2], [0, n as u32]);
+        let co64 = fields(&b, b"co64").unwrap();
+        let mut at = ((co64[1] as u64) << 32 | co64[2] as u64) as usize;
+        let (mdat, _) = find(&b, &[b"mdat"]).unwrap();
+        assert_eq!(at, mdat + 8);
+        for (k, f) in frames.iter().enumerate() {
+            assert_eq!(stsz[2 + k] as usize, f.size);
+            assert_eq!(&b[at..at + f.size], &frag[f.pos..f.pos + f.size], "frame {k}");
+            at += f.size;
+        }
+        assert_eq!(at, b.len());
+        assert_eq!(fields(&b, b"stsc").unwrap(), [1, 1, n as u32, 1]);
+
+        // Their timing: durations adding up to the 4 s of chunks, and display offsets.
+        let stts = fields(&b, b"stts").unwrap();
+        let durations: Vec<u32> = stts[1..].chunks(2).flat_map(|r| std::iter::repeat_n(r[1], r[0] as usize)).collect();
+        assert_eq!(durations, frames.iter().map(|f| f.duration).collect::<Vec<_>>());
+        let timescale = parse_init(&b).unwrap().timescale;
+        assert_eq!(durations.iter().map(|&d| d as u64).sum::<u64>(), 4 * timescale);
+        let (m, _) = find(&b, &[b"moov", b"trak", b"mdia", b"mdhd"]).unwrap();
+        assert_eq!(be_u32(&b, m + 24), Some(4 * timescale));
+        if let Some(ctts) = fields(&b, b"ctts") {
+            let offsets: Vec<i64> = ctts[1..].chunks(2).flat_map(|r| std::iter::repeat_n(r[1] as i32 as i64, r[0] as usize)).collect();
+            assert_eq!(offsets, frames.iter().map(|f| f.cto).collect::<Vec<_>>());
+        } else {
+            assert!(frames.iter().all(|f| f.cto == 0));
+        }
+        // Key frames: some frames aren't, and the table lists exactly those that are.
+        let keys: Vec<u32> = (1..=n as u32).filter(|&k| frames[k as usize - 1].key).collect();
+        assert!(!keys.is_empty() && keys.len() < n, "{} key frames of {n}", keys.len());
+        assert_eq!(fields(&b, b"stss").unwrap()[1..], keys[..]);
+        // The edit list still starts at the same media time, now with the length it shows.
+        assert_eq!(parse_init(&b).unwrap().shift, parse_init(&frag).unwrap().shift);
+
+        // Already regular: nothing to do.
+        assert!(progressive(&b).is_none());
+        assert_eq!(remux_file(&path), Ok(false));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn remuxes_clips_saved_as_fragments() {
+        let t0 = 1_700_000_400_000.0;
+        let root = fixture(t0);
+        let out = root.parent().unwrap().join("out");
+        let Clip::Ready { path, .. } = make_clip(std::slice::from_ref(&root), t0 + 2200.0, t0 + 3500.0, &out, t0 + 60_000.0).unwrap() else { panic!() };
+        let saved = fs::read(&path).unwrap();
+        let frag = fragmented(&root, 1, 4);
+        // As saved before: fragments; and fragments with a mark and an index after the moov.
+        let (mo, ms) = find(&frag, &[b"moov"]).unwrap();
+        let mut indexed = frag[..mo + ms].to_vec();
+        indexed.extend(mk(b"free", b"hone-index-2"));
+        indexed.extend(mk(b"sidx", &[0; 32]));
+        indexed.extend_from_slice(&frag[mo + ms..]);
+        for old in [frag, indexed] {
+            fs::write(&path, &old).unwrap();
+            assert!(is_fragmented(&path));
+            assert_eq!(remux_file(&path), Ok(true));
+            assert_eq!(fs::read(&path).unwrap(), saved);
+            assert_eq!(remux_file(&path), Ok(false)); // only once
+            assert!(!path.with_extension("remux.part").exists());
+        }
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 

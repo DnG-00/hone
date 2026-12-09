@@ -270,17 +270,21 @@ export function Replay({
     for (let k = 0; k < b.length; k++) if (b.start(k) <= v.currentTime && v.currentTime <= b.end(k)) return;
     setBuffering(true);
   };
+  // A newly loaded video shows its first frame before it has moved to where the
+  // replay is: hidden until it gets there, so the wrong moment never flashes up.
+  const [placed, setPlaced] = useState(false);
+  const waiting = buffering || !placed;
   // Only show the spinner when loading takes a moment, so quick hiccups don't flash it.
   const [slow, setSlow] = useState(false);
   useEffect(() => {
-    if (!buffering) return;
+    if (!waiting) return;
     const id = setTimeout(() => setSlow(true), 300);
     return () => {
       clearTimeout(id);
       setSlow(false);
     };
-  }, [buffering]);
-  const showLoading = buffering && slow;
+  }, [waiting]);
+  const showLoading = waiting && slow;
   // A video attached while the page is open (found in Steam's footage): show it.
   const [videoFor, setVideoFor] = useState(video?.src ?? null);
   if ((video?.src ?? null) !== videoFor) {
@@ -588,7 +592,7 @@ export function Replay({
     <div ref={box} tabIndex={0} onKeyDown={onKey} className="outline-none" aria-label="Replay (Space play/pause, arrows step, Shift+arrows previous/next miss)">
       {isVideo && video ? (
         <div className="relative overflow-hidden rounded-md bg-black" style={{ width, height }}>
-          <div className="absolute inset-0 transition-transform" style={zoom > 1 ? { transform: `scale(${zoom})` } : undefined}>
+          <div className={`absolute inset-0 transition-transform ${placed ? '' : 'opacity-0'}`} style={zoom > 1 ? { transform: `scale(${zoom})` } : undefined}>
             <video
               ref={videoEl}
               preload="auto"
@@ -598,12 +602,20 @@ export function Replay({
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 if (v.videoWidth && v.videoHeight) setVideoSize([v.videoWidth, v.videoHeight]);
-                v.currentTime = Math.max(0, (start + timeRef.current - vStart) / 1000);
+                const at = Math.max(0, (start + timeRef.current - vStart) / 1000);
+                v.currentTime = at;
+                if (at === 0) setPlaced(true); // already there
               }}
-              onLoadStart={updateBuffering}
+              onLoadStart={(e) => {
+                setPlaced(false);
+                updateBuffering(e);
+              }}
               onWaiting={() => setBuffering(true)}
               onSeeking={onSeeking}
-              onSeeked={updateBuffering}
+              onSeeked={(e) => {
+                setPlaced(true);
+                updateBuffering(e);
+              }}
               onLoadedData={updateBuffering}
               onCanPlay={updateBuffering}
               onPlaying={updateBuffering}
