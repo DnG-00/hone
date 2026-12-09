@@ -41,7 +41,7 @@ export default function App() {
       <div className="flex min-h-screen">
         <Sidebar route={route} />
         <main className="min-w-0 flex-1">
-          <div className="mx-auto max-w-[1100px] px-8 py-8">
+          <div className="mx-auto max-w-[1400px] px-5 py-5">
             <Page route={route} />
           </div>
         </main>

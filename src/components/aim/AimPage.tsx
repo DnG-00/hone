@@ -32,7 +32,6 @@ export function AimPage() {
         <AimEmpty settings={settings} />
       ) : (
         <div className="space-y-4">
-          <AdviceCard recordings={recordings} />
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader title="Why you miss" description="All misses in these recordings. Hover a row for what it means." />
@@ -42,6 +41,7 @@ export function AimPage() {
             </Card>
             <ShotGrouping recordings={filtered} />
           </div>
+          <AdviceCard recordings={recordings} />
           <a
             href={href({ page: 'recordings' })}
             className="flex items-center justify-between rounded-xl border border-line bg-surface px-5 py-3 text-sm shadow-xs hover:border-line-strong hover:text-accent"

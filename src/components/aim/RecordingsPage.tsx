@@ -13,6 +13,8 @@ import { useAimRecordings } from './useAimRecordings';
 /** Every aim recording: named scenarios as cards, unnamed recordings as a list. */
 export function RecordingsPage() {
   const { recordings, settings, game, setGame, games, filtered } = useAimRecordings();
+  const [view, setView] = useState<View>('recent');
+  const keptCount = useMemo(() => filtered.filter((r) => r.keep).length, [filtered]);
   if (!recordings) return null;
 
   return (
@@ -20,9 +22,32 @@ export function RecordingsPage() {
       <PageHeader
         title="Recordings"
         description="Your aim capture recordings, grouped by scenario."
-        actions={<GameSelect games={games} game={game} onChange={setGame} settings={settings} />}
+        actions={
+          <>
+            {filtered.length > 0 && (
+              <Segmented
+                label="Which recordings"
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'recent', label: 'Recent' },
+                  {
+                    value: 'kept',
+                    label: (
+                      <>
+                        <Star />
+                        Kept{keptCount > 0 && <span className="num text-ink-3">{keptCount}</span>}
+                      </>
+                    ),
+                  },
+                ]}
+              />
+            )}
+            <GameSelect games={games} game={game} onChange={setGame} settings={settings} />
+          </>
+        }
       />
-      {filtered.length === 0 ? <AimEmpty settings={settings} /> : <ScenarioGroups recordings={filtered} settings={settings} />}
+      {filtered.length === 0 ? <AimEmpty settings={settings} /> : <ScenarioGroups recordings={filtered} settings={settings} view={view} />}
     </>
   );
 }
@@ -40,11 +65,9 @@ type View = 'recent' | 'kept';
  * scenarios get a card each in a grid, showing their newest few recordings;
  * recordings without a scenario name stay a plain list underneath.
  */
-function ScenarioGroups({ recordings, settings }: { recordings: AimRecording[]; settings?: Settings }) {
-  const [view, setView] = useState<View>('recent');
+function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecording[]; settings?: Settings; view: View }) {
   const [allCards, setAllCards] = useState(false);
   const [allUnnamed, setAllUnnamed] = useState(false);
-  const keptCount = useMemo(() => recordings.filter((r) => r.keep).length, [recordings]);
   const groups = useMemo(
     () => groupByScenario(view === 'kept' ? recordings.filter((r) => r.keep) : recordings),
     [recordings, view],
@@ -56,25 +79,6 @@ function ScenarioGroups({ recordings, settings }: { recordings: AimRecording[]; 
 
   return (
     <section className="space-y-4">
-      <div className="flex justify-end">
-        <Segmented
-          label="Which recordings"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'recent', label: 'Recent' },
-            {
-              value: 'kept',
-              label: (
-                <>
-                  <Star />
-                  Kept{keptCount > 0 && <span className="num text-ink-3">{keptCount}</span>}
-                </>
-              ),
-            },
-          ]}
-        />
-      </div>
 
       {groups.length === 0 && (
         <p className="rounded-xl border border-dashed border-line px-5 py-8 text-center text-sm text-ink-3">
