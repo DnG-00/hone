@@ -10,6 +10,7 @@ import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import type { AimRecording } from '../../lib/aim/store';
 import { href } from '../../lib/router';
 import { Button, Dialog } from '../ui';
+import { ExportVideoButton } from './ExportVideoButton';
 import { RecordingReplay } from './RecordingReplay';
 
 /** Shown either side of a moment, ms. */
@@ -205,6 +206,7 @@ function ClipPlayer({ rec, moment, extra }: { rec: AimRecording; moment: Moment;
                 Zoom
               </Button>
             ) : null}
+            <ExportVideoButton rec={rec} data={data} range={loop} />
             {extra}
           </>
         }

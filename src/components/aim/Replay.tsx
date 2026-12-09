@@ -80,6 +80,7 @@ export function Replay({
   zoom = 1,
   compact = false,
   toolbar,
+  videoToolbar,
 }: {
   replay: ReplayData;
   shots: ReplayMark[];
@@ -120,6 +121,8 @@ export function Replay({
   compact?: boolean;
   /** More controls at the right end of the toolbar. */
   toolbar?: ReactNode;
+  /** Controls for the video view only (hidden in the world, crosshair and path views). */
+  videoToolbar?: ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -684,14 +687,13 @@ export function Replay({
             onChange={setSpeed}
             options={[0.25, 0.5, 1].map((v) => ({ value: v, label: `${v}×` }))}
           />
+          {view === 'video' && videoToolbar}
           {toolbar}
           {!compact && (
             <Popover
               className="w-72 space-y-4"
               trigger={
-                <Button size="sm" className="h-8" icon={<SlidersHorizontal />}>
-                  Display
-                </Button>
+                <Button size="icon" className="h-8" aria-label="Settings" title="Settings" icon={<SlidersHorizontal />} />
               }
             >
               <Field label="Trail length">

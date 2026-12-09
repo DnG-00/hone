@@ -66,12 +66,9 @@ export function RecordingReplay({
       autoPlay={autoPlay}
       zoom={zoom}
       compact={compact}
-      toolbar={
-        <>
-          {toolbar}
-          <ExportVideoButton rec={rec} data={data} range={loop} />
-        </>
-      }
+      toolbar={toolbar}
+      // A clip (compact) places its own, among its controls.
+      videoToolbar={compact ? undefined : <ExportVideoButton rec={rec} data={data} range={loop} />}
     />
   );
 }
