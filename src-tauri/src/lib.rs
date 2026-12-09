@@ -54,6 +54,18 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| e.to_string())
 }
 
+/// Write an exported video to the .mp4 path the user picked. The video is the raw
+/// request body (not JSON, which would make it several times larger); the path is
+/// the percent-encoded `path` header.
+#[tauri::command]
+fn write_video_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Expected the video's bytes.".into()) };
+    let header = request.headers().get("path").and_then(|v| v.to_str().ok()).ok_or("Missing the file path.")?;
+    let path = PathBuf::from(percent_encoding::percent_decode_str(header).decode_utf8().map_err(|e| e.to_string())?.into_owned());
+    theme_ext(&path, &["mp4"])?;
+    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
 /// Start watching `dir`; stops any previous watcher.
 #[tauri::command]
 fn watch_stats_dir(app: AppHandle, watcher: State<Watcher>, dir: String) -> Result<(), String> {
@@ -75,6 +87,7 @@ pub fn run() {
             watch_stats_dir,
             read_text_file,
             write_text_file,
+            write_video_file,
             aim::aim_configure,
             aim::aim_status,
             aim::aim_take,

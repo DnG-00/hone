@@ -1,46 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
-import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
+import { captionAt, cssVar, drawOverlay, markPath, shotIndex, spanColors, type ReplayMark, type ReplaySpan } from '../../lib/aim/overlay';
+import { indexAt, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
 import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
 
+export type { ReplayMark, ReplaySpan };
 
-/**
- * A stretch of the recording to point out without covering the target (tracking
- * misses): its part of the trail is drawn in `color`, it has a tick on the
- * timeline, and a caption shows while it plays. Times are epoch ms.
- */
-export interface ReplaySpan {
-  start: number;
-  end: number;
-  /** Where to jump to, and the tick's position. */
-  at: number;
-  color: string;
-  label: string;
-}
 
-/** How long a caption stays after its stretch ends (ms of recording time). */
-const CAPTION_MS = 900;
 /** Jumping to a miss lands this long before it, to see it happen (ms). */
 const LEAD_MS = 300;
 /** Where jumping to a stretch should aim, so landing LEAD_MS before it is inside it (caption showing). */
 const spanJump = (sp: ReplaySpan) => Math.max(sp.at, sp.start + LEAD_MS);
-
-/** A click on the replay: hits filled, misses as rings; colour is a CSS value. */
-export interface ReplayMark {
-  t: number;
-  hit: boolean;
-  color: string;
-  /** What the shot was, shown on hover in the shot timeline. */
-  label?: string;
-}
-
-function markPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-}
 
 /** Legend entries for the markers (or, with shape 'line', coloured trail stretches). */
 export interface LegendItem {
@@ -76,105 +49,6 @@ const VIEW_HELP: Record<View, string> = {
   crosshair: 'Crosshair fixed in the centre, as you saw it.',
   overview: 'The whole recording at once.',
 };
-
-function cssVar(el: Element, value: string): string {
-  const m = /^var\((--[\w-]+)\)$/.exec(value);
-  return m ? getComputedStyle(el).getPropertyValue(m[1]).trim() : value;
-}
-
-/** Trail, clicks and detections projected onto the video (crosshair = centre). */
-function drawOverlay(o: {
-  ctx: CanvasRenderingContext2D;
-  w: number;
-  h: number;
-  i: number;
-  col: (v: string) => string;
-  replay: ReplayData;
-  shotIdx: { s: ReplayMark; i: number; rt: number }[];
-  time: number;
-  trailMs: number;
-  focal: number;
-  screenW: number;
-  showDetections: boolean;
-  showMarks: boolean;
-  /** Trail colour per frame for highlighted stretches (null = shaded by speed). */
-  spanColor: (string | null)[];
-}) {
-  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor } = o;
-  const scale = w / Math.max(1, screenW);
-  // Detections: offsets measured in the current frame itself.
-  const P = (dYaw: number, dPitch: number): [number, number] | null => {
-    if (Math.abs(dYaw) > 80 || Math.abs(dPitch) > 80) return null;
-    const [x, y] = projectDelta(dYaw, dPitch, focal);
-    return [w / 2 + x * scale, h / 2 + y * scale];
-  };
-  // Past aim directions, seen through the current camera.
-  const A = (k: number): [number, number] | null => {
-    const p = projectAim(replay.yaw[k], replay.pitch[k], replay.yaw[i], replay.pitch[i], focal);
-    return p && [w / 2 + p[0] * scale, h / 2 + p[1] * scale];
-  };
-  ctx.clearRect(0, 0, w, h);
-  if (showDetections) {
-    ctx.strokeStyle = col('var(--accent)');
-    ctx.lineWidth = 2;
-    for (const tg of replay.targets[i]) {
-      const p = P(tg.rx, tg.ry);
-      if (!p) continue;
-      ctx.beginPath();
-      if (tg.outline) {
-        // The target's real outline (degrees around its centre → pixels).
-        const px = (d: number) => focal * Math.tan((d * Math.PI) / 180) * scale;
-        tg.outline.forEach(([x, y], k) => (k ? ctx.lineTo(p[0] + px(x), p[1] + px(y)) : ctx.moveTo(p[0] + px(x), p[1] + px(y))));
-        ctx.closePath();
-      } else {
-        ctx.arc(p[0], p[1], Math.max(3, focal * Math.tan((tg.r * Math.PI) / 180) * scale), 0, Math.PI * 2);
-      }
-      ctx.stroke();
-    }
-  }
-  // Trail where the crosshair was, as seen from the current view; outlined to show on any background.
-  const [a, b] = trailRange(replay, time, trailMs);
-  ctx.lineCap = 'round';
-  for (const pass of [0, 1]) {
-    for (let k = Math.max(1, a); k <= b; k++) {
-      const p0 = A(k - 1);
-      const p1 = A(k);
-      if (!p0 || !p1) continue;
-      const age = 1 - (time - replay.t[k]) / trailMs;
-      ctx.globalAlpha = Math.max(0.2, Math.min(1, age));
-      const hl = showMarks ? spanColor[k] : null;
-      ctx.lineWidth = pass === 0 ? (hl ? 6.5 : 5) : hl ? 4 : 2.5;
-      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : hl ? col(hl) : speedColor(replay.speed[k], true);
-      ctx.beginPath();
-      ctx.moveTo(p0[0], p0[1]);
-      ctx.lineTo(p1[0], p1[1]);
-      ctx.stroke();
-    }
-  }
-  ctx.globalAlpha = 1;
-  // No crosshair drawn: the game's own is in the video, at the centre.
-  if (!showMarks) return;
-  for (const { s, i: si, rt } of shotIdx) {
-    if (rt > time || time - rt > Math.max(trailMs, 1000)) continue;
-    const p = A(si);
-    if (!p) continue;
-    markPath(ctx, p[0], p[1], s.hit ? 5 : 6);
-    ctx.lineWidth = 2.5;
-    if (s.hit) {
-      ctx.fillStyle = col(s.color);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-      ctx.stroke();
-    } else {
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-      ctx.lineWidth = 5;
-      ctx.stroke();
-      ctx.strokeStyle = col(s.color);
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-    }
-  }
-}
 
 
 const fmt = (ms: number) => {
@@ -319,31 +193,15 @@ export function Replay({
   }, [time]);
 
   const cam = useMemo(() => smoothCamera(replay, 600), [replay]);
-  const shotIdx = useMemo(
-    () => shots.map((s) => ({ s, i: indexAt(replay, s.t - start), rt: s.t - start })),
-    [shots, replay, start],
-  );
+  const shotIdx = useMemo(() => shotIndex(shots, replay, start), [shots, replay, start]);
   const misses = useMemo(
     () => [...shotIdx.filter((x) => !x.s.hit).map((x) => x.rt), ...spans.map((sp) => spanJump(sp) - start)].sort((a, b) => a - b),
     [shotIdx, spans, start],
   );
   // Trail colour per frame inside a highlighted stretch.
-  const spanColor = useMemo(() => {
-    const out = new Array<string | null>(replay.t.length).fill(null);
-    for (const sp of spans) {
-      for (let k = indexAt(replay, sp.start - start); k < replay.t.length && replay.t[k] <= sp.end - start; k++) out[k] = sp.color;
-    }
-    return out;
-  }, [spans, replay, start]);
+  const spanColor = useMemo(() => spanColors(spans, replay, start), [spans, replay, start]);
   // Caption: the latest stretch that has started, while it plays and fading after.
-  const caption = useMemo(() => {
-    if (!showMarks) return null;
-    const now = start + time;
-    let best: ReplaySpan | null = null;
-    for (const sp of spans) if (sp.start <= now && now <= sp.end + CAPTION_MS && (!best || sp.start > best.start)) best = sp;
-    if (!best) return null;
-    return { span: best, opacity: now <= best.end ? 1 : Math.max(0, 1 - (now - best.end) / CAPTION_MS) };
-  }, [spans, start, time, showMarks]);
+  const caption = useMemo(() => (showMarks ? captionAt(spans, start + time) : null), [spans, start, time, showMarks]);
 
   useEffect(() => {
     const el = box.current;
