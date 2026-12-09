@@ -615,7 +615,53 @@ export function Replay({
     [misses, onTime],
   );
 
+  // Zooming the video (recording page): the video and its overlay scale together
+  // around the centre, moved by `pan` (px). The compact player uses the `zoom` prop.
+  const [zoomView, setZoomView] = useState<{ scale: number; x: number; y: number }>({ scale: 1, x: 0, y: 0 });
+  const userZoom = !compact;
+  const scale = userZoom ? zoomView.scale : zoom;
+  const clampPan = (sc: number, x: number, y: number) => {
+    const mx = ((sc - 1) * width) / 2;
+    const my = ((sc - 1) * height) / 2;
+    return { scale: sc, x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
+  };
+  /** Zoom by `factor`, keeping the point `at` (px from the centre) where it is. */
+  const zoomBy = (factor: number, at: { x: number; y: number } = { x: 0, y: 0 }) =>
+    setZoomView((z) => {
+      let sc = Math.min(ZOOM_MAX, Math.max(1, z.scale * factor));
+      if (sc < 1.02) sc = 1;
+      return clampPan(sc, at.x - ((at.x - z.x) / z.scale) * sc, at.y - ((at.y - z.y) / z.scale) * sc);
+    });
+  const resetZoom = () => setZoomView({ scale: 1, x: 0, y: 0 });
+  // Ctrl+scroll zooms towards the pointer (plain scrolling still scrolls the page).
+  const videoBox = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef(zoomBy);
+  useEffect(() => {
+    zoomRef.current = zoomBy;
+  });
+  useEffect(() => {
+    const el = videoBox.current;
+    if (!el || !userZoom) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault(); // not the browser's page zoom
+      const r = el.getBoundingClientRect();
+      zoomRef.current(e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [userZoom, isVideo, video]);
+  // Dragging moves the zoomed-in view.
+  const panDrag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+
   const onKey = (e: React.KeyboardEvent) => {
+    if (userZoom && isVideo && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
+      e.preventDefault();
+      if (e.key === '0') resetZoom();
+      else zoomBy(e.key === '-' ? 1 / ZOOM_STEP : ZOOM_STEP);
+      return;
+    }
     if (e.key === ' ') {
       e.preventDefault();
       togglePlay();
@@ -631,10 +677,32 @@ export function Replay({
   };
 
   return (
-    <div ref={box} tabIndex={0} onKeyDown={onKey} className="outline-none" aria-label="Replay (Space play/pause, arrows step, Shift+arrows previous/next miss)">
+    <div ref={box} tabIndex={0} onKeyDown={onKey} className="outline-none" aria-label="Replay (Space play/pause, arrows step, Shift+arrows previous/next miss, + and − zoom the video)">
       {isVideo && video ? (
-        <div className="relative overflow-hidden rounded-md bg-black" style={{ width, height }}>
-          <div className={`absolute inset-0 transition-transform ${placed ? '' : 'opacity-0'}`} style={zoom > 1 ? { transform: `scale(${zoom})` } : undefined}>
+        <div ref={videoBox} className="group/video relative overflow-hidden rounded-md bg-black" style={{ width, height }}>
+          <div
+            className={`absolute inset-0 ${panning ? '' : 'transition-transform duration-150'} ${placed ? '' : 'opacity-0'} ${userZoom && scale > 1 ? (panning ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+            style={scale > 1 ? { transform: `translate(${userZoom ? zoomView.x : 0}px, ${userZoom ? zoomView.y : 0}px) scale(${scale})` } : undefined}
+            onPointerDown={(e) => {
+              if (!userZoom || zoomView.scale <= 1 || e.button !== 0) return;
+              panDrag.current = { x: e.clientX, y: e.clientY, px: zoomView.x, py: zoomView.y };
+              setPanning(true);
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const d = panDrag.current;
+              if (d) setZoomView((z) => clampPan(z.scale, d.px + e.clientX - d.x, d.py + e.clientY - d.y));
+            }}
+            onPointerUp={() => {
+              panDrag.current = null;
+              setPanning(false);
+            }}
+            onPointerCancel={() => {
+              panDrag.current = null;
+              setPanning(false);
+            }}
+            onDoubleClick={() => userZoom && resetZoom()}
+          >
             <video
               ref={videoEl}
               preload="auto"
@@ -669,6 +737,25 @@ export function Replay({
             <canvas ref={canvas} style={{ width, height }} className="pointer-events-none absolute inset-0" />
           </div>
           {caption && <Caption {...caption} pos={captionPos} onMove={moveCaption} />}
+          {userZoom && (
+            <div
+              className={`absolute top-2 right-2 flex items-center gap-0.5 rounded-md bg-black/60 p-0.5 text-white transition-opacity ${
+                scale > 1 ? 'opacity-100' : 'opacity-0 group-hover/video:opacity-100 focus-within:opacity-100'
+              }`}
+            >
+              <ZoomButton label="Zoom out (−)" onClick={() => zoomBy(1 / ZOOM_STEP)} disabled={scale <= 1}>
+                <Minus className="size-3.5" />
+              </ZoomButton>
+              <Tooltip label="Ctrl+scroll to zoom where you point · drag to move · double-click or 0 to reset">
+                <button type="button" onClick={resetZoom} className="num w-12 rounded px-1 text-center text-xs hover:bg-white/15" aria-label="Reset zoom">
+                  {Math.round(scale * 100)}%
+                </button>
+              </Tooltip>
+              <ZoomButton label="Zoom in (+)" onClick={() => zoomBy(ZOOM_STEP)} disabled={scale >= ZOOM_MAX}>
+                <Plus className="size-3.5" />
+              </ZoomButton>
+            </div>
+          )}
           {showLoading && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center" role="status">
               <span className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-sm text-white">
@@ -809,6 +896,20 @@ export function Replay({
         </>
       )}
     </div>
+  );
+}
+
+/** How far the recording page's video zooms in, and by how much per step. */
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 1.25;
+
+function ZoomButton({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <Tooltip label={label}>
+      <button type="button" onClick={onClick} disabled={disabled} aria-label={label} className="flex size-6 items-center justify-center rounded hover:bg-white/15 disabled:opacity-40">
+        {children}
+      </button>
+    </Tooltip>
   );
 }
 
