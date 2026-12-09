@@ -146,6 +146,7 @@ describe('currentRank', () => {
       { scenario: 'Smooth', score: 65 },
     ]));
     expect(r).toMatchObject({ method: 'lowest', rank: 0, missing: [], belowNext: 1, complete: false });
+    expect(r.belowNextSubs).toHaveLength(1);
     // Every scenario at rank A or above -> "Complete".
     const all = currentRank(bench, bestScores([
       { scenario: 'Pasu', score: 100 },

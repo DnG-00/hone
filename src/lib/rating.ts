@@ -57,6 +57,10 @@ export interface CurrentRank {
   energy?: number;
   /** Lowest method: counted subcategories still below the next rank. */
   belowNext?: number;
+  /** Those subcategories (or category when it has none) and the rank each is at, in sheet order. */
+  belowNextSubs?: { name: string; rank: number }[];
+  /** With the sheet's formulas: the rank Hone's built-in method gives (`belowNext*` are relative to it). */
+  builtInRank?: number;
   /** Every scenario (including uncounted ones) reaches the current rank: the sheet's "Complete" tag. */
   complete?: boolean;
   /** Where rank/energy/complete came from: the sheet's own formulas, or Hone's built-in method. */
@@ -223,8 +227,9 @@ export function rateBenchmark(b: Benchmark, bests: Map<string, number>): Benchma
   }
   if (method === 'energy') current.energy = overall.energy ?? 0;
   else if (!missing.length) {
-    const subRanks = counted.map((x) => valueRank(x.value, b.ranks.length).rank);
-    current.belowNext = rank < b.ranks.length - 1 ? subRanks.filter((r) => r <= rank).length : 0;
+    const below = rank < b.ranks.length - 1 ? counted.filter((x) => valueRank(x.value, b.ranks.length).rank <= rank) : [];
+    current.belowNext = below.length;
+    current.belowNextSubs = below.map((x) => ({ name: x.subcategory || x.category, rank: valueRank(x.value, b.ranks.length).rank }));
   }
 
   return {

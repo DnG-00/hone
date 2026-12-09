@@ -23,7 +23,7 @@ import { useCurrentRank } from '../lib/sheetRank';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { ExternalLink, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { Button, Heading, Input, PageHeader, PrivacyNote, Stat as Tile, useConfirm } from './ui';
+import { Button, Heading, Input, PageHeader, PrivacyNote, useConfirm } from './ui';
 import { BenchmarkPicker } from './BenchmarkPicker';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
@@ -306,10 +306,19 @@ function BenchmarkView({
     const st = pb === null ? { rank: -1, progress: 0, toNext: null } : rankStatus(pb, s.thresholds);
     return { scenario: s, pb, playedName: played?.name ?? null, ...st };
   });
-  const played = rows.filter((r) => r.pb !== null).length;
-  const ranked = rows.filter((r) => r.rank >= 0).length;
+  const categories = [...groupBy(rows, (r) => r.scenario.category)];
+  // The category shown (null: all), for this tab only: another tab starts at all.
+  const [filter, setFilter] = useState<{ tab: string; category: string | null }>({ tab: b.id, category: null });
+  const category = filter.tab === b.id && categories.some(([c]) => c === filter.category) ? filter.category : null;
+  const setCategory = (c: string | null) => setFilter({ tab: b.id, category: c });
+  const shown = category === null ? categories : categories.filter(([c]) => c === category);
   const bests = useMemo(() => bestScores(runs), [runs]);
   const current = useCurrentRank(b, bests);
+  // Subcategories (or categories without any) below the next rank: what holds the rank back.
+  // Worked out by Hone's built-in method: hidden when the sheet's formulas rank you differently.
+  const agrees = current.builtInRank === undefined || current.builtInRank === current.rank;
+  const nextRank = agrees && current.rank >= 0 && current.rank + 1 < b.ranks.length ? b.ranks[current.rank + 1] : null;
+  const holding = nextRank && current.belowNextSubs?.length ? { names: new Set(current.belowNextSubs.map((s) => s.name)), next: nextRank } : null;
 
   async function refresh() {
     setBusy(true);
@@ -384,23 +393,82 @@ function BenchmarkView({
       />
       {error && <p className="text-sm text-bad">{error}</p>}
 
-      <div className="grid grid-cols-3 gap-3">
-        <Tile label="Played" value={`${played} / ${rows.length}`} />
-        <Tile label="Ranked" value={`${ranked} / ${rows.length}`} />
-        <CurrentRankTile current={current} b={b} />
+      <div className="flex flex-wrap items-center justify-between gap-x-10 gap-y-5 rounded-xl border border-line bg-surface px-6 py-5 shadow-xs">
+        <CurrentRankTile current={current} b={b} hero />
+        {/* Scenarios at each rank: one column per rank, count over its name, all on one row. */}
+        <ul className="flex flex-wrap gap-x-2 gap-y-3 text-xs" aria-label="Scenarios at each rank">
+          {b.ranks.map((r, i) => {
+            const n = rows.filter((x) => x.rank === i).length;
+            return (
+              <li key={r} className="flex min-w-16 flex-col items-center gap-1.5">
+                <span className={`num text-lg font-semibold ${n ? 'text-ink' : 'text-ink-3'}`}>{n}</span>
+                <RankLabel name={r} index={i} ranks={b.ranks} colors={b.rankColors} />
+              </li>
+            );
+          })}
+        </ul>
       </div>
 
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2" aria-label="Ranks">
-        {b.ranks.map((r, i) => (
-          <li key={r} className="flex items-center gap-1.5">
-            <RankLabel name={r} index={i} ranks={b.ranks} colors={b.rankColors} /> <span className="text-ink-3">({rows.filter((x) => x.rank === i).length})</span>
-          </li>
-        ))}
-      </ul>
-
-      {[...groupBy(rows, (r) => r.scenario.category)].map(([category, list]) => (
-        <CategoryTable key={category || '—'} category={category} rows={list} ranks={b.ranks} colors={b.rankColors} />
+      {(categories.length > 1 || holding) && (
+        <div className="space-y-2.5">
+          {categories.length > 1 && (
+            <CategoryFilter categories={categories} value={category} onChange={setCategory} ranks={b.ranks} colors={b.rankColors} />
+          )}
+          {holding && (
+            <p className="flex items-center gap-2 text-sm text-ink-2">
+              <span className="h-5 w-[3px] rounded-full bg-warn" aria-hidden />
+              Below {holding.next}: these subcategories keep you from ranking up
+            </p>
+          )}
+        </div>
+      )}
+      {shown.map(([category, list]) => (
+        <CategoryTable key={category || '—'} category={category} rows={list} ranks={b.ranks} colors={b.rankColors} holding={holding} />
       ))}
+    </div>
+  );
+}
+
+/**
+ * Show one category's table, or all of them: pills under the benchmark's tabs.
+ * Each shows the category's lowest rank, the one holding it back.
+ */
+function CategoryFilter({
+  categories,
+  value,
+  onChange,
+  ranks,
+  colors,
+}: {
+  categories: [string, Row[]][];
+  value: string | null;
+  onChange: (category: string | null) => void;
+  ranks: string[];
+  colors?: (CellColor | null)[];
+}) {
+  const pill = (on: boolean) =>
+    `flex h-8 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors ${
+      on ? 'border-accent bg-accent/15 text-ink' : 'border-line text-ink-2 hover:border-line-strong hover:text-ink'
+    }`;
+  return (
+    <div role="group" aria-label="Show category" className="flex flex-wrap gap-2">
+      <button type="button" aria-pressed={value === null} className={pill(value === null)} onClick={() => onChange(null)}>
+        All
+      </button>
+      {categories.map(([category, list]) => {
+        const played = list.filter((r) => r.pb !== null);
+        const low = played.length ? Math.min(...played.map((r) => r.rank)) : null;
+        return (
+          <button key={category || '—'} type="button" aria-pressed={value === category} className={pill(value === category)} onClick={() => onChange(category)}>
+            {category || 'Scenarios'}
+            {low !== null && low >= 0 && (
+              <span className="text-[11px]">
+                <RankLabel name={ranks[low]} index={low} ranks={ranks} colors={colors} />
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -410,24 +478,49 @@ function CategoryTable({
   rows,
   ranks,
   colors,
+  holding,
 }: {
   category: string;
   rows: Row[];
   ranks: string[];
   colors?: (CellColor | null)[];
+  /** Subcategories below the next rank, marked: they hold the overall rank back. */
+  holding?: { names: Set<string>; next: string } | null;
 }) {
+  const held = (sub: string | undefined) => !!holding?.names.has(sub || category);
+  const tag = holding && (
+    <span
+      className="ml-2 rounded bg-warn/15 px-1.5 py-0.5 align-middle text-[10px] font-semibold normal-case tracking-normal text-warn"
+      title={`Below ${holding.next}: raise it to raise your rank`}
+    >
+      Below {holding.next}
+    </span>
+  );
   // Rank and progress share one column, and threshold cells are compact, so
-  // tabs with 8+ ranks fit the page width without scrolling.
+  // tabs with 8+ ranks fit the page width without scrolling. Fixed column
+  // widths (the scenario column takes the rest) line up every category's table;
+  // grid lines between every row and column.
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-xs">
-      <table className="w-full text-sm">
+      <table className="w-full table-fixed border-collapse text-sm [&_td]:border-line [&_th]:border-line [&_tr>*+*]:border-l">
+        <colgroup>
+          <col />
+          <col className="w-24" />
+          <col className="w-44" />
+          {ranks.map((r) => (
+            <col key={r} className="hidden w-20 lg:table-column" />
+          ))}
+        </colgroup>
         <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-3">
           <tr>
-            <th className="px-3 py-2 font-semibold text-ink-2">{category || 'Scenarios'}</th>
+            <th className="px-3 py-2 font-semibold text-ink-2">
+              {category || 'Scenarios'}
+              {!rows.some((r) => r.scenario.subcategory) && held(undefined) && tag}
+            </th>
             <th className="px-3 py-2 text-right font-medium">PB</th>
             <th className="px-3 py-2 font-medium">Rank</th>
             {ranks.map((r, i) => (
-              <th key={r} className="hidden px-1.5 py-2 text-right text-[11px] font-medium normal-case tracking-normal lg:table-cell">
+              <th key={r} className="hidden px-1.5 py-2 text-center text-[11px] font-medium normal-case tracking-normal lg:table-cell">
                 <RankLabel name={r} index={i} ranks={ranks} colors={colors} />
               </th>
             ))}
@@ -438,9 +531,14 @@ function CategoryTable({
             const s = row.scenario;
             const newSub = s.subcategory && (i === 0 || rows[i - 1].scenario.subcategory !== s.subcategory);
             return (
-              <tr key={s.name + i} className={`border-line ${newSub && i > 0 ? 'border-t' : ''}`}>
-                <td className="px-3 py-2">
-                  {newSub && <div className="text-[11px] uppercase tracking-wide text-ink-3">{s.subcategory}</div>}
+              <tr key={s.name + i} className={`border-t ${newSub && i > 0 ? 'border-line-strong' : 'border-line'}`}>
+                <td className={`px-3 py-2 ${held(s.subcategory) ? 'shadow-[inset_3px_0_0_var(--warn)]' : ''}`}>
+                  {newSub && (
+                    <div className="text-[11px] uppercase tracking-wide text-ink-3">
+                      {s.subcategory}
+                      {held(s.subcategory) && tag}
+                    </div>
+                  )}
                   {row.playedName !== null ? (
                     <a href={href({ page: 'aimScenario', name: row.playedName })} className="hover:text-accent">
                       {s.name}
@@ -471,7 +569,7 @@ function CategoryTable({
                 {s.thresholds.map((t, j) => (
                   <td
                     key={j}
-                    className={`hidden px-1.5 py-2 text-right text-xs lg:table-cell ${row.rank >= j && t !== null ? 'font-medium text-ink' : 'text-ink-3'}`}
+                    className={`hidden px-1.5 py-2 text-center text-xs lg:table-cell ${row.rank >= j && t !== null ? 'font-medium text-ink' : 'text-ink-3'}`}
                   >
                     {t !== null ? fmtScore(t) : ''}
                   </td>

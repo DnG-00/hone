@@ -17,6 +17,7 @@ export async function sheetCurrentRank(b: Benchmark, bests: Map<string, number>)
     return {
       ...coded,
       rank: r.rank,
+      builtInRank: coded.rank,
       complete: r.rank >= 0 ? r.complete : undefined,
       energy: r.energy ?? coded.energy,
       source: 'sheet',
