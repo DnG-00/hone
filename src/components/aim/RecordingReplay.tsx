@@ -88,7 +88,7 @@ const trackSpan = (m: TrackMiss): ReplaySpan => ({
 const trackSpans = (a: AimAnalysis): ReplaySpan[] => (a.track?.misses ?? []).map(trackSpan);
 
 const CLICK_LEGEND: LegendItem[] = [
-  { label: 'hit', color: 'var(--good)', hit: true },
+  { label: 'Hit', color: 'var(--good)', hit: true },
   ...MISS_KINDS.map((k) => ({ label: MISS_LABELS[k], color: MISS_COLORS[k] })),
 ];
 const TRACK_LEGEND: LegendItem[] = [

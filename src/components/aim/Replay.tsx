@@ -784,27 +784,62 @@ export function Replay({
         time={time}
         onTime={seek}
       />
-      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
-        <span>{VIEW_HELP[view]}</span>
+      <Key legend={showMarks ? legend : []} states={!!states} />
+      <p className="mt-1.5 text-xs text-ink-3">{VIEW_HELP[view]}</p>
+    </div>
+  );
+}
+
+/**
+ * What the colours and marks mean, in titled groups that stay together when they
+ * wrap: the trail's speed shading, the markers (clicks, or tracking stretches), and
+ * the tracking position strip when there is one.
+ */
+function Key({ legend, states }: { legend: LegendItem[]; states: boolean }) {
+  const group = (title: string, items: ReactNode) => (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="font-medium text-ink-2">{title}</span>
+      {items}
+    </div>
+  );
+  const item = (label: string, swatch: ReactNode) => (
+    <span key={label} className="flex items-center gap-1.5">
+      {swatch}
+      {label}
+    </span>
+  );
+  const marks = legend.some((l) => l.shape === 'line') ? 'Off target' : 'Shots';
+  return (
+    <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2 border-t border-line pt-2.5 text-xs text-ink-3">
+      {group(
+        'Trail',
         <span className="flex items-center gap-1.5">
-          Trail: slow
-          <span className="inline-block h-1.5 w-16 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(212 80% 62%), hsl(212 80% 28%))' }} />
+          slow
+          <span className="inline-block h-1.5 w-14 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(212 80% 62%), hsl(212 80% 28%))' }} />
           fast
-        </span>
-        {showMarks &&
-          legend.map((l) => (
-            <span key={l.label} className="flex items-center gap-1">
-              {l.shape === 'line' ? (
+        </span>,
+      )}
+      {legend.length > 0 &&
+        group(
+          marks,
+          legend.map((l) =>
+            item(
+              l.label,
+              l.shape === 'line' ? (
                 <span className="inline-block h-1 w-3.5 rounded-full" style={{ background: l.color }} />
               ) : l.hit ? (
                 <span className="inline-block size-2 rounded-full" style={{ background: l.color }} />
               ) : (
                 <span className="inline-block size-2.5 rounded-full border-2" style={{ borderColor: l.color }} />
-              )}
-              {l.label}
-            </span>
-          ))}
-      </div>
+              ),
+            ),
+          ),
+        )}
+      {states &&
+        group(
+          'Position',
+          TRACK_STATES.map((k) => item(TRACK_STATE_LABELS[k], <span className="inline-block h-2 w-3 rounded-sm" style={{ background: TRACK_STATE_COLORS[k] }} />)),
+        )}
     </div>
   );
 }
@@ -1079,16 +1114,6 @@ function Timeline({
           ))}
         </div>
       </div>
-      {states && (
-        <div className="flex flex-wrap gap-x-3 gap-y-1 pl-22 text-xs text-ink-3">
-          {TRACK_STATES.map((k) => (
-            <span key={k} className="flex items-center gap-1">
-              <span className="inline-block h-2 w-3 rounded-sm" style={{ background: TRACK_STATE_COLORS[k] }} />
-              {TRACK_STATE_LABELS[k]}
-            </span>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

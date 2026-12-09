@@ -12,7 +12,7 @@ import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
 import { ChevronLeft, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
-import { Button, Card, CardBody, CardHeader, Empty, Input, Menu, MenuItem, PageHeader, Stat, useConfirm } from '../ui';
+import { Button, Card, CardBody, CardHeader, Empty, Input, Menu, MenuItem, PageHeader, Stat, Tooltip as Tip, useConfirm } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
 import { RecordingReplay } from './RecordingReplay';
@@ -83,9 +83,12 @@ export function AimRecordingPage({ id }: { id: string }) {
           )
         }
         description={
-          <span className="num">
-            {gameName(settings, rec.game)} · {rec.startedAt.toLocaleString()} · {fmtDuration(summary.durationMs)}
-          </span>
+          <>
+            <span className="num">
+              {gameName(settings, rec.game)} · {rec.startedAt.toLocaleString()} · {fmtDuration(summary.durationMs)}
+            </span>
+            <Setup rec={rec} s={summary} />
+          </>
         }
         actions={<RecordingActions rec={rec} settings={settings} />}
       />
@@ -163,7 +166,6 @@ export function AimRecordingPage({ id }: { id: string }) {
         </Card>
       )}
 
-      <Units rec={rec} s={summary} />
       </div>
     </>
   );
@@ -291,19 +293,45 @@ const KEY_TILES: Record<AimSummary['kind'], string[]> = {
   mixed: ['Hit rate', 'Reaction', 'On target', 'Lag'],
 };
 
-function Units({ rec, s }: { rec: AimRecording; s: AimSummary }) {
+/**
+ * The setup the recording's angles are measured with, under the title: resolution,
+ * FOV and sensitivity. A value Hone had to guess is tagged, since every angle on
+ * the page depends on it. Spans, as it sits in the header's description paragraph.
+ */
+function Setup({ rec, s }: { rec: AimRecording; s: AimSummary }) {
   const u = s.units;
+  const item = (label: string, value: string, guess?: { tag: string; why: string }) => (
+    <span key={label} className="flex items-baseline gap-2">
+      <span className="text-xs uppercase tracking-wide text-ink-3">{label}</span>
+      <span className="num text-base text-ink">{value}</span>
+      {guess && (
+        <Tip label={guess.why}>
+          <span tabIndex={0} className="cursor-help rounded-sm bg-warn/15 px-1.5 py-0.5 text-xs text-warn">
+            {guess.tag}
+          </span>
+        </Tip>
+      )}
+    </span>
+  );
+  const fix = "Set this game's FOV and sensitivity in Settings for exact angles.";
+  // Estimated from how the view moved: mouse counts per full turn. In cm/360 when the
+  // mouse's DPI (counts per inch) is known; without it there is no distance to show.
+  const estimated = (counts: number) => {
+    const why = `Worked out from how the view moved (${counts.toFixed(0)} mouse counts per 360°), so mouse distances are approximate.`;
+    return rec.dpi
+      ? [item('Sensitivity', `${((counts / rec.dpi) * 2.54).toFixed(1)} cm/360`, { tag: 'estimated', why: `${why} ${fix}` }), item('DPI', `${rec.dpi}`)]
+      : item('Sensitivity', `${counts.toFixed(0)} counts/360°`, { tag: 'estimated', why: `${why} Without your mouse's DPI it can't be shown in cm/360. ${fix}` });
+  };
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-3">
-      <span>
-        {rec.screenW}×{rec.screenH} · FOV {u.hfov.toFixed(0)}°{u.fovAssumed ? ' (assumed)' : ''} ·{' '}
-        {u.sensSource === 'settings'
-          ? `${rec.cm360} cm/360 at ${rec.dpi} DPI`
-          : u.sensSource === 'estimated'
-            ? `sensitivity estimated (${(360 / u.degPerCount).toFixed(0)} counts per 360°)`
-            : 'sensitivity unknown'}
-      </span>
-    </div>
+    <span className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-2">
+      {item('Resolution', `${rec.screenW}×${rec.screenH}`)}
+      {item('FOV', `${u.hfov.toFixed(0)}°`, u.fovAssumed ? { tag: 'assumed', why: `Not known for this recording, so angles assume ${u.hfov.toFixed(0)}°. ${fix}` } : undefined)}
+      {u.sensSource === 'settings'
+        ? [item('Sensitivity', `${rec.cm360} cm/360`), item('DPI', `${rec.dpi}`)]
+        : u.sensSource === 'estimated'
+          ? estimated(360 / u.degPerCount)
+          : item('Sensitivity', 'Unknown', { tag: 'unknown', why: `Mouse movement can't be turned into angles, so some numbers are missing. ${fix}` })}
+    </span>
   );
 }
 
