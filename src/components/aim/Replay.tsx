@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { indexAt, projectAim, projectDelta, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
-import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
@@ -255,6 +255,32 @@ export function Replay({
   };
   const [videoSize, setVideoSize] = useState<[number, number]>([16, 9]);
   const [videoError, setVideoError] = useState(false);
+  // The video is loading or stalled: not enough of it to show and play yet.
+  const [buffering, setBuffering] = useState(true);
+  // Paused, the current frame is enough; playing, it needs data ahead.
+  const updateBuffering = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const v = e.currentTarget;
+    setBuffering(v.readyState < (v.paused ? HTMLMediaElement.HAVE_CURRENT_DATA : HTMLMediaElement.HAVE_FUTURE_DATA));
+  };
+  // A jump into a part already loaded (a clip looping back, stepping) isn't loading,
+  // even though the video briefly reports it isn't ready while it seeks.
+  const onSeeking = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const v = e.currentTarget;
+    const b = v.buffered;
+    for (let k = 0; k < b.length; k++) if (b.start(k) <= v.currentTime && v.currentTime <= b.end(k)) return;
+    setBuffering(true);
+  };
+  // Only show the spinner when loading takes a moment, so quick hiccups don't flash it.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!buffering) return;
+    const id = setTimeout(() => setSlow(true), 300);
+    return () => {
+      clearTimeout(id);
+      setSlow(false);
+    };
+  }, [buffering]);
+  const showLoading = buffering && slow;
   // A video attached while the page is open (found in Steam's footage): show it.
   const [videoFor, setVideoFor] = useState(video?.src ?? null);
   if ((video?.src ?? null) !== videoFor) {
@@ -574,6 +600,13 @@ export function Replay({
                 if (v.videoWidth && v.videoHeight) setVideoSize([v.videoWidth, v.videoHeight]);
                 v.currentTime = Math.max(0, (start + timeRef.current - vStart) / 1000);
               }}
+              onLoadStart={updateBuffering}
+              onWaiting={() => setBuffering(true)}
+              onSeeking={onSeeking}
+              onSeeked={updateBuffering}
+              onLoadedData={updateBuffering}
+              onCanPlay={updateBuffering}
+              onPlaying={updateBuffering}
               onError={() => {
                 setVideoError(true);
                 setView('world');
@@ -582,6 +615,13 @@ export function Replay({
             <canvas ref={canvas} style={{ width, height }} className="pointer-events-none absolute inset-0" />
           </div>
           {caption && <Caption {...caption} pos={captionPos} onMove={moveCaption} />}
+          {showLoading && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center" role="status">
+              <span className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-sm text-white">
+                <Loader2 className="size-4 animate-spin" aria-hidden /> Loading video…
+              </span>
+            </div>
+          )}
         </div>
       ) : (
         <div className="relative" style={{ width, height }}>
