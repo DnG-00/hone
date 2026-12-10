@@ -21,7 +21,6 @@ const ICONS: Record<Advice['kind'], typeof Target> = {
   speed: Gauge,
 };
 
-
 /**
  * Short tips from the last two weeks of runs and recordings across every
  * benchmark, each with the numbers behind it. With `scenario`, only that

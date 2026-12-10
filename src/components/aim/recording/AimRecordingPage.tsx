@@ -1,49 +1,29 @@
-import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { findings, nearest, type AimSummary } from '../../lib/aim/analysis';
-import { pxToDeg } from '../../lib/aim/geometry';
-import { analyseRecording } from '../../lib/aim/recordingAnalysis';
-import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../lib/aim/settings';
-import { deleteRecording, findSteamVideo, loadTrace, reanalyse, setKeep, type AimRecording } from '../../lib/aim/store';
-import type { SteamClip } from '../../lib/aim/videos';
-import { isDesktop } from '../../lib/desktop';
-import { db } from '../../lib/db';
-import type { Run } from '../../lib/types';
-import { href } from '../../lib/router';
-import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, RefreshCw, Search, Star, Trash2, Trophy } from 'lucide-react';
-import { Button, Card, CardBody, Empty, Input, Menu, MenuItem, PageHeader, Section, Stat, Tooltip as Tip, useConfirm } from '../ui';
-import { fmtDuration, recordingTitle } from '../../lib/aim/format';
-import { MissBreakdown } from './MissBreakdown';
-import { RecordingReplay } from './RecordingReplay';
+import { findings, nearest, type AimSummary } from '../../../lib/aim/analysis';
+import { pxToDeg } from '../../../lib/aim/geometry';
+import { analyseRecording } from '../../../lib/aim/recordingAnalysis';
+import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../../lib/aim/settings';
+import { deleteRecording, reanalyse, setKeep, type AimRecording } from '../../../lib/aim/store';
+import { isDesktop } from '../../../lib/desktop';
+import type { Run } from '../../../lib/types';
+import { href } from '../../../lib/router';
+import { ChevronLeft, Loader2, MoreHorizontal, RefreshCw, Star, Trash2, Trophy } from 'lucide-react';
+import { Button, Card, CardBody, Empty, Menu, MenuItem, PageHeader, Section, Stat, Tooltip as Tip, useConfirm } from '../../ui';
+import { fmtDuration, recordingTitle } from '../../../lib/aim/format';
+import { LabelEditor } from './LabelEditor';
+import { MissBreakdown } from '../MissBreakdown';
+import { NoVideo } from './NoVideo';
+import { RecordingReplay } from '../RecordingReplay';
+import { RecordingSteps } from './RecordingSteps';
+import { useRecording } from './useRecording';
 
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v)} ms`);
 const deg = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? '–' : `${v.toFixed(d)}°`);
 
 export function AimRecordingPage({ id }: { id: string }) {
-  // null: no such recording (undefined: still loading).
-  const rec = useLiveQuery(() => db.aimRecordings.get(id).then((r) => r ?? null), [id]);
-  // A KovaaK's recording waiting for its stats file is saved again under a new
-  // id once linked: remember its time, then follow it to the linked one.
-  const [waiting, setWaiting] = useState<{ id: string; game: string; start: number; end: number } | null>(null);
-  if (rec?.pendingRun && waiting?.id !== id) setWaiting({ id, game: rec.game, start: rec.startedAt.getTime(), end: rec.endedAt.getTime() });
-  const linked = useLiveQuery(async () => {
-    if (rec !== null || waiting?.id !== id) return null;
-    const near = await db.aimRecordings.where('startedAt').between(new Date(waiting.start - 120_000), new Date(waiting.end)).toArray();
-    // The linked one is the same game's recording over the same time (trimmed to the run, or reaching back to its start).
-    const same = (r: AimRecording) => r.game === waiting.game && !r.pendingRun && r.startedAt.getTime() < waiting.end && r.endedAt.getTime() > waiting.start;
-    return near.find(same)?.id ?? null;
-  }, [rec, waiting, id]);
-  useEffect(() => {
-    if (linked) location.replace(href({ page: 'aimRecording', id: linked }));
-  }, [linked]);
-  const run = useLiveQuery(async () => (rec?.runId ? ((await db.runs.get(rec.runId)) ?? null) : null), [rec?.runId]);
-  const steps = useLiveQuery(() => (rec ? neighbours(rec) : null), [rec?.id, rec?.scenario, rec?.startedAt.getTime()]);
-  // Read apart from the recording; the trace only changes when the replay data is removed.
-  const trace = useLiveQuery(async () => (rec?.hasTrace ? await loadTrace(rec.id) : null), [rec?.id, rec?.hasTrace]);
-  // Labels straight from the index (recordings without one aren't in it).
-  const labels = useLiveQuery(async () => ((await db.aimRecordings.orderBy('label').uniqueKeys()) as string[]).filter(Boolean).sort(), []);
+  const { rec, run, trace, loading } = useRecording(id);
   const [settings, setSettings] = useState<AimSettings>();
   const [time, setTime] = useState(0);
   const onTime = useCallback((t: number) => setTime(t), []);
@@ -53,7 +33,7 @@ export function AimRecordingPage({ id }: { id: string }) {
   }, []);
 
   const data = useMemo(() => {
-    const a = rec ? analyseRecording(rec, trace ?? null, run) : null;
+    const a = rec && trace !== undefined && run !== undefined ? analyseRecording(rec, trace, run) : null;
     if (!a) return null;
     const { frames, units, start } = a;
     // Angle to the nearest target over time, ~600 points.
@@ -72,8 +52,7 @@ export function AimRecordingPage({ id }: { id: string }) {
       <a href={href({ page: 'recordings' })}>Back to Recordings</a>
     </Button>
   );
-  // Wait for the replay data too, so the page doesn't flash "Replay removed".
-  if (rec === undefined || linked || (rec?.hasTrace && trace === undefined)) return null;
+  if (loading) return null;
   if (!rec) {
     return (
       <Empty title="Recording not found" action={back}>
@@ -111,10 +90,7 @@ export function AimRecordingPage({ id }: { id: string }) {
                 <ChevronLeft /> Recordings
               </a>
             </Button>
-            <div className="ml-auto flex items-center gap-1.5">
-              <StepButton to={steps?.prev ?? null} dir="prev" />
-              <StepButton to={steps?.next ?? null} dir="next" />
-            </div>
+            <RecordingSteps rec={rec} />
           </div>
         }
         title={
@@ -123,7 +99,7 @@ export function AimRecordingPage({ id }: { id: string }) {
               {rec.scenario}
             </a>
           ) : (
-            <LabelEditor id={rec.id} value={rec.label} title={recordingTitle(rec, settings)} suggestions={labels ?? []} />
+            <LabelEditor id={rec.id} value={rec.label} title={recordingTitle(rec, settings)} />
           )
         }
         description={
@@ -386,165 +362,6 @@ function Setup({ rec, s }: { rec: AimRecording; s: AimSummary }) {
           ? estimated(360 / u.degPerCount)
           : item('Sensitivity', 'Unknown', { tag: 'unknown', why: `Mouse movement can't be turned into angles, so some numbers are missing. ${fix}` })}
     </span>
-  );
-}
-
-type Step = { id: string; startedAt: Date };
-
-/**
- * The recordings just before and after this one of the same scenario (or,
- * unnamed, the other unnamed ones), skipping ones still being linked. Walks the
- * startedAt index outward and stops at the first match each way, so it doesn't
- * read every recording.
- */
-async function neighbours(rec: AimRecording): Promise<{ prev: Step | null; next: Step | null }> {
-  const same = (r: AimRecording) => r.id !== rec.id && !r.pendingRun && (r.scenario ?? null) === (rec.scenario ?? null);
-  const [prev, next] = await Promise.all([
-    db.aimRecordings.where('startedAt').below(rec.startedAt).reverse().filter(same).first(),
-    db.aimRecordings.where('startedAt').above(rec.startedAt).filter(same).first(),
-  ]);
-  const step = (r: AimRecording | undefined) => (r ? { id: r.id, startedAt: r.startedAt } : null);
-  return { prev: step(prev), next: step(next) };
-}
-
-/** Previous (older) or next (newer) recording; greyed out when there is none. */
-function StepButton({ to, dir }: { to: Step | null; dir: 'prev' | 'next' }) {
-  const label = dir === 'prev' ? 'Previous' : 'Next';
-  const content =
-    dir === 'prev' ? (
-      <>
-        <ChevronLeft /> {label}
-      </>
-    ) : (
-      <>
-        {label} <ChevronRight />
-      </>
-    );
-  if (!to) {
-    return (
-      <Button size="sm" variant="secondary" disabled>
-        {content}
-      </Button>
-    );
-  }
-  const when = to.startedAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  return (
-    <Tip label={`${dir === 'prev' ? 'Older' : 'Newer'} recording: ${when}`}>
-      <Button size="sm" variant="secondary" asChild>
-        <a href={href({ page: 'aimRecording', id: to.id })}>{content}</a>
-      </Button>
-    </Tip>
-  );
-}
-
-function LabelEditor({ id, value, title, suggestions }: { id: string; value: string | null; title: string; suggestions: string[] }) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(value ?? '');
-  if (!editing) {
-    return (
-      <span>
-        {title}{' '}
-        <Button size="sm" variant="ghost" className="align-middle text-sm font-normal" onClick={() => setEditing(true)}>
-          {value ? 'Rename' : 'Name it'}
-        </Button>
-      </span>
-    );
-  }
-  return (
-    <form
-      className="flex flex-wrap gap-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        await db.aimRecordings.update(id, { label: text.trim() || null });
-        setEditing(false);
-      }}
-    >
-      <Input autoFocus list="aim-labels" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Gridshot" aria-label="Recording name" className="min-w-0 text-base font-normal" />
-      <datalist id="aim-labels">
-        {suggestions.map((l) => (
-          <option key={l} value={l} />
-        ))}
-      </datalist>
-      <Button type="submit" variant="primary">
-        Save
-      </Button>
-      <Button variant="ghost" onClick={() => setEditing(false)}>
-        Cancel
-      </Button>
-    </form>
-  );
-}
-
-const clock = (ms: number) => new Date(ms).toLocaleTimeString();
-
-
-/** Why a recording has no video, and a way to look for Steam's footage again. */
-function NoVideo({ rec, settings }: { rec: AimRecording; settings: AimSettings }) {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<SteamClip | { status: 'error'; reason: string } | null>(null);
-  const look = useCallback(async () => {
-    setBusy(true);
-    try {
-      const r = await findSteamVideo(rec, settings.steamFolder);
-      setResult(r);
-      return r;
-    } catch (e) {
-      setResult({ status: 'error', reason: String(e) });
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  }, [rec, settings.steamFolder]);
-
-  // Look by itself once when the page opens (and again while Steam is still
-  // writing the footage); the replay switches to the video when it is found.
-  const looked = useRef<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!settings.steamVideo || looked.current === rec.id) return;
-    looked.current = rec.id;
-    const attempt = async (left: number) => {
-      const r = await look();
-      if (r?.status === 'pending' && left > 0)
-        setTimeout(() => {
-          if (mounted.current) attempt(left - 1);
-        }, 5000);
-    };
-    attempt(12);
-  }, [rec.id, settings.steamVideo, look]);
-  return (
-    <div className="mt-3 space-y-1 border-t border-line pt-3 text-sm text-ink-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span>
-          {settings.steamVideo
-            ? busy
-              ? 'Looking for Steam’s footage of this recording…'
-              : 'No video for this recording.'
-            : 'No video: Steam video is off (Settings → Video).'}
-        </span>
-        <Button size="sm" icon={<Search />} onClick={look} loading={busy}>
-          {busy ? 'Looking…' : 'Look for Steam video'}
-        </Button>
-      </div>
-      {result?.status === 'pending' && <p className="text-xs text-ink-3">Steam is still writing that footage; try again in a few seconds.</p>}
-      {(result?.status === 'none' || result?.status === 'error') && (
-        <div className="text-xs text-warn">
-          <p className="break-words">{result.reason}</p>
-          {'spans' in result && result.spans && result.spans.length > 0 && (
-            <p className="text-ink-3">
-              This recording: {clock(rec.startedAt.getTime())}–{clock(rec.endedAt.getTime())}. Steam has footage from{' '}
-              {result.spans.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ')}.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 

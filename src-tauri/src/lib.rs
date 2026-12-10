@@ -42,9 +42,21 @@ fn theme_ext(path: &std::path::Path, allowed: &[&str]) -> Result<(), String> {
 // picked them, in a dialog opened here: the webview never hands Rust a path to
 // read or write, so script in the page can't reach other files.
 
-/// A suggested file name for a save dialog, without folder parts.
-fn suggested_name(name: &str) -> String {
-    name.replace(['/', '\\'], "_")
+/// Ask where to save a file of one of `exts`, suggesting `name` (without folder
+/// parts); None if cancelled.
+fn ask_save_path(window: &WebviewWindow, title: &str, name: &str, filter: &str, exts: &[&str]) -> Result<Option<PathBuf>, String> {
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title(title)
+        .set_file_name(name.replace(['/', '\\'], "_"))
+        .add_filter(filter, exts)
+        .blocking_save_file();
+    let Some(file) = picked else { return Ok(None) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    theme_ext(&path, exts)?;
+    Ok(Some(path))
 }
 
 #[derive(serde::Serialize)]
@@ -71,17 +83,7 @@ async fn pick_theme_file(window: WebviewWindow) -> Result<Option<PickedText>, St
 /// Ask where to save a theme (.json) and write it; false if cancelled.
 #[tauri::command]
 async fn save_theme_file(window: WebviewWindow, name: String, contents: String) -> Result<bool, String> {
-    let picked = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("Export theme")
-        .set_file_name(suggested_name(&name))
-        .add_filter("Theme", &["json"])
-        .blocking_save_file();
-    let Some(file) = picked else { return Ok(false) };
-    let path = file.into_path().map_err(|e| e.to_string())?;
-    theme_ext(&path, &["json"])?;
+    let Some(path) = ask_save_path(&window, "Export theme", &name, "Theme", &["json"])? else { return Ok(false) };
     std::fs::write(&path, contents).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -97,17 +99,7 @@ struct SaveGrants {
 /// write_video_file (the video is rendered after this), or None if cancelled.
 #[tauri::command]
 async fn pick_video_path(window: WebviewWindow, grants: State<'_, SaveGrants>, name: String) -> Result<Option<u64>, String> {
-    let picked = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("Export video")
-        .set_file_name(suggested_name(&name))
-        .add_filter("MP4 video", &["mp4"])
-        .blocking_save_file();
-    let Some(file) = picked else { return Ok(None) };
-    let path = file.into_path().map_err(|e| e.to_string())?;
-    theme_ext(&path, &["mp4"])?;
+    let Some(path) = ask_save_path(&window, "Export video", &name, "MP4 video", &["mp4"])? else { return Ok(None) };
     let token = grants.next.fetch_add(1, Ordering::SeqCst) + 1;
     grants.paths.lock().unwrap().insert(token, path);
     Ok(Some(token))

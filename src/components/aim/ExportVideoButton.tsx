@@ -33,8 +33,16 @@ export function ExportVideoButton({ rec, data, range }: { rec: AimRecording; dat
     const name = fileName(rec, range?.from);
     // Where to save is asked first (the video renders after); the app keeps the
     // path and hands back a one-time token to write it with.
-    const token = isDesktop ? await invoke<number | null>('pick_video_path', { name }) : null;
-    if (isDesktop && token === null) return;
+    let token: number | null = null;
+    if (isDesktop) {
+      try {
+        token = await invoke<number | null>('pick_video_path', { name });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+      if (token === null) return;
+    }
     const ctl = new AbortController();
     abort.current = ctl;
     setProgress(0);

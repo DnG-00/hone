@@ -1,8 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { lazy, Suspense } from 'react';
-import { AimPage } from './components/aim/AimPage';
+import { AimPage } from './components/aim/overview/AimPage';
 import { RecordingsPage } from './components/aim/RecordingsPage';
-import { AimRecordingPage } from './components/aim/AimRecordingPage';
+import { AimRecordingPage } from './components/aim/recording/AimRecordingPage';
 import { AimScenarioPage } from './components/aim/AimScenarioPage';
 import { ScenarioRecordingsPage } from './components/aim/ScenarioRecordingsPage';
 import { Analysis } from './components/Analysis';
