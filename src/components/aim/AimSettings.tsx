@@ -12,7 +12,7 @@ import {
   type AimSettings as Settings,
   type ColorRange,
 } from '../../lib/aim/settings';
-import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes } from '../../lib/aim/store';
+import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
 import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { Button, CardBody, Field, Input, PrivacyNote, Section, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
@@ -480,9 +480,30 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
             </div>
           )}
           <p className="text-xs text-ink-3">
-            Recordings marked <span className="font-medium text-ink-2">Keep</span> on their page are never removed and
-            don't count toward the limits{kept ? ` (${kept} kept)` : ''}.
+            Recordings marked <span className="font-medium text-ink-2">Keep</span> on their page, and PB recordings kept
+            automatically (below), are never removed and don't count toward the limits{kept ? ` (${kept} kept)` : ''}.
           </p>
+          <Field
+            label="Keep PB recordings automatically"
+            hint="The recording of each scenario's best score is kept until you beat it, then released (unless you kept it yourself). Every PB recording gets a trophy either way."
+          >
+            {(id) => (
+            <Select
+              id={id}
+              className="w-56"
+              value={s.autoKeepPbs}
+              onChange={(autoKeepPbs) => {
+                update({ ...s, autoKeepPbs });
+                // Apply now, even with aim capture off.
+                void syncPbRecordings(autoKeepPbs);
+              }}
+              options={[
+                { value: 'benchmarks', label: 'Benchmark scenarios' },
+                { value: 'all', label: 'All scenarios' },
+              ]}
+            />
+            )}
+          </Field>
           <div className="border-t border-line pt-4">
             <Switch
               checked={s.dropUnfinished}

@@ -44,6 +44,8 @@ export interface AimSettings {
   maxRecordings: number;
   /** Delete KovaaK's attempts that were restarted or quit (they get no stats file, so no name). */
   dropUnfinished: boolean;
+  /** Whose PB recordings the cleanup rules keep automatically: benchmark scenarios', or every scenario's. */
+  autoKeepPbs: 'benchmarks' | 'all';
   /** Folder for the video copies; empty = the app data folder. */
   videoFolder: string;
   /** Copy Steam's background game recording of each recording (desktop app). */
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: AimSettings = {
   maxStorageGB: 0,
   maxRecordings: 0,
   dropUnfinished: true,
+  autoKeepPbs: 'benchmarks',
   videoFolder: '',
   steamVideo: true,
   steamFolder: '',

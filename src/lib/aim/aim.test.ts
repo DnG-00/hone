@@ -6,7 +6,7 @@ import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './re
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runsIn, runWindow, splitRecordings, withEarlier } from './segment';
 import { aimTrend, groupByScenario, weekCompare } from './format';
-import { benchmarkPbRuns, toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
+import { pbRuns, toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
@@ -736,12 +736,17 @@ describe('PB recordings kept automatically', () => {
       run('p1', ' Pasu ', 50, 1), // names match the way benchmarks match them
       run('x1', 'Not in a benchmark', 999, 1),
     ];
-    expect([...benchmarkPbRuns(runs, keys)].sort()).toEqual(['p1', 'w2']);
+    expect([...pbRuns(runs, keys)].sort()).toEqual(['p1', 'w2']);
   });
 
   it('moves to a strictly higher score', () => {
     const runs = [run('w1', 'Whisphere', 100, 1), run('w2', 'Whisphere', 120, 2), run('w4', 'Whisphere', 121, 4)];
-    expect([...benchmarkPbRuns(runs, keys)]).toEqual(['w4']);
+    expect([...pbRuns(runs, keys)]).toEqual(['w4']);
+  });
+
+  it('covers every scenario without a benchmark filter', () => {
+    const runs = [run('w1', 'Whisphere', 100, 1), run('x1', 'Not in a benchmark', 999, 1), run('x2', 'Not in a benchmark', 50, 2)];
+    expect([...pbRuns(runs)].sort()).toEqual(['w1', 'x1']);
   });
 
   it('auto-kept attempts are not dropped as unfinished', () => {

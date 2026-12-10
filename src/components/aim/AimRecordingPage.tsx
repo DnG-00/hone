@@ -216,10 +216,16 @@ function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: Aim
   const confirm = useConfirm();
   return (
     <>
-      {rec.autoKeep && (
-        <Tip label="Your PB on this benchmark scenario: the cleanup rules leave it alone until you beat it">
+      {(rec.pb || rec.autoKeep) && (
+        <Tip
+          label={
+            rec.autoKeep
+              ? 'Your PB on this scenario: the cleanup rules leave it alone until you beat it'
+              : 'Your PB on this scenario. Kept automatically only for benchmark scenarios (see Settings → Storage).'
+          }
+        >
           <span className="flex items-center gap-1.5 text-sm text-warn">
-            <Trophy className="size-4" /> PB, kept
+            <Trophy className="size-4" /> {rec.autoKeep ? 'PB, kept' : 'PB'}
           </span>
         </Tip>
       )}

@@ -79,18 +79,18 @@ export function unfinishedToDrop(recs: readonly Pending[], now: number, graceMs 
 }
 
 /**
- * The run holding the PB of each scenario in `scenarioKeys` (benchmark
- * scenarios): its highest score, the earliest such run on a tie, so only a
+ * The run holding the PB of each scenario (only those in `scenarioKeys`, when
+ * given): its highest score, the earliest such run on a tie, so only a
  * strictly higher score takes over.
  */
-export function benchmarkPbRuns(
+export function pbRuns(
   runs: readonly { id: string; scenario: string; score: number; playedAt: Date }[],
-  scenarioKeys: ReadonlySet<string>,
+  scenarioKeys?: ReadonlySet<string>,
 ): Set<string> {
   const best = new Map<string, { id: string; score: number; at: number }>();
   for (const r of runs) {
     const k = scenarioKey(r.scenario);
-    if (!scenarioKeys.has(k)) continue;
+    if (scenarioKeys && !scenarioKeys.has(k)) continue;
     const cur = best.get(k);
     const at = r.playedAt.getTime();
     if (!cur || r.score > cur.score || (r.score === cur.score && at < cur.at)) best.set(k, { id: r.id, score: r.score, at });

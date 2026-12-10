@@ -99,8 +99,8 @@ export function RecordingTable({
   );
 }
 
-/** Star when kept by hand, trophy when kept automatically as a benchmark PB (both can show). */
-export function KeptMarks({ rec }: { rec: Pick<AimRecording, 'keep' | 'autoKeep'> }) {
+/** Star when kept by hand, trophy on the scenario's PB recording (also kept automatically, per the setting); both can show. */
+export function KeptMarks({ rec }: { rec: Pick<AimRecording, 'keep' | 'pb' | 'autoKeep'> }) {
   return (
     <>
       {rec.keep && (
@@ -108,9 +108,9 @@ export function KeptMarks({ rec }: { rec: Pick<AimRecording, 'keep' | 'autoKeep'
           <Star aria-label="Kept" className="size-3.5 shrink-0 fill-accent text-accent" />
         </Tooltip>
       )}
-      {rec.autoKeep && (
-        <Tooltip label="Your PB on this benchmark scenario: kept automatically until you beat it">
-          <Trophy aria-label="PB, kept automatically" className="size-3.5 shrink-0 text-warn" />
+      {(rec.pb || rec.autoKeep) && (
+        <Tooltip label={rec.autoKeep ? 'Your PB on this scenario: kept automatically until you beat it' : 'Your PB on this scenario'}>
+          <Trophy aria-label={rec.autoKeep ? 'PB, kept automatically' : 'PB'} className="size-3.5 shrink-0 text-warn" />
         </Tooltip>
       )}
     </>

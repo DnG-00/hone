@@ -8,7 +8,7 @@ import { aimUnits, horizontalFov } from './geometry';
 import { runsIn, runWindow, trimTo, withEarlier, type Segment } from './segment';
 import { isKovaaks, type AimGame, type AimSettings } from './settings';
 import { decodeTrace, encodeTrace, traceBytes, type AimClick, type AimFrame, type AimTrace } from './types';
-import { benchmarkPbRuns, toPrune, unfinishedToDrop, type CleanupRules } from './retention';
+import { pbRuns, toPrune, unfinishedToDrop, type CleanupRules } from './retention';
 import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
 import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
 
@@ -37,10 +37,12 @@ export interface AimRecording {
   video?: VideoRef | null;
   /** Kept by the user: never removed by the cleanup rules. */
   keep?: boolean;
+  /** Its run holds the PB of its scenario (1; absent otherwise). Cleared when a higher score takes over. */
+  pb?: 1;
   /**
-   * Kept automatically while its run holds the PB of a benchmark scenario
-   * (1; absent otherwise). Cleared when a higher score takes over; `keep` is
-   * never touched by that.
+   * Kept automatically while it's a PB recording (of a benchmark scenario, or
+   * of any scenario, per the autoKeepPbs setting): 1, absent otherwise.
+   * Cleared with `pb`; `keep` is never touched by that.
    */
   autoKeep?: 1;
   /**
@@ -172,7 +174,7 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
   const run = rec.runId ? ((await db.runs.get(rec.runId)) ?? null) : null;
   const game = settings.games.find((g) => g.exe.toLowerCase() === rec.game.toLowerCase());
   const { frames, clicks } = decodeTrace(rec.trace);
-  const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, autoKeep: rec.autoKeep, pendingRun: rec.pendingRun };
+  const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, pb: rec.pb, autoKeep: rec.autoKeep, pendingRun: rec.pendingRun };
   await db.aimRecordings.put(next);
   return next;
 }
@@ -229,21 +231,31 @@ export async function dropUnfinished(sinceMs = Infinity, now = Date.now()): Prom
 }
 
 /**
- * Auto-keep the recordings of benchmark scenarios' PB runs, and release
- * (autoKeep only) those whose run no longer holds the PB. Returns how many
- * recordings changed.
+ * Mark the recordings of every scenario's PB run (`pb`) and auto-keep those in
+ * `scope` (benchmark scenarios, or all); clear both from recordings whose run
+ * no longer holds the PB, or that fell out of scope. `keep` is never touched.
+ * Returns how many recordings changed.
  */
-export async function syncAutoKeep(): Promise<number> {
+export async function syncPbRecordings(scope: AimSettings['autoKeepPbs']): Promise<number> {
   const [benchmarks, runs] = await Promise.all([db.benchmarks.toArray(), db.runs.toArray()]);
+  const pbs = pbRuns(runs);
   const keys = new Set(benchmarks.flatMap((b) => b.scenarios.map((s) => scenarioKey(s.name))));
-  const pbRuns = benchmarkPbRuns(runs, keys);
+  const keep = scope === 'all' ? pbs : pbRuns(runs, keys);
   return db.transaction('rw', db.aimRecordings, async () => {
-    const kept = await db.aimRecordings.where('autoKeep').equals(1).toArray();
-    const release = kept.filter((r) => !r.runId || !pbRuns.has(r.runId)).map((r) => r.id);
-    const add = (await db.aimRecordings.where('runId').anyOf([...pbRuns]).toArray()).filter((r) => !r.autoKeep).map((r) => r.id);
-    for (const id of release) await db.aimRecordings.update(id, { autoKeep: undefined });
-    for (const id of add) await db.aimRecordings.update(id, { autoKeep: 1 });
-    return release.length + add.length;
+    const [marked, kept, current] = await Promise.all([
+      db.aimRecordings.where('pb').equals(1).toArray(),
+      db.aimRecordings.where('autoKeep').equals(1).toArray(),
+      db.aimRecordings.where('runId').anyOf([...pbs]).toArray(),
+    ]);
+    let changed = 0;
+    for (const r of new Map([...marked, ...kept, ...current].map((r) => [r.id, r])).values()) {
+      const pb = r.runId && pbs.has(r.runId) ? 1 : undefined;
+      const autoKeep = r.runId && keep.has(r.runId) ? 1 : undefined;
+      if (r.pb === pb && r.autoKeep === autoKeep) continue;
+      await db.aimRecordings.update(r.id, { pb, autoKeep });
+      changed++;
+    }
+    return changed;
   });
 }
 

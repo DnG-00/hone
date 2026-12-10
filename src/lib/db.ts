@@ -29,6 +29,10 @@ db.version(3).stores({
 db.version(4).stores({
   aimRecordings: 'id, game, startedAt, runId, autoKeep',
 });
+// pb (1 when set) marks the recording of each scenario's PB run.
+db.version(5).stores({
+  aimRecordings: 'id, game, startedAt, runId, autoKeep, pb',
+});
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return (await db.meta.get(key))?.value as T | undefined;

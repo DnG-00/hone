@@ -8,7 +8,7 @@ import { backfillKillLogs, isDesktop } from '../desktop';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
-import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment, syncAutoKeep, type History } from './store';
+import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment, syncPbRecordings, type History } from './store';
 import { listVideos, setVideoFolder } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
@@ -102,13 +102,13 @@ const AUTO_KEEP_MS = 60_000;
 let lastAutoKeep = 0;
 let autoKeepDue = true;
 
-/** Auto-keep the recordings of benchmark PBs (see syncAutoKeep). */
+/** Mark PB recordings and auto-keep them (see syncPbRecordings). */
 async function autoKeepPbs() {
   const now = Date.now();
   if (!autoKeepDue && now - lastAutoKeep < AUTO_KEEP_MS) return;
   autoKeepDue = false;
   lastAutoKeep = now;
-  if (await syncAutoKeep()) savedListeners.forEach((l) => l());
+  if (await syncPbRecordings(settings?.autoKeepPbs ?? 'benchmarks')) savedListeners.forEach((l) => l());
 }
 
 /**
@@ -149,6 +149,8 @@ async function flush(now: number) {
 
 /** Send settings to the capture and start/stop draining. */
 export async function applyAimSettings(next: AimSettings): Promise<void> {
+  // A changed PB scope applies on the next pass.
+  if (settings && settings.autoKeepPbs !== next.autoKeepPbs) autoKeepDue = true;
   settings = next;
   if (!isDesktop) return;
   const s = await invoke<AimStatus>('aim_configure', {
