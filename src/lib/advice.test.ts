@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { adviceFor, harderScenario, MAX_ADVICE, type AdviceRecording } from './advice';
 import { findings, type AimSummary, type MissKind, type TrackingStats } from './aim/analysis';
+import type { AimType } from './analysis';
 import type { Benchmark, BenchmarkScenario } from './benchmark';
 import type { Run } from './types';
 
@@ -90,8 +91,8 @@ const shakyTracking = (o: Partial<TrackingStats> = {}): AimSummary => ({ ...trac
 let recN = 0;
 const rec = (scenario: string | null, d: number, s: AimSummary): AdviceRecording => ({ id: `a${recN++}`, scenario, label: null, startedAt: day(d), summary: s });
 
-const advise = (o: { runs?: Run[]; recordings?: AdviceRecording[]; benchmarks?: Benchmark[] }) =>
-  adviceFor({ benchmarks: o.benchmarks ?? [B], runs: o.runs ?? [], recordings: o.recordings ?? [], now: NOW });
+const advise = (o: { runs?: Run[]; recordings?: AdviceRecording[]; benchmarks?: Benchmark[]; unlistedType?: AimType }) =>
+  adviceFor({ benchmarks: o.benchmarks ?? [B], runs: o.runs ?? [], recordings: o.recordings ?? [], now: NOW, unlistedType: o.unlistedType });
 
 describe('advice: habits', () => {
   it('flags a miss kind that shows up in most recent recordings, with its numbers', () => {
@@ -123,6 +124,12 @@ describe('advice: habits', () => {
     expect(advise({ recordings: other })[0].id).toBe('habit:miss-overshoot');
     const shaky = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, shakyTracking()));
     expect(advise({ recordings: shaky })).toEqual([]);
+  });
+
+  it("uses one scenario's own aim type when the caller passes it", () => {
+    // A tracking scenario in no benchmark, on its own profile.
+    const shaky = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, shakyTracking()));
+    expect(advise({ recordings: shaky, unlistedType: 'Tracking' })[0].id).toBe('habit:shaky-tracking');
   });
 
   it('covers every benchmark; a scenario in two uses the first', () => {

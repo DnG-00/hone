@@ -1,80 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Star } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts';
 import { MISS_COLORS, MISS_LABELS } from '../lib/aim/analysis';
-import { closestRankUps, missesByCategory, rankHistory } from '../lib/analysis';
+import { missesByCategory, rankHistory } from '../lib/analysis';
 import type { Benchmark } from '../lib/benchmark';
 import { db } from '../lib/db';
-import { fmtDate, fmtScore } from '../lib/format';
-import { rankText, type BenchmarkRating } from '../lib/rating';
+import { fmtDate } from '../lib/format';
+import { rankText } from '../lib/rating';
 import { href } from '../lib/router';
 import type { Run } from '../lib/types';
-import { RankLabel } from './RankLabel';
-import { CardBody, Section, Tooltip as Tip } from './ui';
-
-const RANK_UP_ROWS = 8;
-
-/** The benchmark's scenarios closest to their next rank, those that lift the overall rank first. */
-export function ClosestRankUps({ b, bests, rating }: { b: Benchmark; bests: Map<string, number>; rating: BenchmarkRating }) {
-  const ups = useMemo(() => closestRankUps(b, bests, rating).slice(0, RANK_UP_ROWS), [b, bests, rating]);
-  return (
-    <Section
-      title="Closest rank-ups"
-      description={
-        <>
-          Smallest gaps to each scenario's next rank. <Star className="inline size-3 fill-accent text-accent" /> lifts a
-          subcategory that's holding your rank back.
-        </>
-      }
-    >
-      <CardBody className="px-2 pt-0">
-        {ups.length === 0 ? (
-          <p className="px-3 py-4 text-sm text-ink-3">Every scenario is at the top rank.</p>
-        ) : (
-          <ul>
-            {ups.map((u) => (
-              <li key={u.scenario}>
-                <a
-                  href={href({ page: 'aimScenario', name: u.scenario })}
-                  className="flex items-center gap-3 rounded-ui px-3 py-2 hover:bg-surface-2"
-                >
-                  <span className="w-4 shrink-0">
-                    {u.bottleneck && (
-                      <Tip label="Raising this lifts a subcategory that holds your rank back">
-                        <Star aria-label="Raises your rank" className="size-3.5 fill-accent text-accent" />
-                      </Tip>
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-ink">{u.scenario}</span>
-                    <span className="block truncate text-xs text-ink-3">
-                      {u.category}
-                      {u.subcategory && ` · ${u.subcategory}`}
-                    </span>
-                  </span>
-                  <span className="num shrink-0 text-right text-sm">
-                    {u.pb === null ? (
-                      <span className="text-ink-3">Not played · {fmtScore(u.target)} for</span>
-                    ) : (
-                      <>
-                        <span className="font-medium text-ink">{u.gapPct < 0.001 ? '<0.1%' : `+${(u.gapPct * 100).toFixed(1)}%`}</span>{' '}
-                        <span className="text-ink-3">(+{fmtScore(Math.ceil(u.gap))}) →</span>
-                      </>
-                    )}
-                  </span>
-                  <span className="w-20 shrink-0 text-xs">
-                    <RankLabel name={b.ranks[u.nextRank]} index={u.nextRank} ranks={b.ranks} colors={b.rankColors} />
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardBody>
-    </Section>
-  );
-}
+import { CardBody, Section } from './ui';
 
 const LINE_COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--warn)', 'var(--accent)', 'var(--ink-3)'];
 

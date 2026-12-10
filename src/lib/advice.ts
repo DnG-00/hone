@@ -89,16 +89,23 @@ export function adviceFor({
   runs,
   recordings,
   now,
+  unlistedType = 'Other',
 }: {
   benchmarks: readonly Benchmark[];
   runs: readonly Run[];
   recordings: readonly AdviceRecording[];
   now: number;
+  /**
+   * Aim type for recordings of scenarios in no benchmark. 'Other' (the default)
+   * allows only clicking habits, so mixed recordings (autofire, switching)
+   * never feed tracking ones; one scenario's own advice can pass its type.
+   */
+  unlistedType?: AimType;
 }): Advice[] {
   const since = now - ADVICE_WINDOW_DAYS * DAY_MS;
   const byKey = new Map<string, Listed>();
   for (const tab of benchmarks) for (const s of tab.scenarios) if (!byKey.has(scenarioKey(s.name))) byKey.set(scenarioKey(s.name), { s, tab });
-  const out: Advice[] = [...habits(recordings, byKey, since, now)];
+  const out: Advice[] = [...habits(recordings, byKey, since, now, unlistedType)];
   const seen = new Set(out.map((a) => scenarioKey(a.scenario)));
   const add = (a: Advice) => {
     // One tip per scenario.
@@ -188,17 +195,17 @@ function applies(g: string, s: AimSummary, type: AimType): boolean {
   return type !== 'Tracking' && s.shots >= 10;
 }
 
-function habits(recordings: readonly AdviceRecording[], byKey: Map<string, Listed>, since: number, now: number): Advice[] {
+function habits(recordings: readonly AdviceRecording[], byKey: Map<string, Listed>, since: number, now: number, unlistedType: AimType): Advice[] {
   const nameOf = (r: AdviceRecording) => r.scenario ?? r.label;
   const recent = recordings
     .filter((r) => nameOf(r) !== null && r.startedAt.getTime() >= since)
     .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
     .slice(0, HABIT_RECORDINGS);
 
-  // Scenarios in no benchmark (other trainers, unbenchmarked KovaaK's) count as Other.
+  // Scenarios in no benchmark (other trainers, unbenchmarked KovaaK's) count as Other, unless the caller knows better.
   const typeOf = (r: AdviceRecording): AimType => {
     const l = byKey.get(scenarioKey(nameOf(r)!));
-    return l ? aimType(l.s.category, l.s.subcategory) : 'Other';
+    return l ? aimType(l.s.category, l.s.subcategory) : unlistedType;
   };
   const fired = new Map<string, { rec: AdviceRecording; check: Check }[]>();
   for (const rec of recent) {

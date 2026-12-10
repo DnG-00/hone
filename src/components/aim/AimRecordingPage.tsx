@@ -118,7 +118,7 @@ export function AimRecordingPage({ id }: { id: string }) {
         }
         title={
           isKovaaks(rec.game) && rec.scenario ? (
-            <a className="hover:text-accent hover:underline" href={href({ page: 'aimScenario', name: rec.scenario })}>
+            <a className="hover:text-accent hover:underline" href={href({ page: 'scenarioRecordings', name: rec.scenario })}>
               {rec.scenario}
             </a>
           ) : (

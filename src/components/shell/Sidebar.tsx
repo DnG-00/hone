@@ -9,9 +9,9 @@ import { IconButton, Switch } from '../ui';
 
 const NAV: { label: string; icon: ReactNode; to: Route; match: Route['page'][] }[] = [
   { label: 'Aim', icon: <Crosshair />, to: { page: 'aim' }, match: ['aim'] },
-  { label: 'Recordings', icon: <Film />, to: { page: 'recordings' }, match: ['recordings', 'aimRecording', 'aimScenario'] },
+  { label: 'Recordings', icon: <Film />, to: { page: 'recordings' }, match: ['recordings', 'scenarioRecordings', 'aimRecording'] },
   { label: 'Benchmarks', icon: <Trophy />, to: { page: 'benchmarks' }, match: ['benchmarks'] },
-  { label: 'Analysis', icon: <BarChart3 />, to: { page: 'analysis' }, match: ['analysis'] },
+  { label: 'Analysis', icon: <BarChart3 />, to: { page: 'analysis' }, match: ['analysis', 'aimScenario'] },
 ];
 
 /** App navigation, recording status and stats-folder sync. Starts both background services. */

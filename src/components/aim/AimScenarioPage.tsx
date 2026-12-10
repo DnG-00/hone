@@ -1,16 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { findings } from '../../lib/aim/analysis';
 import { aimTrend, fmtDuration, scenarioKey, sumMisses, type AimTrendPoint } from '../../lib/aim/format';
-import { loadAimSettings, type AimSettings } from '../../lib/aim/settings';
+import type { AimRecording } from '../../lib/aim/store';
+import { AdviceCard } from './AdviceCard';
 import { db } from '../../lib/db';
 import { fmtScore } from '../../lib/format';
 import { href } from '../../lib/router';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, Film } from 'lucide-react';
 import { Button, CardBody, Empty, PageHeader, Section, Stat } from '../ui';
 import { MissBreakdown } from './MissBreakdown';
-import { RecordingTable } from './RecordingTable';
 
 type Metric = Exclude<keyof AimTrendPoint, 'id' | 't' | 'score'>;
 
@@ -37,15 +37,14 @@ const SCORE_COLOR = 'var(--ink-3)';
 const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** One scenario's aim over time: findings, metric trends, misses and every recording. */
+/** One scenario's aim over time: findings, metric trends and misses (under Analysis; its recordings are listed under Recordings). */
 export function AimScenarioPage({ name }: { name: string }) {
   const recordings = useLiveQuery(
-    async () => (await db.aimRecordings.toArray()).filter((r) => scenarioKey(r) === name),
+    // Runs still waiting for their stats file are left out: they're saved again, under a new id, once linked.
+    async () => (await db.aimRecordings.toArray()).filter((r) => scenarioKey(r) === name && !r.pendingRun),
     [name],
   );
   const runs = useLiveQuery(() => db.runs.where('scenario').equals(name).toArray(), [name]);
-  const [settings, setSettings] = useState<AimSettings>();
-  useEffect(() => void loadAimSettings().then(setSettings), []);
 
   const sorted = useMemo(
     () => [...(recordings ?? [])].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime()),
@@ -71,14 +70,23 @@ export function AimScenarioPage({ name }: { name: string }) {
     <>
       <PageHeader
         back={
-          <Button variant="link" className="text-ink-3" asChild>
-            <a href={href({ page: 'recordings' })}>
-              <ChevronLeft /> Recordings
+          <Button variant="link" className="text-ink-2" asChild>
+            <a href={href({ page: 'analysis' })}>
+              <ChevronLeft /> Analysis
             </a>
           </Button>
         }
         title={name}
         description="How your aim on this scenario changes across recordings."
+        actions={
+          sorted.length > 0 && (
+            <Button variant="secondary" asChild>
+              <a href={href({ page: 'scenarioRecordings', name })}>
+                <Film /> Recordings ({sorted.length})
+              </a>
+            </Button>
+          )
+        }
       />
 
       {sorted.length === 0 ? (
@@ -96,7 +104,12 @@ export function AimScenarioPage({ name }: { name: string }) {
             <Stat label="Last score" value={lastRun ? fmtScore(lastRun.score) : '–'} />
           </div>
 
-          <LatestFindings notes={findings(latest.summary)} />
+          <AdviceCard
+            recordings={sorted}
+            scenario={name}
+            unlistedType={tracking ? 'Tracking' : undefined}
+            empty={<NothingStandsOut rec={latest} />}
+          />
 
           {trend.length > 1 && series.length > 0 && <TrendChart data={trend} series={series} hasScore={hasScore} />}
 
@@ -107,28 +120,36 @@ export function AimScenarioPage({ name }: { name: string }) {
               </CardBody>
             </Section>
           )}
-
-          <Section title="Recordings" cardClassName="overflow-hidden">
-            <RecordingTable recordings={sorted} settings={settings} showTitle={false} bare />
-          </Section>
         </div>
       )}
     </>
   );
 }
 
-function LatestFindings({ notes }: { notes: string[] }) {
-  if (!notes.length) return null;
+/** Advice's empty state on a profile: nothing recent stands out, so the newest recording's own findings, linking to it. */
+function NothingStandsOut({ rec }: { rec: AimRecording }) {
+  const notes = findings(rec.summary).slice(0, 3);
+  const when = rec.startedAt.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return (
-    <Section title="From your latest recording">
-      <CardBody>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
-          {notes.slice(0, 4).map((n) => (
-            <li key={n}>{n}</li>
-          ))}
-        </ul>
-      </CardBody>
-    </Section>
+    <div className="space-y-2 py-2 text-sm">
+      <p className="text-ink-3">No habits stand out in your recent recordings of this scenario.</p>
+      {notes.length > 0 && (
+        <>
+          <p className="text-ink-2">
+            Your latest recording (
+            <a href={href({ page: 'aimRecording', id: rec.id })} className="text-accent hover:underline">
+              {when}
+            </a>
+            ):
+          </p>
+          <ul className="list-disc space-y-1 pl-5 text-ink-2 marker:text-ink-3">
+            {notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -139,6 +160,7 @@ function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Seri
   return (
     <Section
       title="Trend"
+      description="Click a point to open that recording."
       actions={
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
               {series.map((s) => (
@@ -158,7 +180,17 @@ function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Seri
     >
       <CardBody>
       <ResponsiveContainer width="100%" height={280}>
-        <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+        <ComposedChart
+          data={data}
+          margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+          className="cursor-pointer"
+          onClick={(e) => {
+            // No point under the cursor gives null (and Number(null) would be the first point).
+            const i = e?.activeTooltipIndex;
+            const p = i === null || i === undefined ? undefined : data[Number(i)];
+            if (p) location.hash = href({ page: 'aimRecording', id: p.id });
+          }}
+        >
           <CartesianGrid stroke="var(--border)" vertical={false} />
           <XAxis
             dataKey="n"

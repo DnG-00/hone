@@ -161,14 +161,14 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
 const shortWhen = (d: Date) =>
   d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
-/** One scenario: its name (opens the aim profile) and its newest recordings. */
+/** One scenario: its name and footer open all its recordings; its newest ones are listed. */
 function ScenarioCard({ group }: { group: ScenarioGroup & { name: string } }) {
-  const profile = href({ page: 'aimScenario', name: group.name });
+  const all = href({ page: 'scenarioRecordings', name: group.name });
   const n = group.recordings.length;
   return (
     <Card className="flex flex-col overflow-hidden">
       <div className="px-4 pt-4 pb-2">
-        <a className="block truncate font-semibold text-ink hover:text-accent hover:underline" href={profile} title={group.name}>
+        <a className="block truncate font-semibold text-ink hover:text-accent hover:underline" href={all} title={group.name}>
           {group.name}
         </a>
         <p className="num text-xs text-ink-3">
@@ -201,10 +201,10 @@ function ScenarioCard({ group }: { group: ScenarioGroup & { name: string } }) {
         })}
       </ul>
       <a
-        href={profile}
+        href={all}
         className="mt-2 flex items-center justify-between border-t border-line px-4 py-2 text-xs font-medium text-ink-3 hover:bg-surface-2 hover:text-accent"
       >
-        {n > CARD_ROWS ? `All ${n} recordings` : 'Aim profile'}
+        {n === 1 ? 'Open list' : `All ${n} recordings`}
         <ChevronRight className="size-3.5" />
       </a>
     </Card>

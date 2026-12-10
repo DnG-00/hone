@@ -1,10 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, Gauge, Loader2, Route, Target, TrendingUp } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ADVICE_WINDOW_DAYS, adviceFor, type Advice } from '../../lib/advice';
 import type { Moment } from '../../lib/aim/evidence';
 import { momentsFor } from '../../lib/aim/evidenceCache';
 import type { AimRecording } from '../../lib/aim/store';
+import type { AimType } from '../../lib/analysis';
+import { scenarioKey } from '../../lib/benchmark';
 import { videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { href } from '../../lib/router';
@@ -20,14 +22,33 @@ const ICONS: Record<Advice['kind'], typeof Target> = {
 
 const fmtDate = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-/** Short tips from the last two weeks of runs and recordings across every benchmark, each with the numbers behind it. */
-export function AdviceCard({ recordings }: { recordings: readonly AimRecording[] }) {
+/**
+ * Short tips from the last two weeks of runs and recordings across every
+ * benchmark, each with the numbers behind it. With `scenario`, only that
+ * scenario's (pass its recordings), titled for it, with `empty` shown when
+ * nothing stands out.
+ */
+export function AdviceCard({
+  recordings,
+  scenario,
+  unlistedType,
+  empty,
+}: {
+  recordings: readonly AimRecording[];
+  scenario?: string;
+  /** The scenario's aim type when it's in no benchmark (see adviceFor). */
+  unlistedType?: AimType;
+  empty?: ReactNode;
+}) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
-  const runs = useLiveQuery(() => db.runs.toArray(), []);
+  const runs = useLiveQuery(
+    () => (scenario ? db.runs.filter((r) => scenarioKey(r.scenario) === scenarioKey(scenario)).toArray() : db.runs.toArray()),
+    [scenario],
+  );
   const [now] = useState(() => Date.now());
   const tips = useMemo(
-    () => (benchmarks && runs ? adviceFor({ benchmarks, runs, recordings, now }) : []),
-    [benchmarks, runs, recordings, now],
+    () => (benchmarks && runs ? adviceFor({ benchmarks, runs, recordings, now, unlistedType }) : []),
+    [benchmarks, runs, recordings, now, unlistedType],
   );
   const [open, setOpen] = useState<string | null>(null);
   const [playing, setPlaying] = useState<Advice | null>(null);
@@ -35,8 +56,8 @@ export function AdviceCard({ recordings }: { recordings: readonly AimRecording[]
 
   return (
     <Section
-      title="Advice"
-      description={`From your last ${ADVICE_WINDOW_DAYS} days of runs and aim recordings. Each tip shows the numbers it's based on.`}
+      title={scenario ? 'Advice for this scenario' : 'Advice'}
+      description={`From your last ${ADVICE_WINDOW_DAYS} days of ${scenario ? 'its ' : ''}runs and aim recordings. Each tip shows the numbers it's based on.`}
     >
       <CardBody className="pt-1">
         {tips.length ? (
@@ -53,7 +74,7 @@ export function AdviceCard({ recordings }: { recordings: readonly AimRecording[]
             ))}
           </ul>
         ) : (
-          <p className="py-2 text-sm text-ink-3">No recent data to advise on. Play and record some benchmark scenarios.</p>
+          (empty ?? <p className="py-2 text-sm text-ink-3">No recent data to advise on. Play and record some benchmark scenarios.</p>)
         )}
       </CardBody>
       {playing?.group && playing.examples ? (

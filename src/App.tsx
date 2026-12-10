@@ -4,6 +4,7 @@ import { AimPage } from './components/aim/AimPage';
 import { RecordingsPage } from './components/aim/RecordingsPage';
 import { AimRecordingPage } from './components/aim/AimRecordingPage';
 import { AimScenarioPage } from './components/aim/AimScenarioPage';
+import { ScenarioRecordingsPage } from './components/aim/ScenarioRecordingsPage';
 import { Analysis } from './components/Analysis';
 import { Benchmarks } from './components/Benchmarks';
 import { SettingsPage } from './components/settings/SettingsPage';
@@ -73,6 +74,8 @@ function Page({ route }: { route: Route }) {
       return <RecordingsPage />;
     case 'aimRecording':
       return <AimRecordingPage id={route.id} />;
+    case 'scenarioRecordings':
+      return <ScenarioRecordingsPage name={route.name} />;
     case 'aimScenario':
       return <AimScenarioPage name={route.name} />;
     case 'settings':

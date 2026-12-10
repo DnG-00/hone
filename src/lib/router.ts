@@ -3,7 +3,10 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { page: 'aim' }
   | { page: 'recordings' }
+  /** One scenario's (or label's) recordings, as a plain list. */
+  | { page: 'scenarioRecordings'; name: string }
   | { page: 'aimRecording'; id: string }
+  /** One scenario's aim analysis (trend, misses), under Analysis. */
   | { page: 'aimScenario'; name: string }
   | { page: 'benchmarks'; id?: string }
   | { page: 'analysis'; id?: string }
@@ -16,7 +19,7 @@ export function parseHash(hash: string): Route {
   const [, page, arg] = hash.replace(/^#/, '').split('/');
   const id = arg ? decodeURIComponent(arg) : undefined;
   if (page === 'aim' && id) return { page: 'aimRecording', id };
-  if (page === 'recordings') return { page: 'recordings' };
+  if (page === 'recordings') return id ? { page: 'scenarioRecordings', name: id } : { page: 'recordings' };
   if (page === 'scenario' && id) return { page: 'aimScenario', name: id };
   if (page === 'analysis') return { page: 'analysis', id };
   if (page === 'benchmarks') return { page: 'benchmarks', id };
@@ -29,6 +32,8 @@ export function href(route: Route): string {
   switch (route.page) {
     case 'recordings':
       return '#/recordings';
+    case 'scenarioRecordings':
+      return `#/recordings/${encodeURIComponent(route.name)}`;
     case 'aimRecording':
       return `#/aim/${encodeURIComponent(route.id)}`;
     case 'aimScenario':

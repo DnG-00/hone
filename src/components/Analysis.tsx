@@ -18,7 +18,9 @@ import { bestScores, mostPlayedBenchmark, rankText, rateBenchmark, valueRank, ty
 import type { Run } from '../lib/types';
 import { SettingsCard } from './InsightCards';
 import { BenchmarkPicker } from './BenchmarkPicker';
-import { ClosestRankUps, MissesByCategory, RankHistory } from './AnalysisCards';
+import { MissesByCategory, RankHistory } from './AnalysisCards';
+import { NOT_IN_BENCHMARK } from './BenchmarkPicker';
+import { OtherScenarioList, ScenarioList } from './ScenarioList';
 import { rankColor } from '../lib/rankColors';
 import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
@@ -35,7 +37,13 @@ export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: strin
 
   return (
     <div className="space-y-6">
-      {selected ? (
+      {selectedId === NOT_IN_BENCHMARK && benchmarks.length > 0 ? (
+        <section className="space-y-4">
+          <PageHeader title="Skill analysis" description="Scenarios you've recorded outside your benchmarks." />
+          <BenchmarkPicker benchmarks={benchmarks} selected={null} page="analysis" />
+          <OtherScenarioList benchmarks={benchmarks} bests={bests} />
+        </section>
+      ) : selected ? (
         <AnalysisView benchmark={selected} benchmarks={benchmarks} bests={bests} runs={runs} />
       ) : (
         <div className="rounded-xl border border-line bg-surface shadow-xs p-6">
@@ -142,7 +150,7 @@ function AnalysisView({
           : 'Rank rules: each subcategory is the best rank you’ve reached in it, and categories and your current rank are the lowest rank across their subcategories. A rank needs a score in every subcategory.'}
       </p>
 
-      <ClosestRankUps b={b} bests={bests} rating={rating} />
+      <ScenarioList b={b} bests={bests} rating={rating} />
       <RankHistory b={b} runs={runs} />
       <MissesByCategory b={b} />
 

@@ -4,10 +4,14 @@ import { href } from '../lib/router';
 import { groupBy } from '../lib/stats';
 import { Select, TabLinks } from './ui';
 
+/** Analysis's extra dropdown choice: recorded scenarios that are in no benchmark. */
+export const NOT_IN_BENCHMARK = 'not-in-benchmark';
+
 /**
  * Choose a benchmark the same way on every page: a dropdown of imported
  * spreadsheets, then that sheet's tabs (Easier / Medium / Hard…) as tabs.
- * Switching spreadsheet opens its first tab.
+ * Switching spreadsheet opens its first tab. On Analysis the dropdown also
+ * offers "Not in a benchmark" (selected = null).
  */
 export function BenchmarkPicker({
   benchmarks,
@@ -17,7 +21,7 @@ export function BenchmarkPicker({
   tabTrailing,
 }: {
   benchmarks: Benchmark[];
-  selected: Benchmark;
+  selected: Benchmark | null;
   page: 'benchmarks' | 'analysis';
   /** Controls beside the dropdown (e.g. Refresh, Remove). */
   actions?: ReactNode;
@@ -25,7 +29,7 @@ export function BenchmarkPicker({
   tabTrailing?: ReactNode;
 }) {
   const sheets = [...groupBy(benchmarks, (b) => b.sheetId)];
-  const tabs = sheets.find(([id]) => id === selected.sheetId)?.[1] ?? [selected];
+  const tabs = selected ? (sheets.find(([id]) => id === selected.sheetId)?.[1] ?? [selected]) : [];
   const names = tabNames(tabs);
   const to = (id: string) => href(page === 'benchmarks' ? { page: 'benchmarks', id } : { page: 'analysis', id });
 
@@ -35,19 +39,23 @@ export function BenchmarkPicker({
         <Select
           aria-label="Benchmark"
           className="w-72 max-w-full"
-          value={selected.sheetId}
+          value={selected?.sheetId ?? NOT_IN_BENCHMARK}
           onChange={(sheetId) => {
+            if (sheetId === NOT_IN_BENCHMARK) return location.assign(href({ page: 'analysis', id: NOT_IN_BENCHMARK }));
             const first = sheets.find(([id]) => id === sheetId)?.[1][0];
             if (first) location.assign(to(first.id));
           }}
-          options={sheets.map(([id, group]) => ({ value: id, label: sheetName(group[0]) }))}
+          options={[
+            ...sheets.map(([id, group]) => ({ value: id, label: sheetName(group[0]) })),
+            ...(page === 'analysis' ? [{ value: NOT_IN_BENCHMARK, label: 'Not in a benchmark' }] : []),
+          ]}
         />
         {actions}
       </div>
       {(tabs.length > 1 || tabTrailing) && (
         <TabLinks
           label="Benchmark tabs"
-          tabs={tabs.length > 1 ? tabs.map((t) => ({ href: to(t.id), label: names.get(t.id), active: t.id === selected.id })) : []}
+          tabs={tabs.length > 1 ? tabs.map((t) => ({ href: to(t.id), label: names.get(t.id), active: t.id === selected?.id })) : []}
           trailing={tabTrailing}
         />
       )}
