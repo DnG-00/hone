@@ -67,11 +67,17 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
 /**
  * Store freshly imported tabs, keeping the user's renames. Returns stored tabs
  * the sheet no longer has; they are kept until the user decides.
+ *
+ * `refresh`: only update a benchmark that is still there. The download takes a
+ * while; if it was removed meanwhile, storing it would bring it back.
  */
-async function storeBenchmarks(imported: Benchmark[]): Promise<Benchmark[]> {
-  const existing = await db.benchmarks.where('sheetId').equals(imported[0].sheetId).toArray();
-  await db.benchmarks.bulkPut(keepLabels(imported, existing));
-  return missingTabs(imported, existing);
+async function storeBenchmarks(imported: Benchmark[], refresh = false): Promise<Benchmark[]> {
+  return db.transaction('rw', db.benchmarks, async () => {
+    const existing = await db.benchmarks.where('sheetId').equals(imported[0].sheetId).toArray();
+    if (refresh && existing.length === 0) return [];
+    await db.benchmarks.bulkPut(keepLabels(imported, existing));
+    return missingTabs(imported, existing);
+  });
 }
 
 /** Asks whether to remove tabs that are no longer in the sheet. */
@@ -324,7 +330,7 @@ function BenchmarkView({
     setBusy(true);
     setError(undefined);
     try {
-      onMissing(await storeBenchmarks(await fetchBenchmarks(b.sourceUrl)));
+      onMissing(await storeBenchmarks(await fetchBenchmarks(b.sourceUrl), true));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -374,7 +380,7 @@ function BenchmarkView({
               <Button icon={<RefreshCw />} loading={busy} onClick={refresh}>
                 {busy ? 'Refreshing…' : 'Refresh'}
               </Button>
-              <Button variant="ghost" icon={<Trash2 />} className="hover:text-bad" onClick={remove}>
+              <Button variant="ghost" icon={<Trash2 />} className="hover:text-bad" onClick={remove} disabled={busy}>
                 Remove
               </Button>
             </div>
