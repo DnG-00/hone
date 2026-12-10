@@ -7,7 +7,7 @@ mod input;
 
 use super::{Aim, GameConfig, WindowInfo};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
@@ -27,6 +27,9 @@ static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// Raw mouse counts since the last captured frame.
 static DX: AtomicI32 = AtomicI32::new(0);
 static DY: AtomicI32 = AtomicI32::new(0);
+/// Left button held, and when it was last pressed (f64 ms, as bits): whether you're shooting.
+static LEFT_HELD: AtomicBool = AtomicBool::new(false);
+static LAST_DOWN: AtomicU64 = AtomicU64::new(0);
 /// Where the input thread pushes clicks.
 static INPUT_AIM: Mutex<Option<Aim>> = Mutex::new(None);
 

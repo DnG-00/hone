@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decodeStats, parseFilename, parseRun, parseStatsCsv, ParseError } from './parser';
+import { decodeStats, parseFilename, parseKillLog, parseRun, parseStatsCsv, ParseError } from './parser';
 
 const FIXTURES = join(import.meta.dirname, '__fixtures__');
 const load = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
@@ -166,5 +166,25 @@ describe('decodeStats', () => {
   it('parses a UTF-16 file end to end', () => {
     const name = fixture('Whisphere');
     expect(parseRun(name, decodeStats(utf16(true, true))).score).toBe(7740);
+  });
+});
+
+describe('parseKillLog', () => {
+  const row = (Timestamp: string, Shots: string, Hits: string) => ({ Timestamp, Shots, Hits });
+  it('gives each kill a real time from the run date', () => {
+    const ended = new Date(2026, 11, 10, 12, 39, 12);
+    const log = parseKillLog([row('12:38:14.593', '2', '1'), row('12:38:18.022', '3', '1'), row('bad', '1', '1')], ended);
+    expect(log).toEqual([
+      { t: new Date(2026, 11, 10, 12, 38, 14, 593).getTime(), shots: 2, hits: 1 },
+      { t: new Date(2026, 11, 10, 12, 38, 18, 22).getTime(), shots: 3, hits: 1 },
+    ]);
+  });
+  it('puts kills before midnight on the day before', () => {
+    const log = parseKillLog([row('23:59:58.5', '1', '1')], new Date(2026, 11, 11, 0, 0, 30));
+    expect(log[0].t).toBe(new Date(2026, 11, 10, 23, 59, 58, 500).getTime());
+  });
+  it('reads the kill log of a whole file', () => {
+    const name = fixture('1w4ts');
+    expect(parseRun(name, load(name)).killLog).toHaveLength(3);
   });
 });

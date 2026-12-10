@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '../types';
-import { analyse, analyseShots, analyseTracking, findings } from './analysis';
+import { analyse, analyseShots, analyseTracking, findings, shakeStretches, trailSpikes } from './analysis';
 import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type AimUnits } from './geometry';
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
 import { orphanVideos, type VideoFile } from './videoMatch';
@@ -268,6 +268,61 @@ describe('analyse', () => {
     expect(summary.flicks!.reactionMs!).toBeGreaterThan(150);
     expect(summary.flicks!.reactionMs!).toBeLessThan(260);
     expect(findings(summary)[0]).toMatch(/overshoot/);
+  });
+
+  it('finds shaking from spikes in the trail', () => {
+    const target = [{ id: 1, pos: () => [0, 0] as [number, number], r: 3, from: 0, to: 1e9 }];
+    // Following a target that strafes left and right every 400 ms: smooth, long legs.
+    const strafe = (t: number) => 4 * Math.sin((t / 400) * Math.PI);
+    const follow = simulate(6000, (t) => [strafe(t), 0], target);
+    expect(shakeStretches(trailSpikes(follow, DPC))).toEqual([]);
+    // The same, with an 8 Hz shake of ±0.4° from 2 to 4 s.
+    const shake = (t: number) => (t >= 2000 && t < 4000 ? 0.4 * Math.sin((t / 1000) * 8 * 2 * Math.PI) : 0);
+    const shaky = simulate(6000, (t) => [strafe(t) * 0.2 + shake(t), shake(t + 30) * 0.5], target);
+    const found = shakeStretches(trailSpikes(shaky, DPC));
+    expect(found).toHaveLength(1);
+    expect(T0 + 2000 - found[0].start).toBeLessThan(300);
+    expect(found[0].end - (T0 + 4000)).toBeLessThan(300);
+    // A resting mouse with tiny noise isn't shaking.
+    const still = simulate(6000, (t) => [0.01 * Math.sin(t / 7), 0], target);
+    expect(shakeStretches(trailSpikes(still, DPC))).toEqual([]);
+  });
+
+  it('takes hits from the kill log', () => {
+    // Every click lands well inside the detected target (a glow), but the game
+    // killed it only on the 2nd and 4th.
+    const frames = simulate(1000, () => [0, 0], [{ id: 1, pos: () => [0.3, 0], r: 1, from: 0, to: 1e9 }]);
+    const clicks = [100, 300, 500, 700].flatMap(click);
+    const kills = (shift: number) => [
+      { t: T0 + 300 + shift, shots: 2, hits: 1 },
+      { t: T0 + 700 + shift, shots: 2, hits: 1 },
+    ];
+    const hits = (k: ReturnType<typeof kills>, known = 2) => analyseShots(frames, clicks, UNITS, { hits: known, shots: 4, kills: k }).map((x) => x.hit);
+    expect(hits(kills(0))).toEqual([false, true, false, true]);
+    // The game's clock a little off from Hone's.
+    expect(hits(kills(-30))).toEqual([false, true, false, true]);
+    // A log that doesn't line up with the clicks is ignored.
+    expect(hits([{ t: T0 + 50_000, shots: 4, hits: 4 }], 4)).toEqual([true, true, true, true]);
+  });
+
+  it('does not read flicks to a teleporting target as shaky', () => {
+    // Reactive tracking: the target jumps every 600 ms; you flick to it in 150 ms and hold.
+    const spots = [0, 12, -8, 15, -14, 6, -3, 10, -11, 4];
+    const targets = spots.map((x, k) => ({ id: k + 1, pos: () => [x, 0] as [number, number], r: 1.5, from: k * 600, to: (k + 1) * 600 }));
+    const aim = (t: number): [number, number] => {
+      const k = Math.min(spots.length - 1, Math.floor(t / 600));
+      return [ease(spots[Math.max(0, k - 1)], spots[k], k * 600, k * 600 + 150)(t), 0];
+    };
+    const hold: AimClick[] = [
+      { t: T0, down: true },
+      { t: T0 + 6000, down: false },
+    ];
+    const steady = analyseTracking(simulate(6000, aim, targets), hold, UNITS, true)!;
+    expect(steady.jitterDeg).toBeLessThan(0.1);
+    // A real wobble on the target still counts.
+    const wobble = (t: number): [number, number] => [aim(t)[0] + 0.6 * Math.sin(t / 12), 0.6 * Math.cos(t / 15)];
+    const shaky = analyseTracking(simulate(6000, wobble, targets), hold, UNITS, true)!;
+    expect(shaky.jitterDeg).toBeGreaterThan(0.25);
   });
 
   it('measures tracking lag behind a moving target', () => {

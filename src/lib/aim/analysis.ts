@@ -3,6 +3,7 @@
 // every number can be traced back to the frames.
 import { pxToDeg, type AimUnits } from './geometry';
 import { crosshairOn, edgeToCrosshair } from './shape';
+import type { KillEvent } from '../types';
 import type { AimClick, AimFrame, AimTarget } from './types';
 
 export type MissKind = 'overshoot' | 'undershoot' | 'early' | 'late' | 'off-axis' | 'static';
@@ -193,6 +194,8 @@ export interface AimSummary {
     settleMs: number | null;
   } | null;
   tracking: TrackingStats | null;
+  /** Shaking, from spikes in the mouse trail. Absent in older summaries. */
+  shake?: { shakyMs: number; shakyShare: number; stretches: number } | null;
   units: Pick<AimUnits, 'hfov' | 'fovAssumed' | 'degPerCount' | 'sensSource'>;
 }
 
@@ -202,6 +205,76 @@ export interface AimAnalysis {
   flicks: Flick[];
   /** Per-frame states and events for the replay (null when not tracking). */
   track: TrackDetail | null;
+  /** Stretches where the mouse trail is full of spikes (shaking). */
+  shake: ShakeStretch[];
+}
+
+export interface ShakeStretch {
+  /** Epoch ms. */
+  start: number;
+  end: number;
+  /** Spikes in it. */
+  spikes: number;
+}
+
+/** A spike: the trail turns back by at least this much (degrees)... */
+const SPIKE_TURN_DEG = 120;
+/** ...with the movement on both sides of the turn this short (ms): a quick zig-zag, not following a target that turned. */
+const SPIKE_LEG_MS = 150;
+/** Movement under this (degrees) per leg is too small to count (a resting mouse). */
+const SPIKE_MIN_DEG = 0.03;
+/** Shaking: at least this many spikes within SHAKE_SPAN_MS. Normal aim (clicking or tracking) reaches at most about 6 a second; shaking 8 to 23. */
+export const SHAKE_SPIKES = 8;
+const SHAKE_SPAN_MS = 1000;
+/** Stretches closer together than this (ms) are one. */
+const SHAKE_GAP_MS = 500;
+
+/**
+ * Times of spikes in the mouse trail: places where it turns sharply back
+ * after a short, quick movement and leaves just as quickly. Shaking draws
+ * them in bursts; following a target that changes direction, or correcting
+ * onto a target, turns back only now and then, after a longer movement.
+ */
+export function trailSpikes(frames: readonly AimFrame[], degPerCount: number): number[] {
+  const out: number[] = [];
+  type Leg = { x: number; y: number; t0: number; t1: number };
+  let leg: Leg | null = null;
+  let prev: Leg | null = null;
+  const cosTurn = Math.cos((SPIKE_TURN_DEG * Math.PI) / 180);
+  for (const f of frames) {
+    const vx = f.dx * degPerCount;
+    const vy = f.dy * degPerCount;
+    if (Math.hypot(vx, vy) < SPIKE_MIN_DEG / 3) continue;
+    // Moving more than 90° away from the current leg's direction: the leg ends.
+    if (leg && leg.x * vx + leg.y * vy < 0 && Math.hypot(leg.x, leg.y) >= SPIKE_MIN_DEG) {
+      if (prev) {
+        const cos = (prev.x * leg.x + prev.y * leg.y) / (Math.hypot(prev.x, prev.y) * Math.hypot(leg.x, leg.y));
+        if (cos <= cosTurn && leg.t1 - leg.t0 <= SPIKE_LEG_MS && prev.t1 - prev.t0 <= SPIKE_LEG_MS) out.push(leg.t0);
+      }
+      prev = leg;
+      leg = null;
+    }
+    leg ??= { x: 0, y: 0, t0: f.t, t1: f.t };
+    leg.x += vx;
+    leg.y += vy;
+    leg.t1 = f.t;
+  }
+  return out;
+}
+
+/** Stretches with at least SHAKE_SPIKES spikes in any SHAKE_SPAN_MS. */
+export function shakeStretches(spikes: readonly number[]): ShakeStretch[] {
+  const out: ShakeStretch[] = [];
+  let j = 0;
+  for (let i = 0; i < spikes.length; i++) {
+    while (j < spikes.length && spikes[j] < spikes[i] + SHAKE_SPAN_MS) j++;
+    if (j - i < SHAKE_SPIKES) continue;
+    const last = out[out.length - 1];
+    if (last && spikes[i] - last.end <= SHAKE_GAP_MS) last.end = Math.max(last.end, spikes[j - 1]);
+    else out.push({ start: spikes[i], end: spikes[j - 1], spikes: 0 });
+  }
+  for (const s of out) s.spikes = spikes.filter((t) => t >= s.start && t <= s.end).length;
+  return out;
 }
 
 // ---- helpers --------------------------------------------------------------
@@ -284,6 +357,69 @@ function heldAt(clicks: readonly AimClick[], t: number): boolean {
 export interface KnownHits {
   hits: number;
   shots: number;
+  /** The run's kill log: which clicks killed, so which hit. */
+  kills?: readonly KillEvent[];
+}
+
+/** A click this close (ms) to a kill's time is the shot that killed. */
+const KILL_MATCH_MS = 40;
+/** How far apart the game's clock and Hone's may be (ms). */
+const KILL_CLOCK_MS = 150;
+/** Share of kills that must match a click for the kill log to be trusted. */
+const KILL_MATCH_SHARE = 0.7;
+
+/**
+ * Mark hits from the kill log: the click at each kill's time hit, and the
+ * other clicks at that target missed (unless it took several hits, when the
+ * closest of them hit). Returns false, changing nothing, when the log doesn't
+ * line up with the clicks.
+ */
+function hitsFromKills(shots: { t: number; hit: boolean; score: number }[], kills: readonly KillEvent[], totalHits: number): boolean {
+  if (!kills.length || !shots.length) return false;
+  const times = shots.map((s) => s.t);
+  const nearestShot = (t: number) => {
+    let lo = 0;
+    let hi = times.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && Math.abs(times[lo - 1] - t) < Math.abs(times[lo] - t) ? lo - 1 : lo;
+  };
+  // The two clocks may differ a little: take the typical gap first.
+  const gaps = kills.map((k) => times[nearestShot(k.t)] - k.t).filter((g) => Math.abs(g) <= KILL_CLOCK_MS);
+  const offset = median(gaps);
+  if (offset === null) return false;
+  const matched = kills.map((k) => {
+    const n = nearestShot(k.t + offset);
+    return Math.abs(times[n] - (k.t + offset)) <= KILL_MATCH_MS ? n : -1;
+  });
+  if (matched.filter((n) => n >= 0).length < kills.length * KILL_MATCH_SHARE) return false;
+
+  const hit = new Array<boolean>(shots.length).fill(false);
+  let from = 0;
+  let given = 0;
+  kills.forEach((k, j) => {
+    const n = matched[j];
+    if (n < 0) return;
+    hit[n] = true;
+    given++;
+    // A target that took several hits: the closest earlier clicks at it.
+    if (k.hits > 1) {
+      const before = shots.map((_, x) => x).filter((x) => x >= from && x < n && !hit[x]);
+      before.sort((a, b) => shots[a].score - shots[b].score).slice(0, k.hits - 1).forEach((x) => ((hit[x] = true), given++));
+    }
+    from = n + 1;
+  });
+  // Hits on a target not killed before the end.
+  const left = totalHits - given;
+  if (left > 0) {
+    const after = shots.map((_, x) => x).filter((x) => x >= from && !hit[x]);
+    after.sort((a, b) => shots[a].score - shots[b].score).slice(0, left).forEach((x) => (hit[x] = true));
+  }
+  shots.forEach((s, x) => (s.hit = hit[x]));
+  return true;
 }
 
 /**
@@ -370,10 +506,13 @@ export function analyseShots(frames: readonly AimFrame[], clicks: readonly AimCl
       targetId: tg.id,
     });
   }
-  // The game knows which clicks hit. When Hone saw about as many shots, the
-  // clicks closest to their target are the hits, as many as the game counted:
-  // this corrects detected targets that look bigger than they are (glow).
-  if (calibratable(shots.length, known)) {
+  // The game knows which clicks hit. Best: its kill log says when each target
+  // died, so which click killed it. Else, when Hone saw about as many shots,
+  // the clicks closest to their target are the hits, as many as the game
+  // counted. Both correct targets that look bigger than they are (glow).
+  if (known?.kills && hitsFromKills(shots, known.kills, known.hits)) {
+    for (const s of shots) s.kind = s.hit ? null : s.missKind;
+  } else if (calibratable(shots.length, known)) {
     const want = Math.round((shots.length * known.hits) / known.shots);
     const order = shots.map((_, k) => k).sort((a, b) => shots[a].score - shots[b].score);
     order.forEach((k, rank) => {
@@ -531,6 +670,8 @@ const STATE_SIDE = 0.25;
 const TURN_MIN_SPEED = 10;
 /** Samples to look back for where a turn really happened (its velocity spans 4 frames). */
 const TURN_LOOKBACK = 8;
+/** Jitter counts only frames with the crosshair within this far outside the target's edge (degrees). */
+const JITTER_NEAR_DEG = 1;
 /** Turns closer together than this (ms) are one (detection jitter). */
 const TURN_GAP_MS = 150;
 /** A dash: the target speeds up to at least this (deg/s) and DASH_FACTOR× its speed DASH_BEFORE_MS before. */
@@ -655,12 +796,14 @@ function trackingCore(
     }
   });
 
-  // Jitter: error minus its moving average over ±3 samples of the same target.
-  const resid: number[] = [];
+  // Jitter: error minus its moving average over ±3 samples of the same target,
+  // only while on or close to the target. Flicks to a target that moved or
+  // reappeared (reactive scenarios) accelerate hard and would read as wobble.
+  const wobble: { t: number; deg: number }[] = [];
   samples.forEach((s, n) => {
     const win = samples.slice(Math.max(0, n - 3), n + 4).filter((x) => x.id === s.id && Math.abs(x.i - s.i) <= 3);
-    if (win.length < 5) return;
-    resid.push(Math.hypot(s.ex - mean(win.map((x) => x.ex)), s.ey - mean(win.map((x) => x.ey))));
+    if (win.length < 5 || win.some((x) => outside[x.i] > JITTER_NEAR_DEG)) return;
+    wobble.push({ t: frames[s.i].t, deg: Math.hypot(yaw[s.i] - mean(win.map((x) => yaw[x.i])), pitch[s.i] - mean(win.map((x) => pitch[x.i]))) });
   });
 
   // Behind / ahead / on / off per frame.
@@ -880,7 +1023,7 @@ function trackingCore(
       onTarget: samples.filter((s) => s.on).length / samples.length,
       lagDeg: mean(lags),
       lagMs: median(lagMs),
-      jitterDeg: rms(resid),
+      jitterDeg: median(wobble.map((w) => w.deg)) ?? 0,
       errX: rms(samples.map((s) => s.ex)),
       errY: rms(samples.map((s) => s.ey)),
       reversalMs: turns.followMs,
@@ -917,6 +1060,8 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
   const shots = kind === 'tracking' ? [] : analyseShots(frames, clicks, u, known);
   const flicks = analyseFlicks(frames, shots, u);
   const core = kind === 'clicking' ? null : trackingCore(frames, clicks, u, heldShare > 0.3);
+  const shake = shakeStretches(trailSpikes(frames, u.degPerCount));
+  const shakyMs = shake.reduce((a, s) => a + (s.end - s.start), 0);
   const tracking = core?.stats ?? null;
 
   const misses = shots.filter((s) => !s.hit);
@@ -929,13 +1074,14 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
     flicks,
     // Behind/ahead and events only for pure tracking: between clicks you aren't tracking.
     track: kind === 'tracking' ? (core?.detail ?? null) : null,
+    shake,
     summary: {
       kind,
       durationMs,
       fps: frames.length / (durationMs / 1000),
       shots: shots.length,
       hits: shots.length - misses.length,
-      calibrated: calibratable(shots.length, known),
+      calibrated: !!known?.kills?.length || calibratable(shots.length, known),
       missKinds,
       // Miss position relative to the target = -(target relative to crosshair).
       biasX: -mean(misses.map((m) => m.errX)),
@@ -952,6 +1098,7 @@ export function analyse(frames: readonly AimFrame[], clicks: readonly AimClick[]
           }
         : null,
       tracking,
+      shake: { shakyMs, shakyShare: shakyMs / durationMs, stretches: shake.length },
       units: { hfov: u.hfov, fovAssumed: u.fovAssumed, degPerCount: u.degPerCount, sensSource: u.sensSource },
     },
   };
@@ -991,7 +1138,11 @@ export type CheckId =
   | 'tracking-undershoot'
   | 'slow-turns'
   | 'dash-flicks'
-  | 'shaky-tracking';
+  | 'shaky-tracking'
+  | 'shaky-clicking';
+
+/** Shaky: shaking at least this share of the recording. */
+const SHAKE_SHARE = 0.1;
 
 const MISS_ADVICE: Record<MissKind, string> = {
   overshoot: 'slow down the end of each flick',
@@ -1064,7 +1215,12 @@ export function checks(s: AimSummary): Check[] {
         fl.landed / nFl,
       );
     }
-    if (t.jitterDeg > 0.25) add('shaky-tracking', `Your tracking is shaky (jitter ${t.jitterDeg.toFixed(2)}°); try a looser grip.`, t.jitterDeg);
+  }
+  const sh = s.shake;
+  if (sh && sh.shakyShare >= SHAKE_SHARE) {
+    const secs = `${Math.round(sh.shakyMs / 1000)} s in ${sh.stretches} stretch${sh.stretches === 1 ? '' : 'es'}`;
+    if (s.kind === 'tracking') add('shaky-tracking', `Your aim shakes ${pct(sh.shakyShare)} of the time (${secs}); try a looser grip.`, sh.shakyShare);
+    else add('shaky-clicking', `Your aim shakes ${pct(sh.shakyShare)} of the time (${secs}); settle before you click.`, sh.shakyShare);
   }
   return out;
 }

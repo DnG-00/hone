@@ -9,6 +9,8 @@ export interface ColorRange {
   v_min: number;
   /** Most saturation allowed (low = white/grey targets); 1 when missing. */
   s_max?: number;
+  /** The colour the user entered, when it came from one (for showing it). */
+  rgb?: [number, number, number];
 }
 
 /** Bright white targets (e.g. KovaaK's Tile Frenzy); same as the Rust side. */

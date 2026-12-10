@@ -9,7 +9,7 @@
 //!   below-normal-priority thread; if it runs over budget the rate is lowered.
 
 use super::{DX, DY, FOCUSED, Focus, alive, focused_game, now_ms};
-use crate::aim::detect::{self, ColorRange, Image, Tracker};
+use crate::aim::detect::{self, ColorRange, ColourChooser, Image, ManualColour, Tracker};
 use crate::aim::recorder::Frame;
 use crate::aim::{Aim, AimStatus, write_bmp};
 use std::collections::VecDeque;
@@ -41,6 +41,16 @@ const NO_FRAMES: &str = "The game is focused but the screen isn't updating. If i
 fullscreen, turn on fullscreen optimisations for it (exe Properties → Compatibility) or use borderless.";
 const BLACK: &str = "Captured frames are black. The game may use exclusive fullscreen: turn on fullscreen \
 optimisations for it (exe Properties → Compatibility) or use borderless.";
+const MANUAL_REPLACED: &str = "The target colour set for this game isn't on what you aim at, so a detected \
+colour is used instead. Check the colour in Aim settings, or set it to Auto.";
+const MANUAL_NOT_FOUND: &str = "The target colour set for this game isn't found where you aim. Check the colour \
+in Aim settings, or set it to Auto.";
+/// A frame within this long (ms) of pressing the button counts as shooting.
+const SHOOT_MS: f64 = 300.0;
+/// Colours are checked within this many pixels of the crosshair.
+const AROUND_PX: usize = 200;
+/// On a target: the crosshair within this share of the crop width outside its edge.
+const NEAR_SHARE: f32 = 0.015;
 const NO_COLOUR: &str = "No targets found yet. If targets are on screen, set the target colour for this game.";
 
 /// A duplicated monitor.
@@ -170,8 +180,12 @@ fn make_crop(dup: &Dup, rect: RECT, client: &RECT) -> windows::core::Result<Crop
 /// Per-session detection state.
 struct Detector {
     tracker: Tracker,
-    /// Colour picked automatically (when the game has none set).
+    /// Colour picked automatically (when the game has none set), until `chooser` knows better.
     auto: Option<ColorRange>,
+    /// Checks colours against what you aim at; overrides `auto`, and checks a manual colour.
+    chooser: ColourChooser,
+    manual: ManualColour,
+    shooting_frames: u32,
     last_target: f64,
     last_frame: f64,
     dark_frames: u32,
@@ -180,7 +194,13 @@ struct Detector {
 
 impl Detector {
     fn new() -> Self {
-        Self { tracker: Tracker::default(), auto: None, last_target: now_ms(), last_frame: now_ms(), dark_frames: 0, debug_index: 0 }
+        Self {
+            tracker: Tracker::default(),
+            auto: None,
+            chooser: ColourChooser::default(),
+            manual: ManualColour::Ok,
+            shooting_frames: 0,
+            last_target: now_ms(), last_frame: now_ms(), dark_frames: 0, debug_index: 0 }
     }
 }
 
@@ -224,7 +244,24 @@ fn process(aim: &Aim, dup: &Dup, crop: &mut Crop, det: &mut Detector, focus: &Fo
     } else {
         det.dark_frames = 0;
     }
-    let range = focus.game.color.or_else(|| {
+    // While you shoot, the target is at your crosshair: check the colours there
+    // (every third such frame, to keep the cost down).
+    let shooting = super::LEFT_HELD.load(Ordering::Relaxed) || t - f64::from_bits(super::LAST_DOWN.load(Ordering::Relaxed)) < SHOOT_MS;
+    if shooting {
+        det.shooting_frames += 1;
+        if det.shooting_frames.is_multiple_of(3) {
+            let (cx, cy) = ((-crop.origin.0).max(0.0) as usize, (-crop.origin.1).max(0.0) as usize);
+            let r = AROUND_PX.min(w / 2).min(h / 2);
+            if cx >= r && cy >= r && cx + r <= w && cy + r <= h {
+                let around = Image { data: &data[(cy - r) * stride + (cx - r) * 4..], width: 2 * r, height: 2 * r, stride };
+                let near = w as f32 * NEAR_SHARE;
+                det.chooser.observe(&around, (-(r as f32), -(r as f32)), STEP, near, focus.game.color);
+            }
+        }
+    }
+    let (chosen, manual) = det.chooser.choice(focus.game.color);
+    det.manual = manual;
+    let range = chosen.or_else(|| {
         if det.auto.is_none() {
             det.auto = detect::dominant_hue(&img, 4);
         }
@@ -426,19 +463,24 @@ pub fn run(aim: Aim, generation: u32) {
                 Some(BLACK.into())
             } else if now - det.last_frame > 3000.0 {
                 Some(NO_FRAMES.into())
+            } else if det.manual == ManualColour::Replaced {
+                Some(MANUAL_REPLACED.into())
+            } else if det.manual == ManualColour::NotFound {
+                Some(MANUAL_NOT_FOUND.into())
             } else if now - det.last_target > 4000.0 && f.game.color.is_none() && det.auto.is_none() {
                 Some(NO_COLOUR.into())
             } else {
                 rate_limit.map(|r| format!("Lowered to {r} frames/s to keep processing within budget."))
             };
-            let warning = error.is_some() || det.dark_frames > rate * 3 || now - det.last_frame > 3000.0;
+            let warning =
+                error.is_some() || det.dark_frames > rate * 3 || now - det.last_frame > 3000.0 || det.manual != ManualColour::Ok;
             aim.set_status(AimStatus {
                 state: if warning { "warning" } else { "recording" }.into(),
                 game: Some(f.exe.clone()),
                 message,
                 fps: processed as f32 / secs,
                 process_ms: avg as f32,
-                color: f.game.color.or(det.auto),
+                color: det.chooser.choice(f.game.color).0.or(det.auto),
             });
             last_status = Instant::now();
             processed = 0;

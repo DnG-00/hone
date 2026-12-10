@@ -31,4 +31,18 @@ export interface Run {
   /** Time the run started, "HH:MM:SS.mmm", as written by the game. */
   challengeStart: string | null;
   pauseCount: number;
+  /**
+   * The kill log: when each target died and the shots spent on it. Absent in
+   * runs imported before it was read; empty when the scenario has no kills.
+   */
+  killLog?: KillEvent[];
+}
+
+/** One row of a stats file's kill log. */
+export interface KillEvent {
+  /** When the target died, epoch ms. */
+  t: number;
+  /** Shots fired at it, and how many hit. */
+  shots: number;
+  hits: number;
 }

@@ -3,6 +3,7 @@
 //! they are tested on synthetic images.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 /// A colour range in HSV. Hue in degrees (0..360, may wrap: `h_min > h_max`),
 /// saturation and value in 0..1.
@@ -105,6 +106,9 @@ pub struct Blob {
     pub aspect: f32,
 }
 
+/// A blob wider than tall, its height under this share of its width, is a bar.
+const BAR_ASPECT: f32 = 0.35;
+
 /// 8-connected components of `mask`, keeping compact, target-like blobs.
 pub fn blobs(mask: &[bool], w: usize, h: usize, min_pixels: usize, max_pixels: usize) -> Vec<Blob> {
     let mut seen = vec![false; mask.len()];
@@ -153,6 +157,10 @@ pub fn blobs(mask: &[bool], w: usize, h: usize, min_pixels: usize, max_pixels: u
         // Targets are compact (circles, squares, pills, bodies): reject thin lines,
         // text and sparse noise.
         if fill < 0.4 || aspect < 0.2 {
+            continue;
+        }
+        // Wide and flat: a health bar or HUD strip over a target, not the target.
+        if bw > bh && aspect < BAR_ASPECT {
             continue;
         }
         let (cx, cy) = ((sx / n as f64) as f32, (sy / n as f64) as f32);
@@ -262,10 +270,26 @@ impl Tracker {
     }
 }
 
-/// Pick the target colour automatically: the hue (in 15° bins) with the most
-/// saturated, bright pixels. Aim-trainer backgrounds are mostly grey/dark and
-/// targets strongly coloured. Returns None when nothing is saturated enough.
+/// Pick the target colour before there is any aim to go by: of the candidate
+/// colours, the one whose pixels form the most target-like blobs (so a health
+/// bar or HUD colour that is always on screen doesn't win). Ties go to the
+/// colour listed first. None when nothing fits.
 pub fn dominant_hue(img: &Image, step: usize) -> Option<ColorRange> {
+    let mut best: Option<(ColorRange, usize)> = None;
+    for range in colour_candidates(img, step) {
+        let (m, w, h) = mask(img, &range, step);
+        let score: usize = blobs(&m, w, h, 2, (w * h) / 4).iter().map(|b| b.pixels).sum();
+        if score > 0 && best.is_none_or(|(_, s)| score > s) {
+            best = Some((range, score));
+        }
+    }
+    best.map(|(r, _)| r)
+}
+
+/// Colours that could be the target's: white, and the most common strongly
+/// coloured hues (in 15° bins; aim-trainer backgrounds are mostly grey/dark).
+/// Most common first, white before hues.
+pub fn colour_candidates(img: &Image, step: usize) -> Vec<ColorRange> {
     const S_MIN: f32 = 0.45;
     const V_MIN: f32 = 0.35;
     let mut bins = [0usize; 24];
@@ -285,25 +309,115 @@ pub fn dominant_hue(img: &Image, step: usize) -> Option<ColorRange> {
             }
         }
     }
-    let (best, &count) = bins.iter().enumerate().max_by_key(|(_, c)| **c)?;
     // Need a meaningful amount of colour (a target), but not a coloured background.
     let plausible = |n: usize| n >= 12 && n * 2 <= total;
-    // White targets: more bright white than any one colour (a coloured glow around
-    // white targets is less than the targets themselves).
-    if plausible(white) && white >= count {
-        return Some(ColorRange::WHITE);
+    let mut out = Vec::new();
+    if plausible(white) {
+        out.push(ColorRange::WHITE);
     }
-    if !plausible(count) {
-        return None;
+    let mut order: Vec<usize> = (0..bins.len()).filter(|&b| plausible(bins[b])).collect();
+    order.sort_by_key(|&b| std::cmp::Reverse(bins[b]));
+    for &b in order.iter().take(HUE_CANDIDATES) {
+        let centre = b as f32 * 15.0 + 7.5;
+        out.push(ColorRange {
+            h_min: (centre - 20.0).rem_euclid(360.0),
+            h_max: (centre + 20.0).rem_euclid(360.0),
+            s_min: S_MIN,
+            v_min: V_MIN,
+            s_max: 1.0,
+        });
     }
-    let centre = best as f32 * 15.0 + 7.5;
-    Some(ColorRange {
-        h_min: (centre - 20.0).rem_euclid(360.0),
-        h_max: (centre + 20.0).rem_euclid(360.0),
-        s_min: S_MIN,
-        v_min: V_MIN,
-        s_max: 1.0,
-    })
+    out
+}
+
+/// Hues tried as the target colour, most common first.
+const HUE_CANDIDATES: usize = 3;
+
+/// How a manually set target colour is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualColour {
+    /// Fine, or not known yet.
+    Ok,
+    /// Not under your crosshair while you shoot; another colour is, and is used instead.
+    Replaced,
+    /// Not under your crosshair while you shoot, and nothing else is either.
+    NotFound,
+}
+
+/// A colour's recent record: was a blob of it under the crosshair while you shot?
+struct Candidate {
+    range: ColorRange,
+    near: VecDeque<bool>,
+}
+
+impl Candidate {
+    fn share(&self) -> f32 {
+        self.near.iter().filter(|&&n| n).count() as f32 / self.near.len().max(1) as f32
+    }
+}
+
+/// Shooting samples kept per colour, and needed before judging one.
+const CHOOSER_WINDOW: usize = 60;
+const CHOOSER_MIN: usize = 20;
+/// Share of shooting samples with the colour under the crosshair: the target's
+/// colour is there most of the time; HUD, health bars and walls rarely.
+const CHOOSER_GOOD: f32 = 0.5;
+const CHOOSER_BAD: f32 = 0.2;
+/// Colours remembered at once.
+const CHOOSER_MAX: usize = 8;
+
+/// Chooses the target colour from what you aim at: while you shoot, the target
+/// is on or right next to your crosshair. Each candidate colour is checked for
+/// a target-like blob there; the one that keeps being there is the target's.
+/// A manually set colour is checked the same way.
+#[derive(Default)]
+pub struct ColourChooser {
+    cands: Vec<Candidate>,
+}
+
+impl ColourChooser {
+    /// One frame while shooting: `img` is the area around the crosshair, `origin`
+    /// its top-left relative to the crosshair, `near_px` how far outside a blob's
+    /// edge the crosshair may be and still count as on it.
+    pub fn observe(&mut self, img: &Image, origin: (f32, f32), step: usize, near_px: f32, manual: Option<ColorRange>) {
+        for range in manual.into_iter().chain(colour_candidates(img, step * 2)) {
+            if self.cands.iter().any(|c| c.range == range) {
+                continue;
+            }
+            if self.cands.len() >= CHOOSER_MAX {
+                // Forget the colour least often under the crosshair (never the manual one).
+                let worst = (0..self.cands.len())
+                    .filter(|&k| Some(self.cands[k].range) != manual)
+                    .min_by(|&a, &b| self.cands[a].share().total_cmp(&self.cands[b].share()));
+                if let Some(k) = worst {
+                    self.cands.remove(k);
+                }
+            }
+            self.cands.push(Candidate { range, near: VecDeque::new() });
+        }
+        for c in &mut self.cands {
+            let on = detect_targets(img, &c.range, step, origin).iter().any(|t| t.x.hypot(t.y) - t.r <= near_px);
+            c.near.push_back(on);
+            if c.near.len() > CHOOSER_WINDOW {
+                c.near.pop_front();
+            }
+        }
+    }
+
+    /// The colour to use, and how the manual one is doing. None: not sure yet
+    /// (no manual colour, and no colour proven to be under your aim).
+    pub fn choice(&self, manual: Option<ColorRange>) -> (Option<ColorRange>, ManualColour) {
+        let judged = |c: &&Candidate| c.near.len() >= CHOOSER_MIN;
+        let best = self.cands.iter().filter(judged).max_by(|a, b| a.share().total_cmp(&b.share()));
+        let proven = best.filter(|c| c.share() >= CHOOSER_GOOD).map(|c| c.range);
+        let Some(m) = manual else { return (proven, ManualColour::Ok) };
+        let failing = self.cands.iter().filter(judged).find(|c| c.range == m).is_some_and(|c| c.share() < CHOOSER_BAD);
+        match (failing, proven) {
+            (false, _) => (Some(m), ManualColour::Ok),
+            (true, Some(p)) if p != m => (Some(p), ManualColour::Replaced),
+            (true, _) => (Some(m), ManualColour::NotFound),
+        }
+    }
 }
 
 /// Detect targets in a crop and express them relative to the crosshair.
@@ -434,6 +548,81 @@ mod tests {
         // Grey walls and coloured targets are not white.
         assert!(!r.contains(0.0, 0.0, 0.25));
         assert!(!r.contains(180.0, 0.6, 0.95));
+    }
+
+    #[test]
+    fn health_bars_are_not_targets() {
+        // A white capsule with an orange health bar above it, the bar bigger in
+        // pixels than the capsule (KovaaK's Cata IC).
+        let data = capsule_with_bar(200, 120);
+        let img = Image { data: &data, width: 200, height: 120, stride: 800 };
+        assert_eq!(dominant_hue(&img, 1), Some(ColorRange::WHITE));
+        // Even when looking for orange, the bar isn't a target.
+        assert!(detect_targets(&img, &orange(), 2, (0.0, 0.0)).is_empty());
+        // The tall capsule still is.
+        let t = detect_targets(&img, &ColorRange::WHITE, 2, (-100.0, -60.0));
+        assert_eq!(t.len(), 1, "{t:?}");
+    }
+
+    #[test]
+    fn chooses_the_colour_you_aim_at() {
+        // A red target at the crosshair; a bigger blue blob always off to the side.
+        let data = image(200, 200, &[(100.0, 100.0, 8.0, (230, 30, 30)), (40.0, 40.0, 25.0, (30, 60, 230))]);
+        let img = Image { data: &data, width: 200, height: 200, stride: 800 };
+        let mut c = ColourChooser::default();
+        assert_eq!(c.choice(None), (None, ManualColour::Ok), "nothing judged yet");
+        for _ in 0..CHOOSER_MIN {
+            c.observe(&img, (-100.0, -100.0), 2, 3.0, None);
+        }
+        let (chosen, _) = c.choice(None);
+        let red = rgb_to_hsv(230, 30, 30).0;
+        assert!(chosen.unwrap().contains(red, 0.9, 0.9), "{chosen:?}");
+        // On its own, the blob count would have picked blue.
+        assert!(!dominant_hue(&img, 1).unwrap().contains(red, 0.9, 0.9));
+    }
+
+    #[test]
+    fn checks_a_manual_colour() {
+        let data = capsule_with_bar(200, 120);
+        let img = Image { data: &data, width: 200, height: 120, stride: 800 };
+        let shoot = |c: &mut ColourChooser, manual| {
+            for _ in 0..CHOOSER_MIN {
+                c.observe(&img, (-100.0, -75.0), 2, 3.0, manual);
+            }
+        };
+        // Set to orange (the health bar): white is used instead, with a warning.
+        let mut c = ColourChooser::default();
+        shoot(&mut c, Some(orange()));
+        assert_eq!(c.choice(Some(orange())), (Some(ColorRange::WHITE), ManualColour::Replaced));
+        // Set to white: fine.
+        let mut c = ColourChooser::default();
+        shoot(&mut c, Some(ColorRange::WHITE));
+        assert_eq!(c.choice(Some(ColorRange::WHITE)), (Some(ColorRange::WHITE), ManualColour::Ok));
+        // Set to green, and nothing is at the crosshair: kept, with a warning.
+        let green = ColorRange { h_min: 100.0, h_max: 140.0, s_min: 0.45, v_min: 0.35, s_max: 1.0 };
+        let grey = image(200, 120, &[]);
+        let mut c = ColourChooser::default();
+        for _ in 0..CHOOSER_MIN {
+            c.observe(&Image { data: &grey, width: 200, height: 120, stride: 800 }, (-100.0, -75.0), 2, 3.0, Some(green));
+        }
+        assert_eq!(c.choice(Some(green)), (Some(green), ManualColour::NotFound));
+    }
+
+    /// A white capsule (two circles, centred at (100, 75)) with a wide orange bar above it.
+    fn capsule_with_bar(w: usize, h: usize) -> Vec<u8> {
+        let mut data = image(w, h, &[(100.0, 70.0, 9.0, (250, 250, 250)), (100.0, 80.0, 9.0, (250, 250, 250))]);
+        for y in 40..50 {
+            for x in 60..140 {
+                let i = (y * w + x) * 4;
+                data[i..i + 3].copy_from_slice(&[30, 110, 240]); // BGR
+            }
+        }
+        data
+    }
+
+    fn orange() -> ColorRange {
+        let hue = rgb_to_hsv(240, 110, 30).0;
+        ColorRange { h_min: hue - 15.0, h_max: hue + 15.0, s_min: 0.45, v_min: 0.35, s_max: 1.0 }
     }
 
     /// A mask from a predicate over (x, y).

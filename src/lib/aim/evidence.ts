@@ -69,7 +69,12 @@ export function evidenceTimes(group: string, a: AimAnalysis, frames: readonly Ai
     const turns = (a.track?.events ?? []).filter((e) => e.kind === 'turn' && e.followMs !== null);
     return top(turns, (e) => e.followMs!).map((e) => ({ t: e.t, label: `Followed the turn after ${Math.round(e.followMs!)} ms`, tone: 'late' }));
   }
-  if (group === 'shaky-tracking' || group === 'vertical-tracking') return windows(group, frames);
+  if (group === 'shaky-tracking' || group === 'shaky-clicking')
+    return top(
+      a.shake.map((s) => ({ ...s, t: (s.start + s.end) / 2 })),
+      (s) => s.end - s.start,
+    ).map((s) => ({ t: s.t, label: `Shaking for ${((s.end - s.start) / 1000).toFixed(1)} s`, tone: 'off' }));
+  if (group === 'vertical-tracking') return windows(group, frames);
   return [];
 }
 

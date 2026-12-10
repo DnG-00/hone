@@ -84,6 +84,9 @@ function tracking(o: Partial<TrackingStats>): AimSummary {
   });
 }
 
+/** A tracking recording shaking 20% of the time. */
+const shakyTracking = (o: Partial<TrackingStats> = {}): AimSummary => ({ ...tracking(o), shake: { shakyMs: 12_000, shakyShare: 0.2, stretches: 3 } });
+
 let recN = 0;
 const rec = (scenario: string | null, d: number, s: AimSummary): AdviceRecording => ({ id: `a${recN++}`, scenario, label: null, startedAt: day(d), summary: s });
 
@@ -118,13 +121,13 @@ describe('advice: habits', () => {
   it('counts scenarios in no benchmark toward clicking habits only', () => {
     const other = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, overshooting()));
     expect(advise({ recordings: other })[0].id).toBe('habit:miss-overshoot');
-    const shaky = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, tracking({ jitterDeg: 1.2 })));
+    const shaky = Array.from({ length: 6 }, (_, i) => rec('Not in benchmark', 20 + i, shakyTracking()));
     expect(advise({ recordings: shaky })).toEqual([]);
   });
 
   it('covers every benchmark; a scenario in two uses the first', () => {
     const T = bench([sc('Tracking', 'Smooth', 'Glide'), sc('Clicking', 'Static', 'Pasu')], { id: 'y:0', gid: '1', title: 'Other' });
-    const shaky = tracking({ jitterDeg: 1.2 });
+    const shaky = shakyTracking();
     const glide = Array.from({ length: 5 }, (_, i) => rec('Glide', 20 + i, shaky));
     expect(advise({ benchmarks: [B, T], recordings: glide })[0].id).toBe('habit:shaky-tracking');
     // Pasu is Clicking in B (first) and in T: tracking stats from it never count.
@@ -166,7 +169,7 @@ describe('advice: habits', () => {
   });
 
   it('ignores tracking stats from clicking scenarios and recordings where no target was detected', () => {
-    const shaky = (onTarget: number) => tracking({ jitterDeg: 1.2, onTarget });
+    const shaky = (onTarget: number) => shakyTracking({ onTarget });
     // Autofire clicking scenario (no clicks recorded, analysed as tracking): not a tracking habit.
     expect(advise({ recordings: Array.from({ length: 6 }, (_, i) => rec('Pasu', 20 + i, shaky(0.4))) })).toEqual([]);
     // Tracking scenario, but detection failed (never on target): not counted.

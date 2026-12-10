@@ -19,11 +19,11 @@ export interface RecordingAnalysis {
  * was removed (or it is too short). With its KovaaK's run, hits are calibrated
  * against the run's own count.
  */
-export function analyseRecording(rec: AimRecording, run?: Pick<Run, 'hits' | 'misses'> | null): RecordingAnalysis | null {
+export function analyseRecording(rec: AimRecording, run?: Pick<Run, 'hits' | 'misses' | 'killLog'> | null): RecordingAnalysis | null {
   if (!rec.trace) return null;
   const { frames, clicks } = decodeTrace(rec.trace);
   if (frames.length < 2) return null;
   const units = aimUnits(frames, rec);
-  const analysis = analyse(frames, clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
+  const analysis = analyse(frames, clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses, kills: run.killLog } : undefined);
   return { frames, units, analysis, start: frames[0].t };
 }

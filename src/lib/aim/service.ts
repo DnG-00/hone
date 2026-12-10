@@ -4,11 +4,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
-import { isDesktop } from '../desktop';
+import { backfillKillLogs, isDesktop } from '../desktop';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
-import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, saveSegment } from './store';
+import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment } from './store';
 import { listVideos, setVideoFolder } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
@@ -172,6 +172,12 @@ export async function startAimService(): Promise<void> {
   await setVideoFolder(s.videoFolder).catch((e) => console.warn('video folder', e));
   await pruneRecordings(s);
   await applyAimSettings(s);
+  // In the background: summaries saved by an older analysis.
+  // Kill logs first: they decide which clicks hit.
+  void backfillKillLogs()
+    .catch((e) => console.warn('kill logs', e))
+    .then(() => reanalyseOutdated(s))
+    .catch((e) => console.warn('reanalyse', e));
 }
 
 export async function listWindows(): Promise<WindowInfo[]> {

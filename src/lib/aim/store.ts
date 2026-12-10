@@ -1,6 +1,6 @@
 // Saved aim recordings: analysis on save, linking KovaaK's recordings to runs,
 // retention and storage usage.
-import { db } from '../db';
+import { db, getMeta, setMeta } from '../db';
 import type { Run } from '../types';
 import { analyse, type AimSummary } from './analysis';
 import { aimUnits, horizontalFov } from './geometry';
@@ -70,7 +70,7 @@ function build(
 ): AimRecording {
   const s = settingsFor(run, game, ctx.screenW, ctx.screenH);
   const units = aimUnits(seg.frames, { screenW: ctx.screenW, screenH: ctx.screenH, ...s });
-  const { summary } = analyse(seg.frames, seg.clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses } : undefined);
+  const { summary } = analyse(seg.frames, seg.clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses, kills: run.killLog } : undefined);
   const trace = encodeTrace(seg.frames, seg.clicks);
   return {
     id: `${ctx.game}-${Math.round(seg.start)}`,
@@ -150,6 +150,26 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
   const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, pendingRun: rec.pendingRun };
   await db.aimRecordings.put(next);
   return next;
+}
+
+/**
+ * Bump when the analysis changes what it stores in a summary; saved recordings
+ * are then analysed again once. 2: jitter measured only near the target.
+ * 3: hits from the KovaaK's kill log. 4: shaking from spikes in the mouse trail.
+ */
+const ANALYSIS_VERSION = 4;
+
+/** Re-analyse saved recordings (those with a replay) after an analysis change. */
+export async function reanalyseOutdated(settings: AimSettings): Promise<void> {
+  if (((await getMeta<number>('aimAnalysisVersion')) ?? 1) >= ANALYSIS_VERSION) return;
+  const ids = await db.aimRecordings.filter((r) => !!r.trace).primaryKeys();
+  for (const id of ids) {
+    const rec = await db.aimRecordings.get(id);
+    if (rec) await reanalyse(rec, settings).catch((e) => console.warn('reanalyse', id, e));
+    // One at a time, giving the page a moment between them.
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  await setMeta('aimAnalysisVersion', ANALYSIS_VERSION);
 }
 
 /**

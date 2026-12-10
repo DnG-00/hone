@@ -147,6 +147,7 @@ const HABIT_WHY: Record<string, string> = {
   'slow-turns': 'Each direction change you follow late is time off the target.',
   'dash-flicks': 'A flick that misses after a dash leaves you chasing the target instead of tracking it.',
   'shaky-tracking': 'Small wobbles pull you off small targets even when your speed is right.',
+  'shaky-clicking': 'Clicking while your crosshair moves back and forth turns shots that were on target into misses.',
 };
 
 const HABIT_TEXT: Record<string, { title: string; text: string }> = {
@@ -169,6 +170,7 @@ const HABIT_TEXT: Record<string, { title: string; text: string }> = {
   'slow-turns': { title: 'Slow on direction changes', text: 'React to turns sooner.' },
   'dash-flicks': { title: 'Missing flicks after dashes', text: 'Flick straight onto it after a dash.' },
   'shaky-tracking': { title: 'Shaky tracking', text: 'Loosen your grip.' },
+  'shaky-clicking': { title: 'Shaky on target', text: 'Settle on the target before you click.' },
 };
 
 /** Whether a check applies to a recording at all (the denominator of "in N of M recordings"). */
@@ -284,7 +286,8 @@ function exampleValue(c: Check, s: AimSummary): string {
     case 'dash-flicks':
       return `${pct(v)} landed`;
     case 'shaky-tracking':
-      return `jitter ${v.toFixed(2)}°`;
+    case 'shaky-clicking':
+      return `shaking ${pct(v)} of the time`;
     default:
       return '';
   }
@@ -339,7 +342,8 @@ function habitEvidence(group: string, hits: { rec: AdviceRecording; check: Check
     case 'dash-flicks':
       return `Flicks after a dash land ${pct(v)} of the time (median)`;
     case 'shaky-tracking':
-      return `Jitter ${v.toFixed(2)}° (median)`;
+    case 'shaky-clicking':
+      return `Shaking ${pct(v)} of the time (median)`;
     default:
       return null;
   }

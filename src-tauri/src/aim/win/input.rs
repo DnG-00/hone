@@ -54,6 +54,10 @@ fn handle_input(lparam: LPARAM) {
     let down = buttons & LEFT_DOWN != 0;
     let up = buttons & LEFT_UP != 0;
     if down || up {
+        super::LEFT_HELD.store(down, Ordering::Relaxed);
+        if down {
+            super::LAST_DOWN.store(now_ms().to_bits(), Ordering::Relaxed);
+        }
         if let Some(aim) = INPUT_AIM.lock().unwrap().as_ref() {
             aim.recorder.lock().unwrap().push_click(Click { t: now_ms(), down });
         }

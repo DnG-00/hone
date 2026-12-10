@@ -3,7 +3,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import { getMeta, setMeta } from './db';
+import { db, getMeta, setMeta } from './db';
+import { parseKillLog, parseStatsCsv } from './parser';
+import type { Run } from './types';
 import { importByName, type BatchReader, type ImportResult } from './importer';
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -38,6 +40,26 @@ export async function chooseStatsDir(): Promise<string | null> {
   if (typeof dir !== 'string') return null;
   await setMeta(DIR_KEY, dir);
   return dir;
+}
+
+/**
+ * Read the kill log of runs imported before it was kept: only those linked to
+ * an aim recording, where it decides which clicks hit.
+ */
+export async function backfillKillLogs(): Promise<number> {
+  const dir = await resolveStatsDir();
+  if (!dir) return 0;
+  const ids = new Set((await db.aimRecordings.toArray()).flatMap((r) => (r.runId ? [r.runId] : [])));
+  const runs = (await db.runs.bulkGet([...ids])).filter((r) => r && !r.killLog) as Run[];
+  let n = 0;
+  for (const f of await readFrom(dir)(runs.map((r) => r.id))) {
+    if ('error' in f) continue;
+    const run = runs.find((r) => r.id === f.name);
+    if (!run) continue;
+    await db.runs.update(run.id, { killLog: parseKillLog(parseStatsCsv(f.text).kills, run.playedAt) });
+    n++;
+  }
+  return n;
 }
 
 /** Import every stats file in `dir` that is not in the database yet. */

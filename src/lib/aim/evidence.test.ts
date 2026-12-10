@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AimAnalysis, Flick, Shot, TrackMiss } from './analysis';
 import { CLIPS_PER_RECORDING, evidenceTimes, gatherClips, MAX_CLIPS, MOMENTS_PER_RECORDING, type Moment } from './evidence';
-import type { AimFrame } from './types';
 
 const shot = (t: number, o: Partial<Shot> = {}): Shot => ({
   t,
@@ -21,7 +20,7 @@ const shot = (t: number, o: Partial<Shot> = {}): Shot => ({
 const flick = (t: number, reactionMs: number | null): Flick => ({ t, hit: true, reactionMs, flickMs: 100, distanceDeg: 10, peakSpeed: 200, corrections: 0, settleMs: null });
 const miss = (t: number, o: Partial<TrackMiss>): TrackMiss => ({ group: 'tracking', kind: 'undershoot', t, startT: t - 100, endT: t + 100, distDeg: 1, ...o });
 
-const analysis = (o: Partial<AimAnalysis>): AimAnalysis => ({ summary: {} as AimAnalysis['summary'], shots: [], flicks: [], track: null, ...o });
+const analysis = (o: Partial<AimAnalysis>): AimAnalysis => ({ summary: {} as AimAnalysis['summary'], shots: [], flicks: [], track: null, shake: [], ...o });
 const times = (ms: Moment[]) => ms.map((m) => m.t);
 
 describe('evidenceTimes', () => {
@@ -84,16 +83,16 @@ describe('evidenceTimes', () => {
     expect(times(evidenceTimes('slow-turns', analysis({ track })))).toEqual([10000, 5000]);
   });
 
-  it('shaky tracking: the window with the most wobble', () => {
-    // 60 fps for 6 s; the error wobbles only between 2 and 4 s.
-    const frames: AimFrame[] = Array.from({ length: 360 }, (_, i) => {
-      const t = i * (1000 / 60);
-      const wobble = t >= 2000 && t < 4000 ? (i % 2 ? 6 : -6) : 0;
-      return { t, dx: 0, dy: 0, targets: [{ id: 1, x: 5 + wobble, y: 0, r: 10 }] };
-    });
-    const [worst] = evidenceTimes('shaky-tracking', analysis({}), frames);
-    expect(worst.t).toBeGreaterThanOrEqual(2000);
-    expect(worst.t).toBeLessThan(4000);
+  it('shaking: the longest stretches', () => {
+    const shake = [
+      { start: 1000, end: 2000, spikes: 8 },
+      { start: 10_000, end: 14_000, spikes: 30 },
+      { start: 20_000, end: 22_000, spikes: 15 },
+    ];
+    const ms = evidenceTimes('shaky-tracking', analysis({ shake }));
+    expect(times(ms)).toEqual([12_000, 21_000, 1500]);
+    expect(ms[0].label).toBe('Shaking for 4.0 s');
+    expect(times(evidenceTimes('shaky-clicking', analysis({ shake })))).toEqual([12_000, 21_000, 1500]);
   });
 });
 

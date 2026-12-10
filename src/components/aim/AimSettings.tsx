@@ -6,9 +6,8 @@ import { useAimSettings } from './useAimSettings';
 import { formatBytes } from '../../lib/aim/format';
 import { toPrune, type CleanupRules } from '../../lib/aim/retention';
 import { listWindows, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
+import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import {
-  isWhite,
-  WHITE,
   type AimGame,
   type AimSettings as Settings,
   type ColorRange,
@@ -18,13 +17,6 @@ import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib
 import { db } from '../../lib/db';
 import { Button, Card, CardBody, CardHeader, Field, Input, PrivacyNote, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
 
-const hueRange = (h: number): ColorRange => ({
-  h_min: (h - 20 + 360) % 360,
-  h_max: (h + 20) % 360,
-  s_min: 0.45,
-  v_min: 0.35,
-});
-const rangeHue = (c: ColorRange) => Math.round(((c.h_min + ((c.h_max - c.h_min + 360) % 360) / 2) % 360));
 
 type Update = (next: Settings) => Promise<void>;
 
@@ -50,6 +42,7 @@ export function CaptureSettings() {
             description="Finds the targets by colour in the centre of the screen and follows your mouse and clicks. Costs a few percent of one CPU core."
           />
           {status.state === 'unsupported' && <p className="text-sm text-bad">{status.message}</p>}
+          {status.state === 'warning' && status.message && <p className="text-sm text-warn">{status.message}</p>}
           {error && <p className="text-sm text-bad">{error}</p>}
           <PrivacyNote title="What aim capture reads and keeps">
             <p>
@@ -214,37 +207,64 @@ function GamesCard({ s, update }: { s: Settings; update: Update }) {
 
 function ColorPicker({ value, detected, onChange }: { value: ColorRange | null; detected: ColorRange | null; onChange: (c: ColorRange | null) => void }) {
   const shown = value ?? detected;
-  const mode = value ? (isWhite(value) ? 'white' : 'manual') : 'auto';
+  const hex = shown ? toHex(rgbOfRange(shown)) : null;
+  const [text, setText] = useState(hex ?? '');
+  const [bad, setBad] = useState(false);
+  // Follow changes from outside (the swatch, the mode, the detected colour).
+  const [seen, setSeen] = useState(hex);
+  if (seen !== hex) {
+    setSeen(hex);
+    setText(hex ?? '');
+    setBad(false);
+  }
+  const commit = (t: string) => {
+    const c = parseColour(t);
+    setBad(!c);
+    if (c) onChange(rangeFromRgb(c));
+  };
   return (
     <div className="flex items-center gap-2">
-      <Tooltip label={value ? 'Manual' : detected ? 'Detected automatically' : 'Not detected yet'}>
-        <span
-          className="inline-block size-4 shrink-0 rounded-full border border-line-strong"
-          style={{ background: shown ? (isWhite(shown) ? '#fff' : `hsl(${rangeHue(shown)} 90% 55%)`) : 'transparent' }}
-        />
-      </Tooltip>
       <Select
         className="h-8 w-24 text-xs"
         aria-label="Target colour mode"
-        value={mode}
-        onChange={(m) => onChange(m === 'auto' ? null : m === 'white' ? WHITE : hueRange(detected && !isWhite(detected) ? rangeHue(detected) : 0))}
+        value={value ? 'custom' : 'auto'}
+        onChange={(m) => onChange(m === 'auto' ? null : rangeFromRgb(detected ? rgbOfRange(detected) : [255, 255, 255]))}
         options={[
           { value: 'auto', label: 'Auto' },
-          { value: 'manual', label: 'Colour' },
-          { value: 'white', label: 'White' },
+          { value: 'custom', label: 'Custom' },
         ]}
       />
-      {value && !isWhite(value) && (
-        <input
-          type="range"
-          min={0}
-          max={359}
-          value={rangeHue(value)}
-          onChange={(e) => onChange(hueRange(+e.target.value))}
-          className="w-24 cursor-pointer"
-          style={{ accentColor: `hsl(${rangeHue(value)} 90% 50%)` }}
-          aria-label="Target hue"
-        />
+      {value ? (
+        <>
+          <Tooltip label="Pick a colour">
+            <input
+              type="color"
+              value={hex ?? '#ffffff'}
+              onChange={(e) => commit(e.target.value)}
+              className="size-7 shrink-0 cursor-pointer rounded border border-line-strong bg-transparent p-0"
+              aria-label="Target colour"
+            />
+          </Tooltip>
+          <Tooltip label={bad ? 'Not a colour. Use hex (#ff8800), RGB (255, 136, 0) or HSL (hsl(32, 100%, 50%)).' : 'Hex, RGB or HSL'}>
+            <Input
+              className={`h-8 w-36 font-mono text-xs ${bad ? 'border-bad focus-visible:ring-bad' : ''}`}
+              value={text}
+              placeholder="#ff8800"
+              onChange={(e) => setText(e.target.value)}
+              onBlur={(e) => commit(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && commit(e.currentTarget.value)}
+              aria-label="Target colour value"
+              aria-invalid={bad}
+            />
+          </Tooltip>
+        </>
+      ) : (
+        <Tooltip label={detected ? `Detected from what you aim at: ${hex}` : 'Not detected yet'}>
+          <span
+            className="inline-block size-4 shrink-0 rounded-full border border-line-strong"
+            style={{ background: hex ?? 'transparent' }}
+          />
+        </Tooltip>
       )}
     </div>
   );

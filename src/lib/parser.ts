@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import type { Run } from './types';
+import type { KillEvent, Run } from './types';
 
 /**
  * "<Scenario> - Challenge - YYYY.MM.DD-HH.MM.SS Stats.csv"
@@ -127,13 +127,34 @@ function num(v: string | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * The kill log with real times. Rows only give the time of day, so the date
+ * comes from the filename (written when the run ended); a time later than
+ * that is from the day before (a run across midnight).
+ */
+export function parseKillLog(kills: Record<string, string>[], endedAt: Date): KillEvent[] {
+  const out: KillEvent[] = [];
+  for (const k of kills) {
+    const m = /^(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/.exec(k['Timestamp'] ?? '');
+    const shots = num(k['Shots']);
+    const hits = num(k['Hits']);
+    if (!m || shots === null || hits === null) continue;
+    const at = new Date(endedAt);
+    at.setHours(+m[1], +m[2], +m[3], +(m[4] ?? '0').padEnd(3, '0'));
+    let t = at.getTime();
+    if (t > endedAt.getTime() + 60_000) t -= 86_400_000;
+    out.push({ t, shots, hits });
+  }
+  return out;
+}
+
 /** Parse one stats file into a Run. Throws ParseError on unusable input. */
 export function parseRun(filename: string, text: string): Run {
   const base = filename.split(/[\\/]/).pop() ?? filename;
   const info = parseFilename(base);
   if (!info) throw new ParseError(`Not a KovaaK's stats filename: ${base}`);
 
-  const { values, weapons } = parseStatsCsv(text);
+  const { values, weapons, kills: killRows } = parseStatsCsv(text);
   const v = (k: string) => values[k];
 
   const score = num(v('Score'));
@@ -184,5 +205,6 @@ export function parseRun(filename: string, text: string): Run {
     mode: info.mode,
     challengeStart: v('Challenge Start') || null,
     pauseCount: num(v('Pause Count')) ?? 0,
+    killLog: parseKillLog(killRows, info.playedAt),
   };
 }
