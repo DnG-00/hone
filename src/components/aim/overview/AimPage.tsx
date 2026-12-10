@@ -2,8 +2,8 @@ import { PageHeader } from '../../ui';
 import { AdviceCard } from '../AdviceCard';
 import { RecentRecordings, WeekTrend } from '../AimRecent';
 import { AimEmpty, GameSelect } from '../AimShared';
-import { ShotGrouping } from './ShotGrouping';
 import { useAimRecordings } from '../useAimRecordings';
+import { ShotGrouping } from './ShotGrouping';
 import { WhyYouMiss } from './WhyYouMiss';
 
 /** Home: miss-type overview and shot grouping. The recordings themselves are on the Recordings page. */

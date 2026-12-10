@@ -1,14 +1,13 @@
+import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { captionAt, cssVar, drawOverlay, markPath, shotIndex, spanColors, type ReplayMark, type ReplaySpan } from '../../lib/aim/overlay';
 import { indexAt, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
-import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
 
 export type { ReplayMark, ReplaySpan };
-
 
 /** Jumping to a miss lands this long before it, to see it happen (ms). */
 const LEAD_MS = 300;
@@ -49,7 +48,6 @@ const VIEW_HELP: Record<View, string> = {
   crosshair: 'Crosshair fixed in the centre, as you saw it.',
   overview: 'The whole recording at once.',
 };
-
 
 const fmt = (ms: number) => {
   const s = Math.max(0, ms) / 1000;
@@ -515,6 +513,10 @@ export function Replay({
   // Dragging moves the zoomed-in view.
   const panDrag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const [panning, setPanning] = useState(false);
+  const endPan = () => {
+    panDrag.current = null;
+    setPanning(false);
+  };
 
   const onKey = (e: React.KeyboardEvent) => {
     if (userZoom && isVideo && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
@@ -554,14 +556,8 @@ export function Replay({
               const d = panDrag.current;
               if (d) setZoomView((z) => clampPan(z.scale, d.px + e.clientX - d.x, d.py + e.clientY - d.y));
             }}
-            onPointerUp={() => {
-              panDrag.current = null;
-              setPanning(false);
-            }}
-            onPointerCancel={() => {
-              panDrag.current = null;
-              setPanning(false);
-            }}
+            onPointerUp={endPan}
+            onPointerCancel={endPan}
             onDoubleClick={() => userZoom && resetZoom()}
           >
             <video
@@ -928,6 +924,10 @@ function Caption({
     const y = Math.min(freeY, Math.max(0, e.clientY - box.top - drag.current.dy));
     onMove({ x: x / freeX, y: y / freeY }, save);
   };
+  const endDrag = () => {
+    drag.current = null;
+    setDragging(false);
+  };
   return (
     <div
       className="absolute flex cursor-grab touch-none select-none items-center gap-1.5 rounded-md bg-black/65 px-2 py-1 text-sm font-medium text-white active:cursor-grabbing"
@@ -951,13 +951,9 @@ function Caption({
       onPointerMove={(e) => drag.current && place(e, false)}
       onPointerUp={(e) => {
         place(e, true);
-        drag.current = null;
-        setDragging(false);
+        endDrag();
       }}
-      onPointerCancel={() => {
-        drag.current = null;
-        setDragging(false);
-      }}
+      onPointerCancel={endDrag}
       onDoubleClick={() => onMove(CAPTION_HOME, true)}
     >
       <span className="inline-block h-1 w-3.5 rounded-full" style={{ background: span.color }} />

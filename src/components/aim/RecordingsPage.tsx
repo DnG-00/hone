@@ -27,25 +27,27 @@ export function RecordingsPage() {
         description="Your aim capture recordings, grouped by scenario."
         actions={
           <>
-            {filtered.length > 0 && <SearchInput value={query} onChange={setQuery} placeholder="Search scenarios" className="w-56" />}
             {filtered.length > 0 && (
-              <Segmented
-                label="Which recordings"
-                value={view}
-                onChange={setView}
-                options={[
-                  { value: 'recent', label: 'Recent' },
-                  {
-                    value: 'kept',
-                    label: (
-                      <>
-                        <Star />
-                        Kept{keptCount > 0 && <span className="num text-ink-3">{keptCount}</span>}
-                      </>
-                    ),
-                  },
-                ]}
-              />
+              <>
+                <SearchInput value={query} onChange={setQuery} placeholder="Search scenarios" className="w-56" />
+                <Segmented
+                  label="Which recordings"
+                  value={view}
+                  onChange={setView}
+                  options={[
+                    { value: 'recent', label: 'Recent' },
+                    {
+                      value: 'kept',
+                      label: (
+                        <>
+                          <Star />
+                          Kept{keptCount > 0 && <span className="num text-ink-3">{keptCount}</span>}
+                        </>
+                      ),
+                    },
+                  ]}
+                />
+              </>
             )}
             <GameSelect games={games} game={game} onChange={setGame} settings={settings} />
           </>
@@ -107,7 +109,6 @@ function ScenarioGroups({ recordings, settings, view, query }: { recordings: Aim
 
   return (
     <section className="space-y-4">
-
       {searching && named.length === 0 && (
         <p className="rounded-xl border border-dashed border-line px-5 py-8 text-center text-sm text-ink-3">
           No {view === 'kept' ? 'kept ' : ''}recordings of a scenario matching “{query.trim()}”.

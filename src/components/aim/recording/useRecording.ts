@@ -1,8 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { loadTrace, type AimRecording } from '../../../lib/aim/store';
+import type { AimTrace } from '../../../lib/aim/types';
 import { db } from '../../../lib/db';
 import { href } from '../../../lib/router';
+import type { Run } from '../../../lib/types';
 
 /**
  * One recording with its KovaaK's run and replay data, for the recording page.
@@ -30,10 +32,12 @@ export function useRecording(id: string) {
   // these can briefly belong to the last recording: use them only once they match
   // this one (undefined = still loading).
   const runRow = useLiveQuery(async () => (rec?.runId ? ((await db.runs.get(rec.runId)) ?? null) : null), [rec?.runId]);
-  const run = !rec?.runId ? null : runRow === undefined || (runRow && runRow.id !== rec.runId) ? undefined : runRow;
+  let run: Run | null | undefined = null;
+  if (rec?.runId) run = runRow === null || runRow?.id === rec.runId ? runRow : undefined;
   // Read apart from the recording: the trace only changes when the replay data is removed.
   const traceRow = useLiveQuery(async () => (rec?.hasTrace ? { id: rec.id, trace: await loadTrace(rec.id) } : null), [rec?.id, rec?.hasTrace]);
-  const trace = !rec?.hasTrace ? null : traceRow?.id === rec.id ? traceRow.trace : undefined;
+  let trace: AimTrace | null | undefined = null;
+  if (rec?.hasTrace) trace = traceRow?.id === rec.id ? traceRow.trace : undefined;
   // Wait for the replay data and run too, so the page doesn't flash "Replay removed" or show the last recording's.
   const loading = rec === undefined || !!linked || (!!rec && (trace === undefined || run === undefined));
   return { rec, run, trace, loading };

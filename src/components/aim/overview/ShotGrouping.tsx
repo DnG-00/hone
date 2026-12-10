@@ -7,8 +7,9 @@ import type { AimRecording } from '../../../lib/aim/store';
 import { decodeTrace } from '../../../lib/aim/types';
 import { db } from '../../../lib/db';
 import { CardBody, Section } from '../../ui';
+import { axis } from '../chart';
 
-const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
+const degTick = (v: number) => `${v.toFixed(1)}°`;
 
 interface GroupPoint {
   x: number;
@@ -55,48 +56,48 @@ export function ShotGrouping({ recordings }: { recordings: AimRecording[] }) {
   return (
     <Section title="Shot grouping" description="Your crosshair at each miss relative to the target (centre), rotated so your movement points right.">
       <CardBody>
-      <ResponsiveContainer width="100%" height={260}>
-        <ScatterChart margin={{ top: 12, right: 12, bottom: 8, left: 0 }}>
-          <CartesianGrid stroke="var(--border)" />
-          <XAxis type="number" dataKey="x" domain={[-lim, lim]} tick={axis} tickFormatter={(v: number) => `${v.toFixed(1)}°`} allowDataOverflow />
-          <YAxis type="number" dataKey="y" domain={[-lim, lim]} tick={axis} width={44} tickFormatter={(v: number) => `${v.toFixed(1)}°`} allowDataOverflow />
-          <ZAxis range={[36, 36]} />
-          <ReferenceLine x={0} stroke="var(--ink-3)" />
-          <ReferenceLine y={0} stroke="var(--ink-3)" />
-          <Tooltip
-            cursor={false}
-            content={({ active, payload }) => {
-              const p = payload?.[0]?.payload as GroupPoint | undefined;
-              if (!active || !p) return null;
-              return (
-                <div className="num rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
-                  <div className="font-medium text-ink">{MISS_LABELS[p.kind]}</div>
-                  <div className="text-ink-2">
-                    {p.x >= 0 ? `${p.x.toFixed(2)}° past` : `${(-p.x).toFixed(2)}° short`}, {Math.abs(p.y).toFixed(2)}° to the side
+        <ResponsiveContainer width="100%" height={260}>
+          <ScatterChart margin={{ top: 12, right: 12, bottom: 8, left: 0 }}>
+            <CartesianGrid stroke="var(--border)" />
+            <XAxis type="number" dataKey="x" domain={[-lim, lim]} tick={axis} tickFormatter={degTick} allowDataOverflow />
+            <YAxis type="number" dataKey="y" domain={[-lim, lim]} tick={axis} width={44} tickFormatter={degTick} allowDataOverflow />
+            <ZAxis range={[36, 36]} />
+            <ReferenceLine x={0} stroke="var(--ink-3)" />
+            <ReferenceLine y={0} stroke="var(--ink-3)" />
+            <Tooltip
+              cursor={false}
+              content={({ active, payload }) => {
+                const p = payload?.[0]?.payload as GroupPoint | undefined;
+                if (!active || !p) return null;
+                return (
+                  <div className="num rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
+                    <div className="font-medium text-ink">{MISS_LABELS[p.kind]}</div>
+                    <div className="text-ink-2">
+                      {p.x >= 0 ? `${p.x.toFixed(2)}° past` : `${(-p.x).toFixed(2)}° short`}, {Math.abs(p.y).toFixed(2)}° to the side
+                    </div>
                   </div>
-                </div>
-              );
-            }}
-          />
-          {byKind.map(({ k, data }) => (
-            <Scatter key={k} data={data} fill={MISS_COLORS[k]} stroke="var(--surface)" strokeWidth={1} isAnimationActive={false} />
-          ))}
-        </ScatterChart>
-      </ResponsiveContainer>
-      <div className="flex justify-between text-xs text-ink-3">
-        <span>← short of the target</span>
-        <span>past the target →</span>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-3 text-xs text-ink-2">
-        {byKind
-          .filter((x) => x.data.length)
-          .map(({ k }) => (
-            <span key={k} className="flex items-center gap-1">
-              <span className="inline-block size-2 rounded-full" style={{ background: MISS_COLORS[k] }} />
-              {MISS_LABELS[k]}
-            </span>
-          ))}
-      </div>
+                );
+              }}
+            />
+            {byKind.map(({ k, data }) => (
+              <Scatter key={k} data={data} fill={MISS_COLORS[k]} stroke="var(--surface)" strokeWidth={1} isAnimationActive={false} />
+            ))}
+          </ScatterChart>
+        </ResponsiveContainer>
+        <div className="flex justify-between text-xs text-ink-3">
+          <span>← short of the target</span>
+          <span>past the target →</span>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-3 text-xs text-ink-2">
+          {byKind
+            .filter((x) => x.data.length)
+            .map(({ k }) => (
+              <span key={k} className="flex items-center gap-1">
+                <span className="inline-block size-2 rounded-full" style={{ background: MISS_COLORS[k] }} />
+                {MISS_LABELS[k]}
+              </span>
+            ))}
+        </div>
       </CardBody>
     </Section>
   );

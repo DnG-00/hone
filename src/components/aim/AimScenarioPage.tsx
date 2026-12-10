@@ -1,15 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { ChevronLeft, Film } from 'lucide-react';
 import { useMemo } from 'react';
 import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { findings } from '../../lib/aim/analysis';
 import { aimTrend, fmtDuration, sumMisses, type AimTrendPoint } from '../../lib/aim/format';
 import { recordingsNamed, type AimRecording } from '../../lib/aim/store';
-import { AdviceCard } from './AdviceCard';
 import { db } from '../../lib/db';
 import { fmtScore } from '../../lib/format';
 import { href } from '../../lib/router';
-import { ChevronLeft, Film } from 'lucide-react';
 import { Button, CardBody, Empty, PageHeader, Section, Stat } from '../ui';
+import { AdviceCard } from './AdviceCard';
+import { axis } from './chart';
 import { MissBreakdown } from './MissBreakdown';
 
 type Metric = Exclude<keyof AimTrendPoint, 'id' | 't' | 'score'>;
@@ -34,7 +35,6 @@ const TRACKING: Series[] = [
 ];
 
 const SCORE_COLOR = 'var(--ink-3)';
-const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 /** One scenario's aim over time: findings, metric trends and misses (under Analysis; its recordings are listed under Recordings). */
@@ -162,109 +162,109 @@ function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Seri
       title="Trend"
       description="Click a point to open that recording."
       actions={
-            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
-              {series.map((s) => (
-                <li key={s.key} className="flex items-center gap-1.5">
-                  <span className="inline-block w-4 border-t-2" style={{ borderColor: s.color }} />
-                  {s.label}
-                </li>
-              ))}
-              {hasScore && (
-                <li className="flex items-center gap-1.5">
-                  <span className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: SCORE_COLOR }} />
-                  Score
-                </li>
-              )}
-            </ul>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
+          {series.map((s) => (
+            <li key={s.key} className="flex items-center gap-1.5">
+              <span className="inline-block w-4 border-t-2" style={{ borderColor: s.color }} />
+              {s.label}
+            </li>
+          ))}
+          {hasScore && (
+            <li className="flex items-center gap-1.5">
+              <span className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: SCORE_COLOR }} />
+              Score
+            </li>
+          )}
+        </ul>
       }
     >
       <CardBody>
-      <ResponsiveContainer width="100%" height={280}>
-        <ComposedChart
-          data={data}
-          margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
-          className="cursor-pointer"
-          onClick={(e) => {
-            // No point under the cursor gives null (and Number(null) would be the first point).
-            const i = e?.activeTooltipIndex;
-            const p = i === null || i === undefined ? undefined : data[Number(i)];
-            if (p) location.hash = href({ page: 'aimRecording', id: p.id });
-          }}
-        >
-          <CartesianGrid stroke="var(--border)" vertical={false} />
-          <XAxis
-            dataKey="n"
-            type="number"
-            domain={[1, Math.max(2, data.length)]}
-            allowDecimals={false}
-            tick={axis}
-            tickLine={false}
-            axisLine={{ stroke: 'var(--border)' }}
-          />
-          <YAxis yAxisId="pct" domain={[0, 1]} tick={axis} tickLine={false} axisLine={false} width={44} tickFormatter={pct} />
-          {hasScore && (
-            <YAxis
-              yAxisId="score"
-              orientation="right"
-              domain={['auto', 'auto']}
+        <ResponsiveContainer width="100%" height={280}>
+          <ComposedChart
+            data={data}
+            margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+            className="cursor-pointer"
+            onClick={(e) => {
+              // No point under the cursor gives null (and Number(null) would be the first point).
+              const i = e?.activeTooltipIndex;
+              const p = i === null || i === undefined ? undefined : data[Number(i)];
+              if (p) location.hash = href({ page: 'aimRecording', id: p.id });
+            }}
+          >
+            <CartesianGrid stroke="var(--border)" vertical={false} />
+            <XAxis
+              dataKey="n"
+              type="number"
+              domain={[1, Math.max(2, data.length)]}
+              allowDecimals={false}
               tick={axis}
               tickLine={false}
-              axisLine={false}
-              width={56}
-              tickFormatter={(v: number) => fmtScore(v)}
+              axisLine={{ stroke: 'var(--border)' }}
             />
-          )}
-          <Tooltip
-            cursor={{ stroke: 'var(--ink-3)', strokeDasharray: '3 3' }}
-            content={({ active, payload }) => {
-              const p = payload?.[0]?.payload as TrendRow | undefined;
-              if (!active || !p) return null;
-              return (
-                <div className="num rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
-                  <div className="font-medium text-ink">
-                    #{p.n} · {new Date(p.t).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}
+            <YAxis yAxisId="pct" domain={[0, 1]} tick={axis} tickLine={false} axisLine={false} width={44} tickFormatter={pct} />
+            {hasScore && (
+              <YAxis
+                yAxisId="score"
+                orientation="right"
+                domain={['auto', 'auto']}
+                tick={axis}
+                tickLine={false}
+                axisLine={false}
+                width={56}
+                tickFormatter={(v: number) => fmtScore(v)}
+              />
+            )}
+            <Tooltip
+              cursor={{ stroke: 'var(--ink-3)', strokeDasharray: '3 3' }}
+              content={({ active, payload }) => {
+                const p = payload?.[0]?.payload as TrendRow | undefined;
+                if (!active || !p) return null;
+                return (
+                  <div className="num rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
+                    <div className="font-medium text-ink">
+                      #{p.n} · {new Date(p.t).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}
+                    </div>
+                    {series.map((s) =>
+                      p[s.key] === null ? null : (
+                        <div key={s.key} className="text-ink-2">
+                          {s.label}: {pct(p[s.key]!)}
+                        </div>
+                      ),
+                    )}
+                    {p.score !== null && <div className="text-ink-2">Score: {fmtScore(p.score)}</div>}
                   </div>
-                  {series.map((s) =>
-                    p[s.key] === null ? null : (
-                      <div key={s.key} className="text-ink-2">
-                        {s.label}: {pct(p[s.key]!)}
-                      </div>
-                    ),
-                  )}
-                  {p.score !== null && <div className="text-ink-2">Score: {fmtScore(p.score)}</div>}
-                </div>
-              );
-            }}
-          />
-          {series.map((s) => (
-            <Line
-              key={s.key}
-              yAxisId="pct"
-              dataKey={s.key}
-              stroke={s.color}
-              strokeWidth={2}
-              dot={{ r: 2.5, fill: s.color, strokeWidth: 0 }}
-              activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }}
-              connectNulls
-              isAnimationActive={false}
+                );
+              }}
             />
-          ))}
-          {hasScore && (
-            <Line
-              yAxisId="score"
-              dataKey="score"
-              stroke={SCORE_COLOR}
-              strokeOpacity={0.6}
-              strokeWidth={1.5}
-              strokeDasharray="5 4"
-              dot={false}
-              activeDot={false}
-              connectNulls
-              isAnimationActive={false}
-            />
-          )}
-        </ComposedChart>
-      </ResponsiveContainer>
+            {series.map((s) => (
+              <Line
+                key={s.key}
+                yAxisId="pct"
+                dataKey={s.key}
+                stroke={s.color}
+                strokeWidth={2}
+                dot={{ r: 2.5, fill: s.color, strokeWidth: 0 }}
+                activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }}
+                connectNulls
+                isAnimationActive={false}
+              />
+            ))}
+            {hasScore && (
+              <Line
+                yAxisId="score"
+                dataKey="score"
+                stroke={SCORE_COLOR}
+                strokeOpacity={0.6}
+                strokeWidth={1.5}
+                strokeDasharray="5 4"
+                dot={false}
+                activeDot={false}
+                connectNulls
+                isAnimationActive={false}
+              />
+            )}
+          </ComposedChart>
+        </ResponsiveContainer>
       </CardBody>
     </Section>
   );

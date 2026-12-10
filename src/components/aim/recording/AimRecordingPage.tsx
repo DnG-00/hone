@@ -1,24 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, Loader2, MoreHorizontal, RefreshCw, Star, Trash2, Trophy } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { findings, nearest, type AimSummary } from '../../../lib/aim/analysis';
+import { fmtDuration, recordingTitle } from '../../../lib/aim/format';
 import { pxToDeg } from '../../../lib/aim/geometry';
 import { analyseRecording } from '../../../lib/aim/recordingAnalysis';
 import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../../lib/aim/settings';
 import { deleteRecording, reanalyse, setKeep, type AimRecording } from '../../../lib/aim/store';
 import { isDesktop } from '../../../lib/desktop';
-import type { Run } from '../../../lib/types';
 import { href } from '../../../lib/router';
-import { ChevronLeft, Loader2, MoreHorizontal, RefreshCw, Star, Trash2, Trophy } from 'lucide-react';
+import type { Run } from '../../../lib/types';
 import { Button, Card, CardBody, Empty, Menu, MenuItem, PageHeader, Section, Stat, Tooltip as Tip, useConfirm } from '../../ui';
-import { fmtDuration, recordingTitle } from '../../../lib/aim/format';
-import { LabelEditor } from './LabelEditor';
+import { axis } from '../chart';
 import { MissBreakdown } from '../MissBreakdown';
-import { NoVideo } from './NoVideo';
 import { RecordingReplay } from '../RecordingReplay';
+import { LabelEditor } from './LabelEditor';
+import { NoVideo } from './NoVideo';
 import { RecordingSteps } from './RecordingSteps';
 import { useRecording } from './useRecording';
 
-const axis = { stroke: 'var(--ink-3)', fontSize: 12 };
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v)} ms`);
 const deg = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? '–' : `${v.toFixed(d)}°`);
 
@@ -26,7 +26,6 @@ export function AimRecordingPage({ id }: { id: string }) {
   const { rec, run, trace, loading } = useRecording(id);
   const [settings, setSettings] = useState<AimSettings>();
   const [time, setTime] = useState(0);
-  const onTime = useCallback((t: number) => setTime(t), []);
 
   useEffect(() => {
     loadAimSettings().then(setSettings);
@@ -113,76 +112,74 @@ export function AimRecordingPage({ id }: { id: string }) {
         actions={<RecordingActions rec={rec} settings={settings} />}
       />
       <div className="space-y-6">
+        {notes.length > 0 && (
+          <Section title="Findings">
+            <CardBody>
+              <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
+                {notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </CardBody>
+          </Section>
+        )}
 
-      {notes.length > 0 && (
-        <Section title="Findings">
-          <CardBody>
-            <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
-              {notes.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-          </CardBody>
-        </Section>
-      )}
+        <Tiles s={summary} />
+        {run && summary.shots > 0 && <HitCheck s={summary} run={run} />}
 
-      <Tiles s={summary} />
-      {run && summary.shots > 0 && <HitCheck s={summary} run={run} />}
+        {data ? (
+          <Card className="p-4">
+            <RecordingReplay rec={rec} data={data} time={time} onTime={setTime} />
+            {!rec.video && isDesktop && settings && <NoVideo rec={rec} settings={settings} />}
+          </Card>
+        ) : (
+          <Empty title="Replay removed">
+            The replay for this recording was removed by the cleanup rules (Settings → Storage); its findings are kept.
+          </Empty>
+        )}
 
-      {data ? (
-        <Card className="p-4">
-          <RecordingReplay rec={rec} data={data} time={time} onTime={onTime} />
-          {!rec.video && isDesktop && settings && <NoVideo rec={rec} settings={settings} />}
-        </Card>
-      ) : (
-        <Empty title="Replay removed">
-          The replay for this recording was removed by the cleanup rules (Settings → Storage); its findings are kept.
-        </Empty>
-      )}
+        {data && (
+          <Section title="Distance to the nearest target" description="Click the chart to move the replay there.">
+            <CardBody>
+              <ResponsiveContainer width="100%" height={180}>
+                <LineChart
+                  data={data.error}
+                  margin={{ top: 12, right: 8, bottom: 0, left: 0 }}
+                  onClick={(e) => {
+                    const label = (e as { activeLabel?: number | string } | null)?.activeLabel;
+                    if (label !== undefined) setTime(+label * 1000);
+                  }}
+                >
+                  <CartesianGrid stroke="var(--border)" vertical={false} />
+                  <XAxis dataKey="s" type="number" domain={[0, 'dataMax']} tick={axis} tickLine={false} tickFormatter={(v: number) => `${Math.round(v)}s`} />
+                  <YAxis tick={axis} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => `${v}°`} />
+                  <ReferenceLine x={time / 1000} stroke="var(--ink-3)" />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      const p = payload?.[0]?.payload as { s: number; err: number | null } | undefined;
+                      if (!active || !p) return null;
+                      return (
+                        <div className="num rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
+                          <div className="text-ink-3">{p.s.toFixed(1)} s</div>
+                          <div className="font-medium text-ink">{p.err === null ? 'No target' : `${p.err.toFixed(2)}° from target`}</div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Line dataKey="err" stroke="var(--series-1)" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </CardBody>
+          </Section>
+        )}
 
-      {data && (
-        <Section title="Distance to the nearest target" description="Click the chart to move the replay there.">
-          <CardBody>
-          <ResponsiveContainer width="100%" height={180}>
-            <LineChart
-              data={data.error}
-              margin={{ top: 12, right: 8, bottom: 0, left: 0 }}
-              onClick={(e) => {
-                const label = (e as { activeLabel?: number | string } | null)?.activeLabel;
-                if (label !== undefined) setTime(+label * 1000);
-              }}
-            >
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="s" type="number" domain={[0, 'dataMax']} tick={axis} tickLine={false} tickFormatter={(v: number) => `${Math.round(v)}s`} />
-              <YAxis tick={axis} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => `${v}°`} />
-              <ReferenceLine x={time / 1000} stroke="var(--ink-3)" />
-              <Tooltip
-                content={({ active, payload }) => {
-                  const p = payload?.[0]?.payload as { s: number; err: number | null } | undefined;
-                  if (!active || !p) return null;
-                  return (
-                    <div className="num rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-lg">
-                      <div className="text-ink-3">{p.s.toFixed(1)} s</div>
-                      <div className="font-medium text-ink">{p.err === null ? 'No target' : `${p.err.toFixed(2)}° from target`}</div>
-                    </div>
-                  );
-                }}
-              />
-              <Line dataKey="err" stroke="var(--series-1)" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />
-            </LineChart>
-          </ResponsiveContainer>
-          </CardBody>
-        </Section>
-      )}
-
-      {summary.shots > 0 && (
-        <Section title="Why you missed">
-          <CardBody>
-            <MissBreakdown counts={summary.missKinds} />
-          </CardBody>
-        </Section>
-      )}
-
+        {summary.shots > 0 && (
+          <Section title="Why you missed">
+            <CardBody>
+              <MissBreakdown counts={summary.missKinds} />
+            </CardBody>
+          </Section>
+        )}
       </div>
     </>
   );

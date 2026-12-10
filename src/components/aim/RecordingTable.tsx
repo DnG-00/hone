@@ -12,9 +12,9 @@ const when = (r: AimRecording) => r.startedAt.toLocaleString(undefined, { dateSt
 /**
  * Recordings, newest first; each row opens the recording, except a KovaaK's
  * one still waiting for its stats file (it's saved again, under a new id, once
- * linked). With showTitle off
- * (inside a scenario's group or profile) the date leads, since the title would
- * repeat the scenario. `bare` drops the border, for use inside a Card.
+ * linked). With showTitle off (inside a scenario's group or profile) the date
+ * leads, since the title would repeat the scenario. `bare` drops the border,
+ * for use inside a Card.
  */
 export function RecordingTable({
   recordings,
@@ -77,9 +77,7 @@ export function RecordingTable({
                 <td className="px-5 py-2.5 text-ink-2">{gameName(settings, r.game)}</td>
                 {showTitle && <td className="num px-5 py-2.5 text-ink-2">{when(r)}</td>}
                 <td className="num px-5 py-2.5 text-right text-ink-2">{fmtDuration(r.summary.durationMs)}</td>
-                <td className="num px-5 py-2.5 text-right">
-                  {hitRateText(r)}
-                </td>
+                <td className="num px-5 py-2.5 text-right">{hitRateText(r)}</td>
                 <td className="px-5 py-2.5 text-ink-2">
                   {top ? (
                     <span className="flex items-center gap-1.5">

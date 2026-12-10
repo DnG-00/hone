@@ -47,16 +47,13 @@ export function NoVideo({ rec, settings }: { rec: AimRecording; settings: AimSet
     };
     attempt(12);
   }, [rec.id, settings.steamVideo, look]);
+
+  let status = 'No video: Steam video is off (Settings → Video).';
+  if (settings.steamVideo) status = busy ? 'Looking for Steam’s footage of this recording…' : 'No video for this recording.';
   return (
     <div className="mt-3 space-y-1 border-t border-line pt-3 text-sm text-ink-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span>
-          {settings.steamVideo
-            ? busy
-              ? 'Looking for Steam’s footage of this recording…'
-              : 'No video for this recording.'
-            : 'No video: Steam video is off (Settings → Video).'}
-        </span>
+        <span>{status}</span>
         <Button size="sm" icon={<Search />} onClick={look} loading={busy}>
           {busy ? 'Looking…' : 'Look for Steam video'}
         </Button>

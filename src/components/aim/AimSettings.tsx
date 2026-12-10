@@ -2,23 +2,16 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { open } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useAimSettings } from './useAimSettings';
+import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import { formatBytes } from '../../lib/aim/format';
 import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
 import { listWindows, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
-import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
-import {
-  type AimGame,
-  type AimSettings as Settings,
-  type ColorRange,
-} from '../../lib/aim/settings';
+import type { AimGame, AimSettings as Settings, ColorRange } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
 import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { Button, CardBody, Field, Input, PrivacyNote, Section, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
-
-
-type Update = (next: Settings) => Promise<void>;
+import { useAimSettings, type Update } from './useAimSettings';
 
 // ---- Capture ---------------------------------------------------------------
 
@@ -97,6 +90,7 @@ export function CaptureSettings() {
   );
 }
 
+/** A positive number from a text box, or null when it's empty or not one. */
 const num = (v: string) => (v.trim() === '' || !Number.isFinite(+v) || +v <= 0 ? null : +v);
 
 function GamesCard({ s, update }: { s: Settings; update: Update }) {
@@ -413,7 +407,8 @@ const RULES: { key: keyof CleanupRules; label: string; unit: string }[] = [
 ];
 
 const draftOf = (s: Settings) => Object.fromEntries(RULES.map((r) => [r.key, s[r.key] ? String(s[r.key]) : ''])) as Record<keyof CleanupRules, string>;
-const parseRule = (v: string) => (v.trim() === '' || !Number.isFinite(+v) || +v <= 0 ? 0 : +v);
+/** A rule's limit; 0 is no limit. */
+const parseRule = (v: string) => num(v) ?? 0;
 
 /** Cleanup rules, usage, and deleting everything. */
 export function StorageSettings() {
@@ -488,20 +483,20 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
             hint="The recording of each scenario's best score is kept until you beat it, then released (unless you kept it yourself). Every PB recording gets a trophy either way."
           >
             {(id) => (
-            <Select
-              id={id}
-              className="w-56"
-              value={s.autoKeepPbs}
-              onChange={(autoKeepPbs) => {
-                update({ ...s, autoKeepPbs });
-                // Apply now, even with aim capture off.
-                void syncPbRecordings(autoKeepPbs);
-              }}
-              options={[
-                { value: 'benchmarks', label: 'Benchmark scenarios' },
-                { value: 'all', label: 'All scenarios' },
-              ]}
-            />
+              <Select
+                id={id}
+                className="w-56"
+                value={s.autoKeepPbs}
+                onChange={(autoKeepPbs) => {
+                  update({ ...s, autoKeepPbs });
+                  // Apply now, even with aim capture off.
+                  void syncPbRecordings(autoKeepPbs);
+                }}
+                options={[
+                  { value: 'benchmarks', label: 'Benchmark scenarios' },
+                  { value: 'all', label: 'All scenarios' },
+                ]}
+              />
             )}
           </Field>
           <div className="border-t border-line pt-4">
