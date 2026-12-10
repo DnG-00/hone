@@ -22,7 +22,7 @@ export function Sidebar({ route }: { route: Route }) {
   }, []);
 
   return (
-    <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-line bg-surface">
+    <aside className="flex h-full w-56 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface">
       <a href={href({ page: 'aim' })} className="flex items-center gap-2.5 px-5 py-5 text-lg font-semibold tracking-tight">
         <img src="/favicon.svg" alt="" className="size-6" />
         Hone

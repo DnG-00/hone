@@ -51,7 +51,8 @@ export function useRoute(): Route {
   useEffect(() => {
     const onChange = () => {
       setRoute(parseHash(location.hash));
-      window.scrollTo(0, 0);
+      // A new page starts at the top (the page scrolls in its own area, under the title bar).
+      document.getElementById('page-scroll')?.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);

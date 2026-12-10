@@ -8,6 +8,7 @@ import { Analysis } from './components/Analysis';
 import { Benchmarks } from './components/Benchmarks';
 import { SettingsPage } from './components/settings/SettingsPage';
 import { Sidebar } from './components/shell/Sidebar';
+import { TitleBar } from './components/shell/TitleBar';
 import { Button, ConfirmProvider, Empty, TooltipProvider } from './components/ui';
 import { db } from './lib/db';
 import { isDesktop } from './lib/desktop';
@@ -38,13 +39,17 @@ export default function App() {
 
   return (
     <Providers>
-      <div className="flex min-h-screen">
-        <Sidebar route={route} />
-        <main className="min-w-0 flex-1">
-          <div className="mx-auto max-w-[1400px] px-5 py-5">
-            <Page route={route} />
-          </div>
-        </main>
+      {/* The title bar stays put; the page scrolls in its own area under it. */}
+      <div className="flex h-screen flex-col">
+        <TitleBar />
+        <div className="flex min-h-0 flex-1">
+          <Sidebar route={route} />
+          <main id="page-scroll" className="min-w-0 flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-[1400px] px-5 py-5">
+              <Page route={route} />
+            </div>
+          </main>
+        </div>
       </div>
     </Providers>
   );
