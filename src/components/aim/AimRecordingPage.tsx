@@ -11,8 +11,8 @@ import { isDesktop } from '../../lib/desktop';
 import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
-import { ChevronLeft, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
-import { Button, Card, CardBody, CardHeader, Empty, Input, Menu, MenuItem, PageHeader, Stat, Tooltip as Tip, useConfirm } from '../ui';
+import { ChevronLeft, Loader2, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
+import { Button, Card, CardBody, Empty, Input, Menu, MenuItem, PageHeader, Section, Stat, Tooltip as Tip, useConfirm } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
 import { RecordingReplay } from './RecordingReplay';
@@ -22,7 +22,22 @@ const ms = (v: number | null | undefined) => (v === null || v === undefined ? '�
 const deg = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? '–' : `${v.toFixed(d)}°`);
 
 export function AimRecordingPage({ id }: { id: string }) {
-  const rec = useLiveQuery(() => db.aimRecordings.get(id), [id]);
+  // null: no such recording (undefined: still loading).
+  const rec = useLiveQuery(() => db.aimRecordings.get(id).then((r) => r ?? null), [id]);
+  // A KovaaK's recording waiting for its stats file is saved again under a new
+  // id once linked: remember its time, then follow it to the linked one.
+  const [waiting, setWaiting] = useState<{ id: string; game: string; start: number; end: number } | null>(null);
+  if (rec?.pendingRun && waiting?.id !== id) setWaiting({ id, game: rec.game, start: rec.startedAt.getTime(), end: rec.endedAt.getTime() });
+  const linked = useLiveQuery(async () => {
+    if (rec !== null || waiting?.id !== id) return null;
+    const near = await db.aimRecordings.where('startedAt').between(new Date(waiting.start - 120_000), new Date(waiting.end)).toArray();
+    // The linked one is the same game's recording over the same time (trimmed to the run, or reaching back to its start).
+    const same = (r: AimRecording) => r.game === waiting.game && !r.pendingRun && r.startedAt.getTime() < waiting.end && r.endedAt.getTime() > waiting.start;
+    return near.find(same)?.id ?? null;
+  }, [rec, waiting, id]);
+  useEffect(() => {
+    if (linked) location.replace(href({ page: 'aimRecording', id: linked }));
+  }, [linked]);
   const run = useLiveQuery(async () => (rec?.runId ? ((await db.runs.get(rec.runId)) ?? null) : null), [rec?.runId]);
   const labels = useLiveQuery(async () => {
     const all = await db.aimRecordings.toArray();
@@ -51,12 +66,33 @@ export function AimRecordingPage({ id }: { id: string }) {
     return { ...a, error };
   }, [rec, run]);
 
-  if (rec === undefined) return null;
+  const back = (
+    <Button variant="secondary" asChild>
+      <a href={href({ page: 'recordings' })}>Back to Recordings</a>
+    </Button>
+  );
+  if (rec === undefined || linked) return null;
   if (!rec) {
     return (
-      <p className="text-ink-2">
-        Recording not found. <a className="text-accent hover:underline" href={href({ page: 'recordings' })}>Back to Recordings</a>
-      </p>
+      <Empty title="Recording not found" action={back}>
+        It may have been deleted, or removed as an unfinished attempt (a KovaaK's run with no stats file).
+      </Empty>
+    );
+  }
+  if (rec.pendingRun) {
+    return (
+      <Empty
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Loader2 className="size-4 animate-spin text-ink-3" aria-hidden />
+            Not available yet
+          </span>
+        }
+        action={back}
+      >
+        This recording is waiting for KovaaK's stats file for its run. It opens here by itself once linked; if the run was restarted or
+        quit, there won't be one and the attempt is removed.
+      </Empty>
     );
   }
 
@@ -95,8 +131,7 @@ export function AimRecordingPage({ id }: { id: string }) {
       <div className="space-y-6">
 
       {notes.length > 0 && (
-        <Card>
-          <CardHeader title="Findings" />
+        <Section title="Findings">
           <CardBody>
             <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
               {notes.map((n) => (
@@ -104,7 +139,7 @@ export function AimRecordingPage({ id }: { id: string }) {
               ))}
             </ul>
           </CardBody>
-        </Card>
+        </Section>
       )}
 
       <Tiles s={summary} />
@@ -122,8 +157,7 @@ export function AimRecordingPage({ id }: { id: string }) {
       )}
 
       {data && (
-        <Card>
-          <CardHeader title="Distance to the nearest target" description="Click the chart to move the replay there." />
+        <Section title="Distance to the nearest target" description="Click the chart to move the replay there.">
           <CardBody>
           <ResponsiveContainer width="100%" height={180}>
             <LineChart
@@ -154,16 +188,15 @@ export function AimRecordingPage({ id }: { id: string }) {
             </LineChart>
           </ResponsiveContainer>
           </CardBody>
-        </Card>
+        </Section>
       )}
 
       {summary.shots > 0 && (
-        <Card>
-          <CardHeader title="Why you missed" />
+        <Section title="Why you missed">
           <CardBody>
             <MissBreakdown counts={summary.missKinds} />
           </CardBody>
-        </Card>
+        </Section>
       )}
 
       </div>
