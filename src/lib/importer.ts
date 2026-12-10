@@ -1,6 +1,7 @@
 import { db } from './db';
 import { isStatsFile, parseRun } from './parser';
 import type { Run } from './types';
+import { errorMessage } from './format';
 
 export interface ImportResult {
   added: number;
@@ -44,7 +45,7 @@ export async function importByName(names: string[], read: BatchReader): Promise<
       try {
         fresh.push(parseRun(file.name, file.text));
       } catch (e) {
-        result.failed.push({ name: file.name, error: e instanceof Error ? e.message : String(e) });
+        result.failed.push({ name: file.name, error: errorMessage(e) });
       }
     }
     await db.runs.bulkPut(fresh);

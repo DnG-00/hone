@@ -1,12 +1,13 @@
 import type { Benchmark } from '../lib/benchmark';
 import type { CurrentRank } from '../lib/rating';
 import { RankLabel } from './RankLabel';
+import { plural } from '../lib/format';
 
 /** The lowest-rank rule: how many subcategories hold you back from the next rank, and which. */
 function belowNextDetail(c: CurrentRank, b: Benchmark, next: number): string {
   const names = (c.belowNextSubs ?? []).map((s) => s.name);
   const n = c.belowNext ?? names.length;
-  return `${n} subcategor${n === 1 ? 'y' : 'ies'} below ${b.ranks[next]}${names.length ? `: ${names.join(', ')}` : ''}`;
+  return `${plural(n, 'subcategory', 'subcategories')} below ${b.ranks[next]}${names.length ? `: ${names.join(', ')}` : ''}`;
 }
 
 /**

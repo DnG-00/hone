@@ -3,10 +3,10 @@ import { ChevronLeft, Film } from 'lucide-react';
 import { useMemo } from 'react';
 import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { findings } from '../../lib/aim/analysis';
-import { aimTrend, fmtDuration, sumMisses, type AimTrendPoint } from '../../lib/aim/format';
+import { aimTrend, type AimTrendPoint, fmtDuration, newestFirst, sumMisses } from '../../lib/aim/format';
 import { recordingsNamed, type AimRecording } from '../../lib/aim/store';
 import { db } from '../../lib/db';
-import { fmtScore } from '../../lib/format';
+import { fmtDayTime, fmtScore } from '../../lib/format';
 import { href } from '../../lib/router';
 import { Button, CardBody, Empty, PageHeader, Section, Stat } from '../ui';
 import { AdviceCard } from './AdviceCard';
@@ -47,7 +47,7 @@ export function AimScenarioPage({ name }: { name: string }) {
   const runs = useLiveQuery(() => db.runs.where('scenario').equals(name).toArray(), [name]);
 
   const sorted = useMemo(
-    () => [...(recordings ?? [])].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime()),
+    () => newestFirst(recordings ?? []),
     [recordings],
   );
   const trend = useMemo(() => {
@@ -129,7 +129,7 @@ export function AimScenarioPage({ name }: { name: string }) {
 /** Advice's empty state on a profile: nothing recent stands out, so the newest recording's own findings, linking to it. */
 function NothingStandsOut({ rec }: { rec: AimRecording }) {
   const notes = findings(rec.summary).slice(0, 3);
-  const when = rec.startedAt.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const when = fmtDayTime(rec.startedAt);
   return (
     <div className="space-y-2 py-2 text-sm">
       <p className="text-ink-3">No habits stand out in your recent recordings of this scenario.</p>

@@ -5,7 +5,7 @@ import { MISS_COLORS, MISS_LABELS, MISS_KINDS, type MissKind } from '../lib/aim/
 import { closestRankUps, type RankUp } from '../lib/analysis';
 import { rankStatus, scenarioKey, type Benchmark } from '../lib/benchmark';
 import { db } from '../lib/db';
-import { fmtScore } from '../lib/format';
+import { fmtScore, plural } from '../lib/format';
 import type { BenchmarkRating } from '../lib/rating';
 import { href } from '../lib/router';
 import { groupBy } from '../lib/stats';
@@ -134,7 +134,7 @@ export function OtherScenarioList({ benchmarks, bests }: { benchmarks: Benchmark
 
 /** Name (a link to the profile when recorded), what's recorded, then the row's own columns. */
 function ScenarioRow({ name, detail, rec, mark, right }: { name: string; detail?: string; rec?: Recorded; mark?: ReactNode; right: ReactNode }) {
-  const what = rec ? `${rec.count} recording${rec.count === 1 ? '' : 's'}` : 'No recordings';
+  const what = rec ? `${plural(rec.count, 'recording')}` : 'No recordings';
   const body = (
     <>
       <span className="min-w-0 flex-1">

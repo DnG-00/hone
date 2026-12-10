@@ -6,8 +6,8 @@ import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import type { AimRecording } from '../../lib/aim/store';
 import { isDesktop } from '../../lib/desktop';
 import { Button, IconButton } from '../ui';
+import { errorMessage } from '../../lib/format';
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A file name for the export: scenario (or game), date and time, and the clip's start if it's part. */
 function fileName(rec: AimRecording, from?: number): string {
@@ -40,7 +40,7 @@ export function ExportVideoButton({ rec, data, range }: { rec: AimRecording; dat
       try {
         token = await invoke<number | null>('pick_video_path', { name });
       } catch (e) {
-        setError(errorText(e));
+        setError(errorMessage(e));
         return;
       }
       if (token === null) return;
@@ -61,7 +61,7 @@ export function ExportVideoButton({ rec, data, range }: { rec: AimRecording; dat
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       }
     } catch (e) {
-      if (!ctl.signal.aborted) setError(errorText(e));
+      if (!ctl.signal.aborted) setError(errorMessage(e));
     } finally {
       if (abort.current === ctl) abort.current = null;
       setProgress(null);

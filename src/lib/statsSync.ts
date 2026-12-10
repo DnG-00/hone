@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { chooseStatsDir, resolveStatsDir, syncStatsDir, watchStatsDir } from './desktop';
 import type { ImportResult } from './importer';
+import { errorMessage } from './format';
 
 export type SyncStatus = { kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; result: ImportResult; at: number } | { kind: 'error'; message: string };
 
@@ -22,14 +23,12 @@ function set(next: Partial<SyncState>) {
   listeners.forEach((l) => l());
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 async function run(task: () => Promise<ImportResult>) {
   set({ status: { kind: 'busy' } });
   try {
     set({ status: { kind: 'done', result: await task(), at: Date.now() } });
   } catch (e) {
-    set({ status: { kind: 'error', message: message(e) } });
+    set({ status: { kind: 'error', message: errorMessage(e) } });
   }
 }
 
@@ -47,7 +46,7 @@ async function watchDir(dir: string) {
     if (state.dir === dir) stopWatch = unlisten;
     else unlisten();
   } catch (e) {
-    set({ status: { kind: 'error', message: message(e) } });
+    set({ status: { kind: 'error', message: errorMessage(e) } });
   }
 }
 
@@ -57,7 +56,7 @@ export function startStatsSync(): void {
   started = true;
   resolveStatsDir().then(
     (found) => (found ? watchDir(found) : set({ dir: null })),
-    (e) => set({ dir: null, status: { kind: 'error', message: message(e) } }),
+    (e) => set({ dir: null, status: { kind: 'error', message: errorMessage(e) } }),
   );
 }
 

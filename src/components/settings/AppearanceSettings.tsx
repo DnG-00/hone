@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { BUILT_IN, chooseTheme, exportTheme, loadThemes, parseTheme, resolveTheme, saveUserThemes, systemMode, type Theme, type ThemeChoice } from '../../lib/theme';
 import { Button, CardBody, IconButton, Section, useConfirm } from '../ui';
+import { errorMessage } from '../../lib/format';
 
 /** Pick a built-in or imported theme, import theme files, export a template. */
 export function AppearanceSettings() {
@@ -37,7 +38,7 @@ export function AppearanceSettings() {
       await saveUserThemes(next);
       await pick(theme.id, next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     }
   };
 

@@ -2,13 +2,14 @@ import { AlertCircle } from 'lucide-react';
 import type { ImportResult } from '../../lib/importer';
 import { Button } from './button';
 import { Popover } from './menu';
+import { plural } from '../../lib/format';
 
 /** Result of an import: counts, and the failures in a popover. */
 export function ImportSummary({ result }: { result: ImportResult }) {
   const { added, skipped, failed } = result;
   return (
     <span className="text-xs text-ink-3">
-      {added ? `${added} new run${added === 1 ? '' : 's'}` : 'No new runs'}
+      {added ? plural(added, 'new run') : 'No new runs'}
       {skipped > 0 && ` · ${skipped} already imported`}
       {failed.length > 0 && (
         <>
@@ -50,7 +51,7 @@ function FailureList({ failed }: { failed: ImportResult['failed'] }) {
           <li key={error} className="rounded-md bg-surface-2 px-2 py-1.5">
             <div className="break-words font-mono text-xs text-bad">{error}</div>
             <div className="mt-1 truncate text-xs text-ink-3" title={names.join('\n')}>
-              {names.length} file{names.length === 1 ? '' : 's'}, e.g. {names[0]}
+              {plural(names.length, 'file')}, e.g. {names[0]}
             </div>
           </li>
         ))}

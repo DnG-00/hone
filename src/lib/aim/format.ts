@@ -6,6 +6,10 @@ import type { AimRecording } from './store';
 export const recordingTitle = (r: AimRecording, settings?: AimSettings) =>
   r.scenario ?? r.label ?? `${gameName(settings, r.game)} recording`;
 
+/** A copy sorted newest first (by start time). */
+export const newestFirst = <T extends { startedAt: Date }>(items: readonly T[]): T[] =>
+  [...items].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+
 export const fmtDuration = (ms: number) => {
   const s = Math.round(ms / 1000);
   return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
@@ -63,7 +67,7 @@ export function groupByScenario(recs: readonly AimRecording[]): ScenarioGroup[] 
     else map.set(k, [r]);
   }
   const groups = [...map].map(([name, list]) => {
-    const recordings = [...list].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+    const recordings = newestFirst(list);
     return { name, recordings, last: recordings[0].startedAt };
   });
   return groups.sort((a, b) => (a.name === null ? 1 : 0) - (b.name === null ? 1 : 0) || b.last.getTime() - a.last.getTime());

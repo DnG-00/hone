@@ -11,6 +11,7 @@ import { Button, Card, PageHeader, SearchInput, Section, Segmented, useConfirm }
 import { AimEmpty, GameSelect } from './AimShared';
 import { KeptMarks, RecordingTable } from './RecordingTable';
 import { useAimRecordings } from './useAimRecordings';
+import { fmtDayTime, plural } from '../../lib/format';
 
 /** Every aim recording: named scenarios as cards, unnamed recordings as a list. */
 export function RecordingsPage() {
@@ -93,7 +94,7 @@ function ScenarioGroups({ recordings, settings, view, query }: { recordings: Aim
     const n = deletable.length;
     const kept = (unnamed?.recordings.length ?? 0) - n;
     const ok = await confirm({
-      title: `Delete ${n} unnamed recording${n === 1 ? '' : 's'}?`,
+      title: `Delete ${plural(n, 'unnamed recording')}?`,
       body: `Their replays and saved videos are deleted for good; this can't be undone.${kept ? ` ${kept} kept recording${kept === 1 ? ' stays' : 's stay'}.` : ''}`,
       confirm: 'Delete',
       danger: true,
@@ -144,7 +145,7 @@ function ScenarioGroups({ recordings, settings, view, query }: { recordings: Aim
           title="Unnamed recordings"
           description={
             <span className="num">
-              {unnamed.recordings.length} recording{unnamed.recordings.length === 1 ? '' : 's'} without a scenario name
+              {plural(unnamed.recordings.length, 'recording')} without a scenario name
             </span>
           }
           actions={
@@ -170,8 +171,6 @@ function ScenarioGroups({ recordings, settings, view, query }: { recordings: Aim
   );
 }
 
-const shortWhen = (d: Date) =>
-  d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 /** One scenario: its name and footer open all its recordings; its newest ones are listed. */
 function ScenarioCard({ group }: { group: ScenarioGroup & { name: string } }) {
@@ -184,7 +183,7 @@ function ScenarioCard({ group }: { group: ScenarioGroup & { name: string } }) {
           {group.name}
         </a>
         <p className="num text-xs text-ink-3">
-          {n} recording{n === 1 ? '' : 's'} · last {shortWhen(group.last)}
+          {plural(n, 'recording')} · last {fmtDayTime(group.last)}
         </p>
       </div>
       <ul className="flex-1 px-1.5">
@@ -197,7 +196,7 @@ function ScenarioCard({ group }: { group: ScenarioGroup & { name: string } }) {
                 className="flex items-center gap-2 rounded-ui px-2.5 py-1.5 text-sm hover:bg-surface-2"
               >
                 <span className="num min-w-0 flex-1 truncate text-ink-2">
-                  {shortWhen(r.startedAt)}
+                  {fmtDayTime(r.startedAt)}
                   <span className="text-ink-3"> · {fmtDuration(r.summary.durationMs)}</span>
                 </span>
                 <KeptMarks rec={r} />

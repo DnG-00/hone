@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { Benchmark } from './benchmark';
 import { rateBenchmark, type CurrentRank } from './rating';
+import { errorMessage } from './format';
 
 /**
  * The coded result with rank, energy and "Complete" replaced by what the
@@ -24,7 +25,7 @@ export async function sheetCurrentRank(b: Benchmark, bests: Map<string, number>)
       sourceNote: undefined,
     };
   } catch (e) {
-    return { ...coded, sourceNote: `the sheet’s formulas couldn’t be evaluated (${e instanceof Error ? e.message : String(e)})` };
+    return { ...coded, sourceNote: `the sheet’s formulas couldn’t be evaluated (${errorMessage(e)})` };
   }
 }
 

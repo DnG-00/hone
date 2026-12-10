@@ -16,7 +16,7 @@ import {
 } from '../lib/benchmark';
 import { db } from '../lib/db';
 import { isDesktop } from '../lib/desktop';
-import { fmtDate, fmtScore } from '../lib/format';
+import { errorMessage, fmtDate, fmtScore, plural } from '../lib/format';
 import { href } from '../lib/router';
 import { bestScores } from '../lib/rating';
 import { useCurrentRank } from '../lib/sheetRank';
@@ -240,7 +240,7 @@ function ImportForm({ onDone, onMissing }: { onDone?: () => void; onMissing?: (t
       location.hash = href({ page: 'benchmarks', id: shown.id });
       onDone?.();
     } catch (err) {
-      setState({ busy: false, error: err instanceof Error ? err.message : String(err) });
+      setState({ busy: false, error: errorMessage(err) });
     }
   }
 
@@ -337,7 +337,7 @@ function BenchmarkView({
     try {
       onMissing(await storeBenchmarks(await fetchBenchmarks(b.sourceUrl), true));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -366,7 +366,7 @@ function BenchmarkView({
         actions={
           <>
             <span className="num text-xs text-ink-3">
-              {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'} · imported {fmtDate(b.importedAt)}
+              {plural(tabs.length, 'tab')} · imported {fmtDate(b.importedAt)}
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <EditableName

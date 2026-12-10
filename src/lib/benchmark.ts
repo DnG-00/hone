@@ -5,6 +5,7 @@
 // Category cells are merged, so blank means "same as the row above".
 import Papa from 'papaparse';
 import type { FormulaModel } from './sheetFormulas';
+import { errorMessage } from './format';
 
 export interface BenchmarkScenario {
   category: string;
@@ -353,11 +354,11 @@ async function attachFormulas(sheetId: string, tabs: Benchmark[]): Promise<void>
         if (model) t.formula = model;
         else t.formulaError = 'couldn’t find the score column or rank cell';
       } catch (e) {
-        t.formulaError = e instanceof Error ? e.message : String(e);
+        t.formulaError = errorMessage(e);
       }
     }
   } catch (e) {
-    const msg = `couldn’t read the sheet’s formulas: ${e instanceof Error ? e.message : String(e)}`;
+    const msg = `couldn’t read the sheet’s formulas: ${errorMessage(e)}`;
     for (const t of tabs) t.formulaError = msg;
   }
 }

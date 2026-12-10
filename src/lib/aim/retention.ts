@@ -1,6 +1,7 @@
 // Which recordings lose their replay and video under the cleanup rules, and
 // which are kept automatically (the recording of a benchmark scenario's PB).
 import { scenarioKey } from '../benchmark';
+import { newestFirst } from './format';
 
 export interface CleanupRules {
   /** 0 = no age limit. */
@@ -39,9 +40,7 @@ export function toPrune(recs: readonly Prunable[], rules: CleanupRules, now: num
   const cutoff = rules.retentionDays > 0 ? now - rules.retentionDays * 86_400_000 : -Infinity;
   const maxBytes = rules.maxStorageGB > 0 ? rules.maxStorageGB * GB : Infinity;
   const maxCount = rules.maxRecordings > 0 ? rules.maxRecordings : Infinity;
-  const candidates = recs
-    .filter((r) => !isKept(r) && (r.hasTrace || r.video))
-    .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+  const candidates = newestFirst(recs.filter((r) => !isKept(r) && (r.hasTrace || r.video)));
   const out: string[] = [];
   let count = 0;
   let bytes = 0;

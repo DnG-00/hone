@@ -12,6 +12,7 @@ import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib
 import { db } from '../../lib/db';
 import { Button, CardBody, Field, Input, PrivacyNote, Section, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
 import { useAimSettings, type Update } from './useAimSettings';
+import { errorMessage, plural } from '../../lib/format';
 
 // ---- Capture ---------------------------------------------------------------
 
@@ -370,7 +371,7 @@ function VideoFolder({ s, update }: { s: Settings; update: Update }) {
       await relinkVideos(await moveVideos(dir));
       await update({ ...s, videoFolder: dir });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setMoving(false);
     }
@@ -438,7 +439,7 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
     if (
       removes &&
       !(await confirm({
-        title: `Remove ${removes} replay${removes === 1 ? '' : 's'}?`,
+        title: `Remove ${plural(removes, 'replay')}?`,
         body: 'Their replay and video are deleted now. Findings and stats stay.',
         confirm: 'Remove',
         danger: true,

@@ -8,6 +8,7 @@ import { db } from '../../../lib/db';
 import { href } from '../../../lib/router';
 import { CardBody, Section, Segmented } from '../../ui';
 import { MissBreakdown } from '../MissBreakdown';
+import { plural } from '../../../lib/format';
 
 /** Every miss in these recordings, in total or split by benchmark category. */
 export function WhyYouMiss({ recordings }: { recordings: AimRecording[] }) {
@@ -49,7 +50,7 @@ export function WhyYouMiss({ recordings }: { recordings: AimRecording[] }) {
                 <p className="mb-1.5 text-sm font-medium text-ink">
                   While tracking{' '}
                   <span className="num text-xs font-normal text-ink-3">
-                    · {allTracking.recordings} recording{allTracking.recordings === 1 ? '' : 's'}
+                    · {plural(allTracking.recordings, 'recording')}
                   </span>
                 </p>
                 <TrackingBar t={allTracking} />
@@ -71,7 +72,7 @@ export function WhyYouMiss({ recordings }: { recordings: AimRecording[] }) {
                   <span className="w-36 shrink-0">
                     <span className="block text-sm font-medium text-ink">{c.category}</span>
                     <span className="num text-xs text-ink-3">
-                      {c.recordings} recording{c.recordings === 1 ? '' : 's'}
+                      {plural(c.recordings, 'recording')}
                     </span>
                   </span>
                   {c.total === 0 && !c.tracking ? (

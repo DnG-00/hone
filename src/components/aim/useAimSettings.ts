@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { applyAimSettings, useAimStatus } from '../../lib/aim/service';
 import { loadAimSettings, saveAimSettings, type AimSettings as Settings } from '../../lib/aim/settings';
+import { errorMessage } from '../../lib/format';
 
 /** Saves the settings and applies them to the capture. */
 export type Update = (next: Settings) => Promise<void>;
@@ -22,7 +23,7 @@ export function useAimSettings(): { s: Settings | undefined; update: Update; err
       await saveAimSettings(next);
       await applyAimSettings(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     }
   }, []);
   return { s, update, error };

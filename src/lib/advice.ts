@@ -8,6 +8,7 @@ import { fmtDay } from './format';
 import { scenarioTrend } from './insights';
 import { sortByTime } from './stats';
 import type { Run } from './types';
+import { newestFirst } from './aim/format';
 
 export interface Advice {
   id: string;
@@ -197,10 +198,7 @@ function applies(g: string, s: AimSummary, type: AimType): boolean {
 
 function habits(recordings: readonly AdviceRecording[], byKey: Map<string, Listed>, since: number, now: number, unlistedType: AimType): Advice[] {
   const nameOf = (r: AdviceRecording) => r.scenario ?? r.label;
-  const recent = recordings
-    .filter((r) => nameOf(r) !== null && r.startedAt.getTime() >= since)
-    .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
-    .slice(0, HABIT_RECORDINGS);
+  const recent = newestFirst(recordings.filter((r) => nameOf(r) !== null && r.startedAt.getTime() >= since)).slice(0, HABIT_RECORDINGS);
 
   // Scenarios in no benchmark (other trainers, unbenchmarked KovaaK's) count as Other, unless the caller knows better.
   const typeOf = (r: AdviceRecording): AimType => {

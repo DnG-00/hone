@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AIM_TYPES, scenarioAimTypes, settingsByAimType, SETTINGS_MIN_RUNS, type AimType, type SettingsRow } from '../lib/analysis';
 import type { Benchmark } from '../lib/benchmark';
-import { fmtDate } from '../lib/format';
+import { fmtDate, plural } from '../lib/format';
 import { settingsChanges, settingsPeriods } from '../lib/insights';
 import { cn } from '../lib/cn';
 import type { Run } from '../lib/types';
@@ -199,7 +199,7 @@ function Switches({ runs, open, onToggle }: { runs: Run[]; open: boolean; onTogg
                       <>
                         <span className={tone(c.effect)}>{fmtChange(c.effect)}</span>{' '}
                         <span className="text-ink-3">
-                          median of {c.scenarios.length} scenario{c.scenarios.length === 1 ? '' : 's'}
+                          median of {plural(c.scenarios.length, 'scenario')}
                         </span>
                       </>
                     )}

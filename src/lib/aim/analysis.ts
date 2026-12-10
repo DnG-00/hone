@@ -5,6 +5,7 @@ import { pxToDeg, type AimUnits } from './geometry';
 import { crosshairOn, edgeToCrosshair } from './shape';
 import type { KillEvent } from '../types';
 import type { AimClick, AimFrame, AimTarget } from './types';
+import { plural } from '../format';
 
 export type MissKind = 'overshoot' | 'undershoot' | 'early' | 'late' | 'off-axis' | 'static';
 
@@ -1218,7 +1219,7 @@ export function checks(s: AimSummary): Check[] {
   }
   const sh = s.shake;
   if (sh && sh.shakyShare >= SHAKE_SHARE) {
-    const secs = `${Math.round(sh.shakyMs / 1000)} s in ${sh.stretches} stretch${sh.stretches === 1 ? '' : 'es'}`;
+    const secs = `${Math.round(sh.shakyMs / 1000)} s in ${plural(sh.stretches, 'stretch', 'stretches')}`;
     if (s.kind === 'tracking') add('shaky-tracking', `Your aim shakes ${pct(sh.shakyShare)} of the time (${secs}); try a looser grip.`, sh.shakyShare);
     else add('shaky-clicking', `Your aim shakes ${pct(sh.shakyShare)} of the time (${secs}); settle before you click.`, sh.shakyShare);
   }
