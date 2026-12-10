@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { save } from '@tauri-apps/plugin-dialog';
 import { Download, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isDesktop } from '../../lib/desktop';
@@ -32,16 +31,18 @@ export function ExportVideoButton({ rec, data, range }: { rec: AimRecording; dat
   const run = async () => {
     setError(null);
     const name = fileName(rec, range?.from);
-    const path = isDesktop ? await save({ title: 'Export video', defaultPath: name, filters: [{ name: 'MP4 video', extensions: ['mp4'] }] }) : name;
-    if (!path) return;
+    // Where to save is asked first (the video renders after); the app keeps the
+    // path and hands back a one-time token to write it with.
+    const token = isDesktop ? await invoke<number | null>('pick_video_path', { name }) : null;
+    if (isDesktop && token === null) return;
     const ctl = new AbortController();
     abort.current = ctl;
     setProgress(0);
     try {
       const blob = await exportRecordingVideo({ rec, data, from: range?.from, to: range?.to, onProgress: setProgress, signal: ctl.signal });
       if (isDesktop) {
-        // Raw bytes, not JSON: the path goes in a header.
-        await invoke('write_video_file', new Uint8Array(await blob.arrayBuffer()), { headers: { path: encodeURIComponent(path) } });
+        // Raw bytes, not JSON: the token goes in a header.
+        await invoke('write_video_file', new Uint8Array(await blob.arrayBuffer()), { headers: { token: String(token) } });
       } else {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
