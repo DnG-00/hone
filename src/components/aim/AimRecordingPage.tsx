@@ -11,7 +11,7 @@ import { isDesktop } from '../../lib/desktop';
 import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
-import { ChevronLeft, Loader2, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
 import { Button, Card, CardBody, Empty, Input, Menu, MenuItem, PageHeader, Section, Stat, Tooltip as Tip, useConfirm } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
@@ -39,6 +39,7 @@ export function AimRecordingPage({ id }: { id: string }) {
     if (linked) location.replace(href({ page: 'aimRecording', id: linked }));
   }, [linked]);
   const run = useLiveQuery(async () => (rec?.runId ? ((await db.runs.get(rec.runId)) ?? null) : null), [rec?.runId]);
+  const steps = useLiveQuery(() => (rec ? neighbours(rec) : null), [rec?.id, rec?.scenario, rec?.startedAt.getTime()]);
   const labels = useLiveQuery(async () => {
     const all = await db.aimRecordings.toArray();
     return [...new Set(all.map((r) => r.label).filter((l): l is string => !!l))].sort();
@@ -103,11 +104,17 @@ export function AimRecordingPage({ id }: { id: string }) {
     <>
       <PageHeader
         back={
-          <Button variant="link" className="text-ink-3" asChild>
-            <a href={href({ page: 'recordings' })}>
-              <ChevronLeft /> Recordings
-            </a>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="link" className="text-ink-2" asChild>
+              <a href={href({ page: 'recordings' })}>
+                <ChevronLeft /> Recordings
+              </a>
+            </Button>
+            <div className="ml-auto flex items-center gap-1.5">
+              <StepButton to={steps?.prev ?? null} dir="prev" />
+              <StepButton to={steps?.next ?? null} dir="next" />
+            </div>
+          </div>
         }
         title={
           isKovaaks(rec.game) && rec.scenario ? (
@@ -365,6 +372,54 @@ function Setup({ rec, s }: { rec: AimRecording; s: AimSummary }) {
           ? estimated(360 / u.degPerCount)
           : item('Sensitivity', 'Unknown', { tag: 'unknown', why: `Mouse movement can't be turned into angles, so some numbers are missing. ${fix}` })}
     </span>
+  );
+}
+
+type Step = { id: string; startedAt: Date };
+
+/**
+ * The recordings just before and after this one of the same scenario (or,
+ * unnamed, the other unnamed ones), skipping ones still being linked. Walks the
+ * startedAt index outward and stops at the first match each way, so it doesn't
+ * read every recording.
+ */
+async function neighbours(rec: AimRecording): Promise<{ prev: Step | null; next: Step | null }> {
+  const same = (r: AimRecording) => r.id !== rec.id && !r.pendingRun && (r.scenario ?? null) === (rec.scenario ?? null);
+  const [prev, next] = await Promise.all([
+    db.aimRecordings.where('startedAt').below(rec.startedAt).reverse().filter(same).first(),
+    db.aimRecordings.where('startedAt').above(rec.startedAt).filter(same).first(),
+  ]);
+  const step = (r: AimRecording | undefined) => (r ? { id: r.id, startedAt: r.startedAt } : null);
+  return { prev: step(prev), next: step(next) };
+}
+
+/** Previous (older) or next (newer) recording; greyed out when there is none. */
+function StepButton({ to, dir }: { to: Step | null; dir: 'prev' | 'next' }) {
+  const label = dir === 'prev' ? 'Previous' : 'Next';
+  const content =
+    dir === 'prev' ? (
+      <>
+        <ChevronLeft /> {label}
+      </>
+    ) : (
+      <>
+        {label} <ChevronRight />
+      </>
+    );
+  if (!to) {
+    return (
+      <Button size="sm" variant="secondary" disabled>
+        {content}
+      </Button>
+    );
+  }
+  const when = to.startedAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return (
+    <Tip label={`${dir === 'prev' ? 'Older' : 'Newer'} recording: ${when}`}>
+      <Button size="sm" variant="secondary" asChild>
+        <a href={href({ page: 'aimRecording', id: to.id })}>{content}</a>
+      </Button>
+    </Tip>
   );
 }
 
