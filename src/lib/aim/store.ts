@@ -1,5 +1,6 @@
 // Saved aim recordings: analysis on save, linking KovaaK's recordings to runs,
 // retention and storage usage.
+import { scenarioKey } from '../benchmark';
 import { db, getMeta, setMeta } from '../db';
 import type { Run } from '../types';
 import { analyse, type AimSummary } from './analysis';
@@ -7,7 +8,7 @@ import { aimUnits, horizontalFov } from './geometry';
 import { runsIn, runWindow, trimTo, withEarlier, type Segment } from './segment';
 import { isKovaaks, type AimGame, type AimSettings } from './settings';
 import { decodeTrace, encodeTrace, traceBytes, type AimClick, type AimFrame, type AimTrace } from './types';
-import { toPrune, unfinishedToDrop, type CleanupRules } from './retention';
+import { benchmarkPbRuns, toPrune, unfinishedToDrop, type CleanupRules } from './retention';
 import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
 import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
 
@@ -36,6 +37,12 @@ export interface AimRecording {
   video?: VideoRef | null;
   /** Kept by the user: never removed by the cleanup rules. */
   keep?: boolean;
+  /**
+   * Kept automatically while its run holds the PB of a benchmark scenario
+   * (1; absent otherwise). Cleared when a higher score takes over; `keep` is
+   * never touched by that.
+   */
+  autoKeep?: 1;
   /**
    * A KovaaK's recording still waiting for its run's stats file. Cleared once
    * linked; one that never links was a restarted or quit attempt.
@@ -165,7 +172,7 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
   const run = rec.runId ? ((await db.runs.get(rec.runId)) ?? null) : null;
   const game = settings.games.find((g) => g.exe.toLowerCase() === rec.game.toLowerCase());
   const { frames, clicks } = decodeTrace(rec.trace);
-  const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, pendingRun: rec.pendingRun };
+  const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, autoKeep: rec.autoKeep, pendingRun: rec.pendingRun };
   await db.aimRecordings.put(next);
   return next;
 }
@@ -219,6 +226,25 @@ export async function dropUnfinished(sinceMs = Infinity, now = Date.now()): Prom
   const ids = unfinishedToDrop(recs.filter((r) => isKovaaks(r.game)), now);
   for (const r of await db.aimRecordings.bulkGet(ids)) if (r) await deleteRecording(r);
   return ids.length;
+}
+
+/**
+ * Auto-keep the recordings of benchmark scenarios' PB runs, and release
+ * (autoKeep only) those whose run no longer holds the PB. Returns how many
+ * recordings changed.
+ */
+export async function syncAutoKeep(): Promise<number> {
+  const [benchmarks, runs] = await Promise.all([db.benchmarks.toArray(), db.runs.toArray()]);
+  const keys = new Set(benchmarks.flatMap((b) => b.scenarios.map((s) => scenarioKey(s.name))));
+  const pbRuns = benchmarkPbRuns(runs, keys);
+  return db.transaction('rw', db.aimRecordings, async () => {
+    const kept = await db.aimRecordings.where('autoKeep').equals(1).toArray();
+    const release = kept.filter((r) => !r.runId || !pbRuns.has(r.runId)).map((r) => r.id);
+    const add = (await db.aimRecordings.where('runId').anyOf([...pbRuns]).toArray()).filter((r) => !r.autoKeep).map((r) => r.id);
+    for (const id of release) await db.aimRecordings.update(id, { autoKeep: undefined });
+    for (const id of add) await db.aimRecordings.update(id, { autoKeep: 1 });
+    return release.length + add.length;
+  });
 }
 
 export async function setKeep(id: string, keep: boolean): Promise<void> {

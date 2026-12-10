@@ -1,4 +1,4 @@
-import { Loader2, Star } from 'lucide-react';
+import { Loader2, Star, Trophy } from 'lucide-react';
 import { MISS_COLORS, MISS_LABELS } from '../../lib/aim/analysis';
 import { fmtDuration, hitRateText, recordingTitle, topMiss } from '../../lib/aim/format';
 import { gameName, type AimSettings } from '../../lib/aim/settings';
@@ -70,11 +70,7 @@ export function RecordingTable({
                         {name}
                       </a>
                     )}
-                    {r.keep && (
-                      <Tooltip label="Kept: never removed by the cleanup rules">
-                        <Star className="size-3.5 fill-accent text-accent" />
-                      </Tooltip>
-                    )}
+                    <KeptMarks rec={r} />
                     {!r.trace && <Badge>no replay</Badge>}
                   </span>
                 </td>
@@ -100,5 +96,23 @@ export function RecordingTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Star when kept by hand, trophy when kept automatically as a benchmark PB (both can show). */
+export function KeptMarks({ rec }: { rec: Pick<AimRecording, 'keep' | 'autoKeep'> }) {
+  return (
+    <>
+      {rec.keep && (
+        <Tooltip label="Kept: never removed by the cleanup rules">
+          <Star aria-label="Kept" className="size-3.5 shrink-0 fill-accent text-accent" />
+        </Tooltip>
+      )}
+      {rec.autoKeep && (
+        <Tooltip label="Your PB on this benchmark scenario: kept automatically until you beat it">
+          <Trophy aria-label="PB, kept automatically" className="size-3.5 shrink-0 text-warn" />
+        </Tooltip>
+      )}
+    </>
   );
 }

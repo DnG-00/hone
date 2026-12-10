@@ -8,7 +8,7 @@ import { backfillKillLogs, isDesktop } from '../desktop';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
-import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment, type History } from './store';
+import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment, syncAutoKeep, type History } from './store';
 import { listVideos, setVideoFolder } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
@@ -79,8 +79,9 @@ async function drain() {
     }
     pending = { frames: [...pending.frames, ...frames], clicks: [...pending.clicks, ...clicks] };
     await flush(Date.now());
-    await linkRecent(settings, history);
+    if (await linkRecent(settings, history)) autoKeepDue = true;
     await dropUnfinishedAttempts();
+    await autoKeepPbs();
     // Copy Steam's footage soon after each recording: Steam deletes old footage.
     if (settings.steamVideo && (await clipSteamVideos(settings.steamFolder))) savedListeners.forEach((l) => l());
     await cleanupVideos(await listVideos());
@@ -95,6 +96,20 @@ const DROP_CHECK_MS = 60_000;
 const DAY_MS = 86_400_000;
 let lastDropCheck = 0;
 let checkedAll = false;
+
+/** Check the PB recordings at most this often (ms), unless a recording was just saved or linked. */
+const AUTO_KEEP_MS = 60_000;
+let lastAutoKeep = 0;
+let autoKeepDue = true;
+
+/** Auto-keep the recordings of benchmark PBs (see syncAutoKeep). */
+async function autoKeepPbs() {
+  const now = Date.now();
+  if (!autoKeepDue && now - lastAutoKeep < AUTO_KEEP_MS) return;
+  autoKeepDue = false;
+  lastAutoKeep = now;
+  if (await syncAutoKeep()) savedListeners.forEach((l) => l());
+}
 
 /**
  * Delete restarted or quit KovaaK's attempts (no stats file, so no name).
@@ -124,6 +139,7 @@ async function flush(now: number) {
   pending = rest;
   for (const seg of done) await saveSegment(seg, ctx, settings, history);
   if (done.length) {
+    autoKeepDue = true;
     await pruneRecordings(settings);
     savedListeners.forEach((l) => l());
   }

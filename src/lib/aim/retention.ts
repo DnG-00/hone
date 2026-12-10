@@ -1,4 +1,6 @@
-// Which recordings lose their replay and video under the cleanup rules.
+// Which recordings lose their replay and video under the cleanup rules, and
+// which are kept automatically (the recording of a benchmark scenario's PB).
+import { scenarioKey } from '../benchmark';
 
 export interface CleanupRules {
   /** 0 = no age limit. */
@@ -16,7 +18,11 @@ interface Prunable {
   trace: unknown;
   video?: { bytes: number } | null;
   keep?: boolean;
+  autoKeep?: 1;
 }
+
+/** Kept by the user, or automatically as a PB's recording: the cleanup rules leave it alone. */
+export const isKept = (r: { keep?: boolean; autoKeep?: 1 }) => !!r.keep || !!r.autoKeep;
 
 const GB = 1024 ** 3;
 
@@ -34,7 +40,7 @@ export function toPrune(recs: readonly Prunable[], rules: CleanupRules, now: num
   const maxBytes = rules.maxStorageGB > 0 ? rules.maxStorageGB * GB : Infinity;
   const maxCount = rules.maxRecordings > 0 ? rules.maxRecordings : Infinity;
   const candidates = recs
-    .filter((r) => !r.keep && (r.trace || r.video))
+    .filter((r) => !isKept(r) && (r.trace || r.video))
     .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
   const out: string[] = [];
   let count = 0;
@@ -59,6 +65,7 @@ interface Pending {
   endedAt: Date;
   pendingRun?: boolean;
   keep?: boolean;
+  autoKeep?: 1;
   label?: string | null;
 }
 
@@ -68,5 +75,25 @@ interface Pending {
  * (`pendingRun`) qualify, and not ones the user kept or labelled.
  */
 export function unfinishedToDrop(recs: readonly Pending[], now: number, graceMs = UNFINISHED_GRACE_MS): string[] {
-  return recs.filter((r) => r.pendingRun && !r.keep && !r.label && now - r.endedAt.getTime() > graceMs).map((r) => r.id);
+  return recs.filter((r) => r.pendingRun && !isKept(r) && !r.label && now - r.endedAt.getTime() > graceMs).map((r) => r.id);
+}
+
+/**
+ * The run holding the PB of each scenario in `scenarioKeys` (benchmark
+ * scenarios): its highest score, the earliest such run on a tie, so only a
+ * strictly higher score takes over.
+ */
+export function benchmarkPbRuns(
+  runs: readonly { id: string; scenario: string; score: number; playedAt: Date }[],
+  scenarioKeys: ReadonlySet<string>,
+): Set<string> {
+  const best = new Map<string, { id: string; score: number; at: number }>();
+  for (const r of runs) {
+    const k = scenarioKey(r.scenario);
+    if (!scenarioKeys.has(k)) continue;
+    const cur = best.get(k);
+    const at = r.playedAt.getTime();
+    if (!cur || r.score > cur.score || (r.score === cur.score && at < cur.at)) best.set(k, { id: r.id, score: r.score, at });
+  }
+  return new Set([...best.values()].map((b) => b.id));
 }

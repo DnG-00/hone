@@ -11,7 +11,7 @@ import { isDesktop } from '../../lib/desktop';
 import { db } from '../../lib/db';
 import type { Run } from '../../lib/types';
 import { href } from '../../lib/router';
-import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, RefreshCw, Search, Star, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, MoreHorizontal, RefreshCw, Search, Star, Trash2, Trophy } from 'lucide-react';
 import { Button, Card, CardBody, Empty, Input, Menu, MenuItem, PageHeader, Section, Stat, Tooltip as Tip, useConfirm } from '../ui';
 import { fmtDuration, recordingTitle } from '../../lib/aim/format';
 import { MissBreakdown } from './MissBreakdown';
@@ -216,6 +216,13 @@ function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: Aim
   const confirm = useConfirm();
   return (
     <>
+      {rec.autoKeep && (
+        <Tip label="Your PB on this benchmark scenario: the cleanup rules leave it alone until you beat it">
+          <span className="flex items-center gap-1.5 text-sm text-warn">
+            <Trophy className="size-4" /> PB, kept
+          </span>
+        </Tip>
+      )}
       <Button
         variant={rec.keep ? 'secondary' : 'ghost'}
         aria-pressed={!!rec.keep}

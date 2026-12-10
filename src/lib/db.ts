@@ -25,6 +25,10 @@ db.version(2).stores({
 db.version(3).stores({
   aimRecordings: 'id, game, startedAt, runId',
 });
+// autoKeep (1 when set; IndexedDB can't index booleans) finds the auto-kept PB recordings quickly.
+db.version(4).stores({
+  aimRecordings: 'id, game, startedAt, runId, autoKeep',
+});
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return (await db.meta.get(key))?.value as T | undefined;

@@ -4,7 +4,7 @@ import { FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAimSettings } from './useAimSettings';
 import { formatBytes } from '../../lib/aim/format';
-import { toPrune, type CleanupRules } from '../../lib/aim/retention';
+import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
 import { listWindows, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
 import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import {
@@ -429,7 +429,7 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
   const [now] = useState(() => Date.now());
   const recs = useLiveQuery(() => db.aimRecordings.toArray(), []);
   const bytes = useLiveQuery(storageBytes, []);
-  const kept = recs?.filter((r) => r.keep).length ?? 0;
+  const kept = recs?.filter(isKept).length ?? 0;
 
   const rules: CleanupRules = {
     retentionDays: parseRule(draft.retentionDays),

@@ -3,18 +3,19 @@ import { useMemo, useState } from 'react';
 import { MISS_COLORS, MISS_LABELS } from '../../lib/aim/analysis';
 import { fmtDuration, groupByScenario, hitRateText, topMiss, type ScenarioGroup } from '../../lib/aim/format';
 import type { AimSettings as Settings } from '../../lib/aim/settings';
+import { isKept } from '../../lib/aim/retention';
 import { deleteRecording, type AimRecording } from '../../lib/aim/store';
 import { href } from '../../lib/router';
 import { Button, Card, PageHeader, Section, Segmented, useConfirm } from '../ui';
 import { AimEmpty, GameSelect } from './AimShared';
-import { RecordingTable } from './RecordingTable';
+import { KeptMarks, RecordingTable } from './RecordingTable';
 import { useAimRecordings } from './useAimRecordings';
 
 /** Every aim recording: named scenarios as cards, unnamed recordings as a list. */
 export function RecordingsPage() {
   const { recordings, settings, game, setGame, games, filtered } = useAimRecordings();
   const [view, setView] = useState<View>('recent');
-  const keptCount = useMemo(() => filtered.filter((r) => r.keep).length, [filtered]);
+  const keptCount = useMemo(() => filtered.filter(isKept).length, [filtered]);
   if (!recordings) return null;
 
   return (
@@ -71,7 +72,7 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
   const [deleting, setDeleting] = useState(false);
   const confirm = useConfirm();
   const groups = useMemo(
-    () => groupByScenario(view === 'kept' ? recordings.filter((r) => r.keep) : recordings),
+    () => groupByScenario(view === 'kept' ? recordings.filter(isKept) : recordings),
     [recordings, view],
   );
   const named = groups.filter((g): g is ScenarioGroup & { name: string } => g.name !== null);
@@ -79,7 +80,7 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
   const cards = allCards ? named : named.slice(0, CARD_LIMIT);
   const unnamedRows = unnamed && (allUnnamed ? unnamed.recordings : unnamed.recordings.slice(0, LIST_ROWS));
   // Kept recordings are never deleted in bulk.
-  const deletable = unnamed ? unnamed.recordings.filter((r) => !r.keep) : [];
+  const deletable = unnamed ? unnamed.recordings.filter((r) => !isKept(r)) : [];
 
   async function deleteUnnamed() {
     const n = deletable.length;
@@ -187,7 +188,7 @@ function ScenarioCard({ group }: { group: ScenarioGroup & { name: string } }) {
                   {shortWhen(r.startedAt)}
                   <span className="text-ink-3"> · {fmtDuration(r.summary.durationMs)}</span>
                 </span>
-                {r.keep && <Star aria-label="Kept" className="size-3.5 shrink-0 fill-accent text-accent" />}
+                <KeptMarks rec={r} />
                 <span className="num shrink-0 font-medium text-ink">{hitRateText(r)}</span>
                 <span
                   className="inline-block size-2 shrink-0 rounded-full"

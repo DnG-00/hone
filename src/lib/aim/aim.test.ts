@@ -6,7 +6,7 @@ import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './re
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runsIn, runWindow, splitRecordings, withEarlier } from './segment';
 import { aimTrend, groupByScenario, weekCompare } from './format';
-import { toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
+import { benchmarkPbRuns, toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
 import { decodeTrace, encodeTrace, type AimClick, type AimFrame } from './types';
@@ -716,6 +716,41 @@ describe('cleanup rules', () => {
     const withKept = [rec('k', 2, 5, { keep: true }), ...recs];
     expect(toPrune(withKept, { ...none, maxStorageGB: 3.5, maxRecordings: 2, retentionDays: 1 }, now)).toEqual(['b', 'c', 'd']);
     expect(toPrune(withKept, { ...none, maxRecordings: 2 }, now)).toEqual(['c', 'd']);
+  });
+
+  it('treats an auto-kept PB recording as kept', () => {
+    const withPb = [rec('pb', 50, 1, { autoKeep: 1 }), ...recs];
+    expect(toPrune(withPb, { ...none, retentionDays: 30 }, now)).toEqual(['d']);
+  });
+});
+
+describe('PB recordings kept automatically', () => {
+  const run = (id: string, scenario: string, score: number, day: number) => ({ id, scenario, score, playedAt: new Date(T0 + day * 86_400_000) });
+  const keys = new Set(['whisphere', 'pasu']);
+
+  it("finds each benchmark scenario's PB run; a tie keeps the earlier run", () => {
+    const runs = [
+      run('w1', 'Whisphere', 100, 1),
+      run('w2', 'Whisphere', 120, 2),
+      run('w3', 'Whisphere', 120, 3), // ties the PB: doesn't take over
+      run('p1', ' Pasu ', 50, 1), // names match the way benchmarks match them
+      run('x1', 'Not in a benchmark', 999, 1),
+    ];
+    expect([...benchmarkPbRuns(runs, keys)].sort()).toEqual(['p1', 'w2']);
+  });
+
+  it('moves to a strictly higher score', () => {
+    const runs = [run('w1', 'Whisphere', 100, 1), run('w2', 'Whisphere', 120, 2), run('w4', 'Whisphere', 121, 4)];
+    expect([...benchmarkPbRuns(runs, keys)]).toEqual(['w4']);
+  });
+
+  it('auto-kept attempts are not dropped as unfinished', () => {
+    const old = new Date(T0);
+    const recs = [
+      { id: 'a', endedAt: old, pendingRun: true },
+      { id: 'b', endedAt: old, pendingRun: true, autoKeep: 1 as const },
+    ];
+    expect(unfinishedToDrop(recs, T0 + 3_600_000)).toEqual(['a']);
   });
 });
 
