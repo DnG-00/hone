@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
 import { CartesianGrid, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
 import { analyseShots, MISS_COLORS, MISS_KINDS, MISS_LABELS, type MissKind } from '../../lib/aim/analysis';
@@ -6,9 +5,9 @@ import { sumMisses } from '../../lib/aim/format';
 import { aimUnits } from '../../lib/aim/geometry';
 import type { AimRecording } from '../../lib/aim/store';
 import { decodeTrace } from '../../lib/aim/types';
-import { href } from '../../lib/router';
 import { Card, CardBody, CardHeader, PageHeader } from '../ui';
 import { AdviceCard } from './AdviceCard';
+import { RecentRecordings, WeekTrend } from './AimRecent';
 import { AimEmpty, GameSelect } from './AimShared';
 import { MissBreakdown } from './MissBreakdown';
 import { useAimRecordings } from './useAimRecordings';
@@ -42,17 +41,10 @@ export function AimPage() {
             <ShotGrouping recordings={filtered} />
           </div>
           <AdviceCard recordings={recordings} />
-          <a
-            href={href({ page: 'recordings' })}
-            className="flex items-center justify-between rounded-xl border border-line bg-surface px-5 py-3 text-sm shadow-xs hover:border-line-strong hover:text-accent"
-          >
-            <span className="num text-ink-2">
-              {filtered.length} recording{filtered.length === 1 ? '' : 's'}
-            </span>
-            <span className="flex items-center gap-1 font-medium">
-              View all <ChevronRight className="size-4" />
-            </span>
-          </a>
+          <div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
+            <RecentRecordings recordings={filtered} settings={settings} />
+            <WeekTrend recordings={filtered} />
+          </div>
         </div>
       )}
     </>

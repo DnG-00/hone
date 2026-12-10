@@ -118,3 +118,40 @@ export function aimTrend(recs: readonly AimRecording[], scores: ReadonlyMap<stri
       };
     });
 }
+
+const WEEK_MS = 7 * 86_400_000;
+
+/** One week of recordings, summed. Rates are null when nothing in the week measures them. */
+export interface WeekStats {
+  recordings: number;
+  /** Clicking: hits / shots. */
+  hitRate: number | null;
+  /** Tracking: mean share of time on target. */
+  onTarget: number | null;
+  /** Misses of each kind per shot. */
+  missRate: Record<MissKind, number> | null;
+}
+
+function weekStats(recs: readonly AimRecording[]): WeekStats {
+  let shots = 0;
+  let hits = 0;
+  const tracking: number[] = [];
+  for (const r of recs) {
+    shots += r.summary.shots;
+    hits += r.summary.hits;
+    if (r.summary.tracking) tracking.push(r.summary.tracking.onTarget);
+  }
+  const misses = sumMisses(recs.map((r) => r.summary));
+  return {
+    recordings: recs.length,
+    hitRate: shots ? hits / shots : null,
+    onTarget: tracking.length ? tracking.reduce((a, b) => a + b, 0) / tracking.length : null,
+    missRate: shots ? (Object.fromEntries(MISS_KINDS.map((k) => [k, misses[k] / shots])) as Record<MissKind, number>) : null,
+  };
+}
+
+/** The last 7 days against the 7 before them. */
+export function weekCompare(recs: readonly AimRecording[], now = Date.now()): { thisWeek: WeekStats; lastWeek: WeekStats } {
+  const inRange = (from: number, to: number) => recs.filter((r) => r.startedAt.getTime() > from && r.startedAt.getTime() <= to);
+  return { thisWeek: weekStats(inRange(now - WEEK_MS, now)), lastWeek: weekStats(inRange(now - 2 * WEEK_MS, now - WEEK_MS)) };
+}

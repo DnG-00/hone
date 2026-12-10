@@ -5,7 +5,7 @@ import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type Aim
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
 import { orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runWindow, splitRecordings } from './segment';
-import { aimTrend, groupByScenario } from './format';
+import { aimTrend, groupByScenario, weekCompare } from './format';
 import { toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
 import { migrateAimSettings } from './settings';
 import { edge } from './shape';
@@ -565,6 +565,27 @@ describe('scenario grouping and trend', () => {
       summary: { kind: 'clicking', durationMs: 60_000, shots: 0, hits: 0, missKinds: zero, tracking: null },
       ...over,
     }) as AimRecording;
+
+  it('compares the last 7 days with the 7 before', () => {
+    const DAY = 86_400_000;
+    const now = T0 + 20 * DAY;
+    const clicks = (shots: number, hits: number, overshoot: number) => ({ summary: { ...rec('x', null, 0).summary, shots, hits, missKinds: { ...zero, overshoot } } });
+    const w = weekCompare(
+      [
+        rec('a', 'S', 19 * DAY, clicks(10, 8, 1)),
+        rec('b', 'S', 15 * DAY, clicks(10, 6, 3)),
+        rec('c', 'S', 10 * DAY, clicks(20, 10, 8)),
+        rec('d', 'T', 9 * DAY, { summary: { ...rec('x', null, 0).summary, kind: 'tracking', tracking: { onTarget: 0.5 } as never } }),
+        rec('old', 'S', 2 * DAY, clicks(10, 0, 10)),
+      ],
+      now,
+    );
+    expect(w.thisWeek).toMatchObject({ recordings: 2, hitRate: 0.7, onTarget: null });
+    expect(w.thisWeek.missRate!.overshoot).toBeCloseTo(0.2);
+    expect(w.lastWeek).toMatchObject({ recordings: 2, hitRate: 0.5, onTarget: 0.5 });
+    expect(w.lastWeek.missRate!.overshoot).toBeCloseTo(0.4);
+    expect(weekCompare([], now).thisWeek).toMatchObject({ recordings: 0, hitRate: null, missRate: null });
+  });
 
   it('groups by scenario, newest first, unnamed last', () => {
     const groups = groupByScenario([
