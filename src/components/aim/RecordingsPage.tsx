@@ -1,11 +1,11 @@
-import { ChevronRight, Star } from 'lucide-react';
+import { ChevronRight, Star, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { MISS_COLORS, MISS_LABELS } from '../../lib/aim/analysis';
 import { fmtDuration, groupByScenario, hitRateText, topMiss, type ScenarioGroup } from '../../lib/aim/format';
 import type { AimSettings as Settings } from '../../lib/aim/settings';
-import type { AimRecording } from '../../lib/aim/store';
+import { deleteRecording, type AimRecording } from '../../lib/aim/store';
 import { href } from '../../lib/router';
-import { Button, Card, CardHeader, PageHeader, Segmented } from '../ui';
+import { Button, Card, CardHeader, PageHeader, Segmented, useConfirm } from '../ui';
 import { AimEmpty, GameSelect } from './AimShared';
 import { RecordingTable } from './RecordingTable';
 import { useAimRecordings } from './useAimRecordings';
@@ -68,6 +68,8 @@ type View = 'recent' | 'kept';
 function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecording[]; settings?: Settings; view: View }) {
   const [allCards, setAllCards] = useState(false);
   const [allUnnamed, setAllUnnamed] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const confirm = useConfirm();
   const groups = useMemo(
     () => groupByScenario(view === 'kept' ? recordings.filter((r) => r.keep) : recordings),
     [recordings, view],
@@ -76,6 +78,26 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
   const unnamed = groups.find((g) => g.name === null);
   const cards = allCards ? named : named.slice(0, CARD_LIMIT);
   const unnamedRows = unnamed && (allUnnamed ? unnamed.recordings : unnamed.recordings.slice(0, LIST_ROWS));
+  // Kept recordings are never deleted in bulk.
+  const deletable = unnamed ? unnamed.recordings.filter((r) => !r.keep) : [];
+
+  async function deleteUnnamed() {
+    const n = deletable.length;
+    const kept = (unnamed?.recordings.length ?? 0) - n;
+    const ok = await confirm({
+      title: `Delete ${n} unnamed recording${n === 1 ? '' : 's'}?`,
+      body: `Their replays and saved videos are deleted for good; this can't be undone.${kept ? ` ${kept} kept recording${kept === 1 ? ' stays' : 's stay'}.` : ''}`,
+      confirm: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      for (const r of deletable) await deleteRecording(r);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <section className="space-y-4">
@@ -114,11 +136,18 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
               </span>
             }
             actions={
-              unnamed.recordings.length > LIST_ROWS && (
-                <Button size="sm" variant="ghost" onClick={() => setAllUnnamed((v) => !v)}>
-                  {allUnnamed ? 'Show fewer' : `Show all ${unnamed.recordings.length}`}
-                </Button>
-              )
+              <>
+                {unnamed.recordings.length > LIST_ROWS && (
+                  <Button size="sm" variant="ghost" onClick={() => setAllUnnamed((v) => !v)}>
+                    {allUnnamed ? 'Show fewer' : `Show all ${unnamed.recordings.length}`}
+                  </Button>
+                )}
+                {deletable.length > 0 && (
+                  <Button size="sm" variant="ghost" icon={<Trash2 />} className="hover:text-bad" loading={deleting} onClick={deleteUnnamed}>
+                    Delete
+                  </Button>
+                )}
+              </>
             }
           />
           <RecordingTable recordings={unnamedRows} settings={settings} bare />
