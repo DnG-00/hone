@@ -6,7 +6,8 @@ import type { AimSettings as Settings } from '../../lib/aim/settings';
 import { isKept } from '../../lib/aim/retention';
 import { deleteRecording, type AimRecording } from '../../lib/aim/store';
 import { href } from '../../lib/router';
-import { Button, Card, PageHeader, Section, Segmented, useConfirm } from '../ui';
+import { matchesSearch } from '../../lib/search';
+import { Button, Card, PageHeader, SearchInput, Section, Segmented, useConfirm } from '../ui';
 import { AimEmpty, GameSelect } from './AimShared';
 import { KeptMarks, RecordingTable } from './RecordingTable';
 import { useAimRecordings } from './useAimRecordings';
@@ -15,6 +16,7 @@ import { useAimRecordings } from './useAimRecordings';
 export function RecordingsPage() {
   const { recordings, settings, game, setGame, games, filtered } = useAimRecordings();
   const [view, setView] = useState<View>('recent');
+  const [query, setQuery] = useState('');
   const keptCount = useMemo(() => filtered.filter(isKept).length, [filtered]);
   if (!recordings) return null;
 
@@ -25,6 +27,7 @@ export function RecordingsPage() {
         description="Your aim capture recordings, grouped by scenario."
         actions={
           <>
+            {filtered.length > 0 && <SearchInput value={query} onChange={setQuery} placeholder="Search scenarios" className="w-56" />}
             {filtered.length > 0 && (
               <Segmented
                 label="Which recordings"
@@ -48,7 +51,7 @@ export function RecordingsPage() {
           </>
         }
       />
-      {filtered.length === 0 ? <AimEmpty settings={settings} /> : <ScenarioGroups recordings={filtered} settings={settings} view={view} />}
+      {filtered.length === 0 ? <AimEmpty settings={settings} /> : <ScenarioGroups recordings={filtered} settings={settings} view={view} query={query} />}
     </>
   );
 }
@@ -64,9 +67,10 @@ type View = 'recent' | 'kept';
 /**
  * Recordings, either the latest or only the kept (favourited) ones. Named
  * scenarios get a card each in a grid, showing their newest few recordings;
- * recordings without a scenario name stay a plain list underneath.
+ * recordings without a scenario name stay a plain list underneath. A search
+ * shows every matching scenario and hides the unnamed list (no name to match).
  */
-function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecording[]; settings?: Settings; view: View }) {
+function ScenarioGroups({ recordings, settings, view, query }: { recordings: AimRecording[]; settings?: Settings; view: View; query: string }) {
   const [allCards, setAllCards] = useState(false);
   const [allUnnamed, setAllUnnamed] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -75,9 +79,10 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
     () => groupByScenario(view === 'kept' ? recordings.filter(isKept) : recordings),
     [recordings, view],
   );
-  const named = groups.filter((g): g is ScenarioGroup & { name: string } => g.name !== null);
-  const unnamed = groups.find((g) => g.name === null);
-  const cards = allCards ? named : named.slice(0, CARD_LIMIT);
+  const searching = query.trim() !== '';
+  const named = groups.filter((g): g is ScenarioGroup & { name: string } => g.name !== null && matchesSearch(g.name, query));
+  const unnamed = searching ? undefined : groups.find((g) => g.name === null);
+  const cards = allCards || searching ? named : named.slice(0, CARD_LIMIT);
   const unnamedRows = unnamed && (allUnnamed ? unnamed.recordings : unnamed.recordings.slice(0, LIST_ROWS));
   // Kept recordings are never deleted in bulk.
   const deletable = unnamed ? unnamed.recordings.filter((r) => !isKept(r)) : [];
@@ -103,7 +108,13 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
   return (
     <section className="space-y-4">
 
-      {groups.length === 0 && (
+      {searching && named.length === 0 && (
+        <p className="rounded-xl border border-dashed border-line px-5 py-8 text-center text-sm text-ink-3">
+          No {view === 'kept' ? 'kept ' : ''}recordings of a scenario matching “{query.trim()}”.
+        </p>
+      )}
+
+      {groups.length === 0 && !searching && (
         <p className="rounded-xl border border-dashed border-line px-5 py-8 text-center text-sm text-ink-3">
           No kept recordings yet. Open a recording and press <span className="font-medium text-ink-2">Keep</span> to
           pin it here; kept recordings are never removed by the cleanup rules.
@@ -117,7 +128,7 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
           ))}
         </div>
       )}
-      {named.length > CARD_LIMIT && (
+      {named.length > CARD_LIMIT && !searching && (
         <div className="flex justify-center">
           <Button size="sm" variant="ghost" onClick={() => setAllCards((v) => !v)}>
             {allCards ? 'Show fewer scenarios' : `Show all ${named.length} scenarios`}

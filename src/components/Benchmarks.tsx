@@ -23,7 +23,8 @@ import { useCurrentRank } from '../lib/sheetRank';
 import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { ExternalLink, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { Button, Heading, Input, PageHeader, PrivacyNote, useConfirm } from './ui';
+import { matchesSearch } from '../lib/search';
+import { Button, Heading, Input, PageHeader, PrivacyNote, SearchInput, useConfirm } from './ui';
 import { BenchmarkPicker } from './BenchmarkPicker';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
@@ -317,7 +318,11 @@ function BenchmarkView({
   const [filter, setFilter] = useState<{ tab: string; category: string | null }>({ tab: b.id, category: null });
   const category = filter.tab === b.id && categories.some(([c]) => c === filter.category) ? filter.category : null;
   const setCategory = (c: string | null) => setFilter({ tab: b.id, category: c });
-  const shown = category === null ? categories : categories.filter(([c]) => c === category);
+  const [query, setQuery] = useState('');
+  // The chosen category, then only scenarios whose names match the search.
+  const shown = (category === null ? categories : categories.filter(([c]) => c === category))
+    .map(([c, list]) => [c, list.filter((r) => matchesSearch(r.scenario.name, query))] as const)
+    .filter(([, list]) => list.length > 0);
   const bests = useMemo(() => bestScores(runs), [runs]);
   const current = useCurrentRank(b, bests);
   // Subcategories (or categories without any) below the next rank: what holds the rank back.
@@ -415,16 +420,29 @@ function BenchmarkView({
         </ul>
       </div>
 
-      {(categories.length > 1 || holding) && (
-        <div className="space-y-2.5">
-          {categories.length > 1 && (
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          {categories.length > 1 ? (
             <CategoryFilter categories={categories} value={category} onChange={setCategory} ranks={b.ranks} colors={b.rankColors} />
+          ) : (
+            <span />
           )}
-          {holding && (
-            <p className="flex items-center gap-2 text-sm text-ink-2">
-              <span className="h-5 w-[3px] rounded-full bg-warn" aria-hidden />
-              Below {holding.next}: these subcategories keep you from ranking up
-            </p>
+          <SearchInput value={query} onChange={setQuery} placeholder="Search scenarios" className="w-64 max-w-full" />
+        </div>
+        {holding && (
+          <p className="flex items-center gap-2 text-sm text-ink-2">
+            <span className="h-5 w-[3px] rounded-full bg-warn" aria-hidden />
+            Below {holding.next}: these subcategories keep you from ranking up
+          </p>
+        )}
+      </div>
+      {shown.length === 0 && (
+        <div className="rounded-xl border border-dashed border-line-strong px-6 py-8 text-center text-sm text-ink-3">
+          No scenarios match “{query.trim()}”{category !== null ? ` in ${category || 'this category'}` : ''}.
+          {category !== null && (
+            <Button size="sm" variant="ghost" className="ml-2" onClick={() => setCategory(null)}>
+              Search all categories
+            </Button>
           )}
         </div>
       )}
