@@ -8,7 +8,7 @@ import { backfillKillLogs, isDesktop } from '../desktop';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
-import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment } from './store';
+import { cleanupVideos, clipSteamVideos, dropUnfinished, lastRecordingEnd, linkRecent, pruneRecordings, reanalyseOutdated, saveSegment, type History } from './store';
 import { listVideos, setVideoFolder } from './videos';
 import type { AimBatch, AimClick, AimFrame } from './types';
 
@@ -79,7 +79,7 @@ async function drain() {
     }
     pending = { frames: [...pending.frames, ...frames], clicks: [...pending.clicks, ...clicks] };
     await flush(Date.now());
-    await linkRecent(settings);
+    await linkRecent(settings, history);
     await dropUnfinishedAttempts();
     // Copy Steam's footage soon after each recording: Steam deletes old footage.
     if (settings.steamVideo && (await clipSteamVideos(settings.steamFolder))) savedListeners.forEach((l) => l());
@@ -112,11 +112,17 @@ async function dropUnfinishedAttempts() {
   if (dropped) savedListeners.forEach((l) => l());
 }
 
+/** The capture keeps its last 10 minutes: what it has from `since` on (for the start of a run seen late). */
+const history: History = async (since) => {
+  const { frames, clicks } = await invoke<AimBatch>('aim_take', { since });
+  return { frames, clicks };
+};
+
 async function flush(now: number) {
   if (!settings || !ctx.game) return;
   const { done, rest } = splitRecordings(pending.frames, pending.clicks, now);
   pending = rest;
-  for (const seg of done) await saveSegment(seg, ctx, settings);
+  for (const seg of done) await saveSegment(seg, ctx, settings, history);
   if (done.length) {
     await pruneRecordings(settings);
     savedListeners.forEach((l) => l());

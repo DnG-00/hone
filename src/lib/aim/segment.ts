@@ -123,6 +123,33 @@ export function linkRun(seg: { start: number; end: number }, runs: readonly Run[
   return best;
 }
 
+/**
+ * Every run a recording covers at least half of, in time order. Usually one,
+ * but runs played back to back can end up in one recording when something on
+ * the results screen in between was taken for a target.
+ */
+export function runsIn(seg: { start: number; end: number }, runs: readonly Run[]): Run[] {
+  return runs
+    .map((r) => ({ r, w: runWindow(r) }))
+    .filter((x): x is { r: Run; w: { start: number; end: number } } => !!x.w && Math.min(x.w.end, seg.end) - Math.max(x.w.start, seg.start) >= (x.w.end - x.w.start) / 2)
+    .sort((a, b) => a.w.start - b.w.start)
+    .map((x) => x.r);
+}
+
+/**
+ * Put frames and clicks from before a recording (from the capture's history)
+ * in front of it. A recording starts at the first frame with a target, so a
+ * run where the target wasn't found at first would otherwise lose its start.
+ */
+export function withEarlier(seg: Segment, earlier: { frames: readonly AimFrame[]; clicks: readonly AimClick[] }): Segment {
+  const first = seg.frames[0]?.t ?? seg.start;
+  const frames = earlier.frames.filter((f) => f.t < first);
+  if (!frames.length) return seg;
+  // The recording already has clicks from 200 ms before its first frame.
+  const clicks = earlier.clicks.filter((c) => c.t < first - 200);
+  return { frames: [...frames, ...seg.frames], clicks: [...clicks, ...seg.clicks], start: frames[0].t, end: seg.end };
+}
+
 /** Trim a recording to a run's window (with a little slack). */
 export function trimTo(seg: Segment, w: { start: number; end: number }): Segment {
   const a = w.start - 300;

@@ -4,9 +4,9 @@ import { db, getMeta, setMeta } from '../db';
 import type { Run } from '../types';
 import { analyse, type AimSummary } from './analysis';
 import { aimUnits, horizontalFov } from './geometry';
-import { linkRun, runWindow, trimTo, type Segment } from './segment';
+import { runsIn, runWindow, trimTo, withEarlier, type Segment } from './segment';
 import { isKovaaks, type AimGame, type AimSettings } from './settings';
-import { decodeTrace, encodeTrace, traceBytes, type AimTrace } from './types';
+import { decodeTrace, encodeTrace, traceBytes, type AimClick, type AimFrame, type AimTrace } from './types';
 import { toPrune, unfinishedToDrop, type CleanupRules } from './retention';
 import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
 import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
@@ -104,37 +104,55 @@ export async function lastRecordingEnd(): Promise<number | null> {
   return last ? last.endedAt.getTime() : null;
 }
 
-export async function saveSegment(seg: Segment, ctx: Context, settings: AimSettings): Promise<AimRecording> {
-  const game = settings.games.find((g) => g.exe.toLowerCase() === ctx.game.toLowerCase());
-  let run: Run | null = null;
-  if (isKovaaks(ctx.game)) {
-    run = linkRun(seg, await runsNear(seg.start, seg.end));
-    if (run) seg = trimTo(seg, runWindow(run)!);
+/** Frames and clicks the capture still has from `since` (epoch ms) on. */
+export type History = (since: number) => Promise<{ frames: AimFrame[]; clicks: AimClick[] }>;
+
+/** A recording cut to one run: from the run's start (reaching back through `history`) to its end. */
+async function fitRun(seg: Segment, run: Run, history?: History): Promise<Segment> {
+  const w = runWindow(run)!;
+  if (history && w.start < seg.start - 300) {
+    const earlier = await history(w.start - 300).catch(() => null);
+    if (earlier) seg = withEarlier(seg, earlier);
   }
-  const rec = build(seg, ctx, run, game, null);
-  if (isKovaaks(ctx.game) && !run) rec.pendingRun = true;
-  await db.aimRecordings.put(rec);
-  return rec;
+  return trimTo(seg, w);
+}
+
+/** Save a finished recording: one per KovaaK's run it covers, or as it is when it covers none. */
+export async function saveSegment(seg: Segment, ctx: Context, settings: AimSettings, history?: History): Promise<AimRecording[]> {
+  const game = settings.games.find((g) => g.exe.toLowerCase() === ctx.game.toLowerCase());
+  const runs = isKovaaks(ctx.game) ? runsIn(seg, await runsNear(seg.start, seg.end)) : [];
+  if (!runs.length) {
+    const rec = build(seg, ctx, null, game, null);
+    if (isKovaaks(ctx.game)) rec.pendingRun = true;
+    await db.aimRecordings.put(rec);
+    return [rec];
+  }
+  const recs: AimRecording[] = [];
+  for (const run of runs) recs.push(build(await fitRun(seg, run, history), ctx, run, game, null));
+  await db.aimRecordings.bulkPut(recs);
+  return recs;
 }
 
 /**
  * Link recent KovaaK's recordings that were saved before their run's CSV was
  * imported. Re-analyses them with the run's FOV and sensitivity.
  */
-export async function linkRecent(settings: AimSettings, sinceMs = 30 * 60_000): Promise<number> {
+export async function linkRecent(settings: AimSettings, history?: History, sinceMs = 30 * 60_000): Promise<number> {
   const recent = await db.aimRecordings.where('startedAt').above(new Date(Date.now() - sinceMs)).toArray();
   let linked = 0;
   for (const r of recent) {
     if (r.runId || !r.trace || !isKovaaks(r.game)) continue;
-    const run = linkRun({ start: r.startedAt.getTime(), end: r.endedAt.getTime() }, await runsNear(r.startedAt.getTime(), r.endedAt.getTime()));
-    if (!run) continue;
+    const runs = runsIn({ start: r.startedAt.getTime(), end: r.endedAt.getTime() }, await runsNear(r.startedAt.getTime(), r.endedAt.getTime()));
+    if (!runs.length) continue;
     const { frames, clicks } = decodeTrace(r.trace);
-    const seg = trimTo({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, runWindow(run)!);
+    const whole = { frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t };
     const game = settings.games.find((g) => g.exe.toLowerCase() === r.game.toLowerCase());
-    const next = build(seg, r, run, game, r.label, r.video ?? null);
+    // The video stays with the first: deleting a recording deletes its video file.
+    const next: AimRecording[] = [];
+    for (const [i, run] of runs.entries()) next.push(build(await fitRun(whole, run, history), r, run, game, r.label, i === 0 ? (r.video ?? null) : null));
     await db.transaction('rw', db.aimRecordings, async () => {
       await db.aimRecordings.delete(r.id);
-      await db.aimRecordings.put(next);
+      await db.aimRecordings.bulkPut(next);
     });
     linked++;
   }

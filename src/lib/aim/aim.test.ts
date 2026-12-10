@@ -4,7 +4,7 @@ import { analyse, analyseShots, analyseTracking, findings, shakeStretches, trail
 import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type AimUnits } from './geometry';
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
 import { orphanVideos, type VideoFile } from './videoMatch';
-import { BUFFER_MS, linkRun, resumeFrom, runWindow, splitRecordings } from './segment';
+import { BUFFER_MS, linkRun, resumeFrom, runsIn, runWindow, splitRecordings, withEarlier } from './segment';
 import { aimTrend, groupByScenario, weekCompare } from './format';
 import { toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
 import { migrateAimSettings } from './settings';
@@ -733,6 +733,29 @@ describe("unfinished KovaaK's attempts", () => {
     run('domiSwitch Easy', '13:44:46', '13:45:46'),
   ];
   const seg = (start: string, end: string) => ({ start: at(start), end: at(end) });
+
+  it('splits a recording that runs across two back-to-back runs', () => {
+    // 10 Dec: two Pasu runs 10 s apart, recorded as one; only the second was kept.
+    const day = (hms: string) => new Date(`2026-12-10T${hms}`).getTime();
+    const pasu = (start: string, end: string) =>
+      ({ id: end, scenario: 'Pasu', playedAt: new Date(day(end)), challengeStart: `${start}.000` }) as unknown as Run;
+    const first = pasu('13:07:32', '13:08:32');
+    const second = pasu('13:08:42', '13:09:42');
+    expect(runsIn({ start: day('13:07:33'), end: day('13:09:42') }, [second, first])).toEqual([first, second]);
+    expect(runsIn({ start: day('13:08:41'), end: day('13:09:42') }, [first, second])).toEqual([second]);
+    expect(runsIn({ start: day('13:08:33'), end: day('13:08:40') }, [first, second])).toEqual([]);
+  });
+
+  it('reaches back to frames before the first target', () => {
+    const f = (t: number, targets = 0) => ({ t, dx: 1, dy: 0, targets: Array.from({ length: targets }, (_, id) => ({ id, x: 0, y: 0, w: 10, h: 10 })) });
+    const seg = { frames: [f(5000, 1), f(5100, 1)], clicks: [{ t: 4900, down: true }], start: 5000, end: 5100 };
+    const earlier = { frames: [f(4000), f(4500), f(5000, 1), f(5100, 1)], clicks: [{ t: 4200, down: true }, { t: 4900, down: true }] };
+    const out = withEarlier(seg, earlier);
+    expect(out.frames.map((x) => x.t)).toEqual([4000, 4500, 5000, 5100]);
+    expect(out.clicks.map((c) => c.t)).toEqual([4200, 4900]);
+    expect(out.start).toBe(4000);
+    expect(withEarlier(seg, { frames: [], clicks: [] })).toBe(seg);
+  });
 
   it('finds no run for restarted or quit attempts, and the run for finished ones', () => {
     const attempts = [seg('13:08:32', '13:08:47'), seg('13:12:20', '13:12:38'), seg('13:30:05', '13:30:17'), seg('13:57:50', '13:57:58')];

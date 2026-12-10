@@ -307,6 +307,8 @@ pub fn run(aim: Aim, generation: u32) {
     let mut dup: Option<Dup> = None;
     let mut crop: Option<Crop> = None;
     let mut det = Detector::new();
+    // The game `det` learned its colours on: alt-tabbing away and back keeps them.
+    let mut det_exe: Option<String> = None;
     let mut focus: Option<Focus> = None;
     let mut last_focus_check = Instant::now() - Duration::from_secs(1);
     let mut last_copy = Instant::now();
@@ -334,8 +336,9 @@ pub fn run(aim: Aim, generation: u32) {
                 if now.as_ref().map(|f| f.monitor) != dup.as_ref().map(|d| d.monitor) {
                     dup = None;
                 }
-                if now.as_ref().map(|f| &f.exe) != focus.as_ref().map(|f| &f.exe) {
+                if let Some(f) = now.as_ref().filter(|f| det_exe.as_ref() != Some(&f.exe)) {
                     det = Detector::new();
+                    det_exe = Some(f.exe.clone());
                     rate_limit = None;
                 }
                 if let Some(f) = &now {
