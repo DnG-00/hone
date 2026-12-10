@@ -2,8 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo } from 'react';
 import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { findings } from '../../lib/aim/analysis';
-import { aimTrend, fmtDuration, scenarioKey, sumMisses, type AimTrendPoint } from '../../lib/aim/format';
-import type { AimRecording } from '../../lib/aim/store';
+import { aimTrend, fmtDuration, sumMisses, type AimTrendPoint } from '../../lib/aim/format';
+import { recordingsNamed, type AimRecording } from '../../lib/aim/store';
 import { AdviceCard } from './AdviceCard';
 import { db } from '../../lib/db';
 import { fmtScore } from '../../lib/format';
@@ -41,7 +41,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 export function AimScenarioPage({ name }: { name: string }) {
   const recordings = useLiveQuery(
     // Runs still waiting for their stats file are left out: they're saved again, under a new id, once linked.
-    async () => (await db.aimRecordings.toArray()).filter((r) => scenarioKey(r) === name && !r.pendingRun),
+    async () => (await recordingsNamed(name)).filter((r) => !r.pendingRun),
     [name],
   );
   const runs = useLiveQuery(() => db.runs.where('scenario').equals(name).toArray(), [name]);

@@ -183,10 +183,15 @@ interface GroupPoint {
  * right: right of centre = past the target, left = short of it.
  */
 function ShotGrouping({ recordings }: { recordings: AimRecording[] }) {
+  const recent = useMemo(() => recordings.filter((x) => x.hasTrace && x.summary.kind !== 'tracking').slice(0, 20), [recordings]);
+  // The replay data is read only for these recordings (it lives in its own table).
+  const traces = useLiveQuery(() => db.aimTraces.bulkGet(recent.map((r) => r.id)), [recent.map((r) => r.id).join()]);
   const points = useMemo(() => {
     const out: GroupPoint[] = [];
-    for (const r of recordings.filter((x) => x.trace && x.summary.kind !== 'tracking').slice(0, 20)) {
-      const { frames, clicks } = decodeTrace(r.trace!);
+    for (const [i, r] of recent.entries()) {
+      const row = traces?.[i];
+      if (row?.id !== r.id) continue;
+      const { frames, clicks } = decodeTrace(row.trace);
       const u = aimUnits(frames, r);
       for (const s of analyseShots(frames, clicks, u)) {
         if (s.hit || !s.kind || s.kind === 'static') continue;
@@ -195,8 +200,9 @@ function ShotGrouping({ recordings }: { recordings: AimRecording[] }) {
       }
     }
     return out;
-  }, [recordings]);
+  }, [recent, traces]);
 
+  if (traces === undefined) return null;
   if (points.length < 5) {
     return (
       <Section title="Shot grouping">

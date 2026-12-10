@@ -3,7 +3,7 @@
 import { db } from '../db';
 import { evidenceTimes, type Moment } from './evidence';
 import { analyseRecording, type RecordingAnalysis } from './recordingAnalysis';
-import type { AimRecording } from './store';
+import { loadTrace, type AimRecording } from './store';
 
 // Analyses only for the last few recordings (they are large); moments for all.
 const momentCache = new Map<string, Moment[]>();
@@ -15,8 +15,9 @@ export const cachedAnalysis = (id: string) => analysed.get(id);
 
 export async function analyseRec(rec: AimRecording): Promise<RecordingAnalysis | null> {
   if (analysed.has(rec.id)) return analysed.get(rec.id)!;
-  const run = rec.trace && rec.runId ? await db.runs.get(rec.runId) : undefined;
-  const out = analyseRecording(rec, run);
+  const trace = rec.hasTrace ? await loadTrace(rec.id) : null;
+  const run = trace && rec.runId ? await db.runs.get(rec.runId) : undefined;
+  const out = analyseRecording(rec, trace, run);
   analysed.set(rec.id, out);
   while (analysed.size > KEEP_ANALYSED) analysed.delete(analysed.keys().next().value!);
   return out;

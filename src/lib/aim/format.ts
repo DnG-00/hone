@@ -43,7 +43,7 @@ export function sumMisses(list: { missKinds: Record<MissKind, number> }[]): Reco
 }
 
 /** What a recording is filed under: the KovaaK's scenario, else the user's label; null when neither. */
-export const scenarioKey = (r: Pick<AimRecording, 'scenario' | 'label'>) => r.scenario ?? r.label ?? null;
+export const recordingName = (r: Pick<AimRecording, 'scenario' | 'label'>) => r.scenario ?? r.label ?? null;
 
 export interface ScenarioGroup {
   /** Scenario or label; null for recordings with neither. */
@@ -57,7 +57,7 @@ export interface ScenarioGroup {
 export function groupByScenario(recs: readonly AimRecording[]): ScenarioGroup[] {
   const map = new Map<string | null, AimRecording[]>();
   for (const r of recs) {
-    const k = scenarioKey(r);
+    const k = recordingName(r);
     const list = map.get(k);
     if (list) list.push(r);
     else map.set(k, [r]);

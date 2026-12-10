@@ -71,7 +71,7 @@ export function RecordingTable({
                       </a>
                     )}
                     <KeptMarks rec={r} />
-                    {!r.trace && <Badge>no replay</Badge>}
+                    {!r.hasTrace && <Badge>no replay</Badge>}
                   </span>
                 </td>
                 <td className="px-5 py-2.5 text-ink-2">{gameName(settings, r.game)}</td>

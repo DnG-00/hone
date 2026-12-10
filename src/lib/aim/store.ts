@@ -29,8 +29,8 @@ export interface AimRecording {
   hfov: number | null;
   cm360: number | null;
   dpi: number | null;
-  /** Replay data; null once past retention. */
-  trace: AimTrace | null;
+  /** Its replay data (in the aimTraces table) is kept; false once past retention. */
+  hasTrace: boolean;
   bytes: number;
   summary: AimSummary;
   /** Saved video of the recording (desktop app, if video is on); removed with the replay. */
@@ -50,6 +50,17 @@ export interface AimRecording {
    * linked; one that never links was a restarted or quit attempt.
    */
   pendingRun?: boolean;
+}
+
+/** A recording's replay data, stored apart from the recording (see db.ts). */
+export interface AimTraceRow {
+  id: string;
+  trace: AimTrace;
+}
+
+/** A recording's replay data; null once it was removed. */
+export async function loadTrace(id: string): Promise<AimTrace | null> {
+  return (await db.aimTraces.get(id))?.trace ?? null;
 }
 
 interface Context {
@@ -76,13 +87,14 @@ function build(
   game: AimGame | undefined,
   label: string | null,
   video: VideoRef | null = null,
-): AimRecording {
+): { rec: AimRecording; trace: AimTraceRow } {
   const s = settingsFor(run, game, ctx.screenW, ctx.screenH);
   const units = aimUnits(seg.frames, { screenW: ctx.screenW, screenH: ctx.screenH, ...s });
   const { summary } = analyse(seg.frames, seg.clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses, kills: run.killLog } : undefined);
   const trace = encodeTrace(seg.frames, seg.clicks);
-  return {
-    id: `${ctx.game}-${Math.round(seg.start)}`,
+  const id = `${ctx.game}-${Math.round(seg.start)}`;
+  const rec: AimRecording = {
+    id,
     game: ctx.game,
     label,
     startedAt: new Date(seg.start),
@@ -92,11 +104,22 @@ function build(
     screenW: ctx.screenW,
     screenH: ctx.screenH,
     ...s,
-    trace,
+    hasTrace: true,
     bytes: traceBytes(trace),
     summary,
     video,
   };
+  return { rec, trace: { id, trace } };
+}
+
+type Built = ReturnType<typeof build>;
+
+/** Store recordings with their replay data. */
+async function putBuilt(built: readonly Built[]) {
+  await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
+    await db.aimTraces.bulkPut(built.map((b) => b.trace));
+    await db.aimRecordings.bulkPut(built.map((b) => b.rec));
+  });
 }
 
 async function runsNear(start: number, end: number): Promise<Run[]> {
@@ -131,15 +154,15 @@ export async function saveSegment(seg: Segment, ctx: Context, settings: AimSetti
   const game = settings.games.find((g) => g.exe.toLowerCase() === ctx.game.toLowerCase());
   const runs = isKovaaks(ctx.game) ? runsIn(seg, await runsNear(seg.start, seg.end)) : [];
   if (!runs.length) {
-    const rec = build(seg, ctx, null, game, null);
-    if (isKovaaks(ctx.game)) rec.pendingRun = true;
-    await db.aimRecordings.put(rec);
-    return [rec];
+    const b = build(seg, ctx, null, game, null);
+    if (isKovaaks(ctx.game)) b.rec.pendingRun = true;
+    await putBuilt([b]);
+    return [b.rec];
   }
-  const recs: AimRecording[] = [];
-  for (const run of runs) recs.push(build(await fitRun(seg, run, history), ctx, run, game, null));
-  await db.aimRecordings.bulkPut(recs);
-  return recs;
+  const built: Built[] = [];
+  for (const run of runs) built.push(build(await fitRun(seg, run, history), ctx, run, game, null));
+  await putBuilt(built);
+  return built.map((b) => b.rec);
 }
 
 /**
@@ -150,18 +173,21 @@ export async function linkRecent(settings: AimSettings, history?: History, since
   const recent = await db.aimRecordings.where('startedAt').above(new Date(Date.now() - sinceMs)).toArray();
   let linked = 0;
   for (const r of recent) {
-    if (r.runId || !r.trace || !isKovaaks(r.game)) continue;
+    if (r.runId || !r.hasTrace || !isKovaaks(r.game)) continue;
     const runs = runsIn({ start: r.startedAt.getTime(), end: r.endedAt.getTime() }, await runsNear(r.startedAt.getTime(), r.endedAt.getTime()));
     if (!runs.length) continue;
-    const { frames, clicks } = decodeTrace(r.trace);
+    const trace = await loadTrace(r.id);
+    if (!trace) continue;
+    const { frames, clicks } = decodeTrace(trace);
     const whole = { frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t };
     const game = settings.games.find((g) => g.exe.toLowerCase() === r.game.toLowerCase());
     // The video stays with the first: deleting a recording deletes its video file.
-    const next: AimRecording[] = [];
+    const next: Built[] = [];
     for (const [i, run] of runs.entries()) next.push(build(await fitRun(whole, run, history), r, run, game, r.label, i === 0 ? (r.video ?? null) : null));
-    await db.transaction('rw', db.aimRecordings, async () => {
+    await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
       await db.aimRecordings.delete(r.id);
-      await db.aimRecordings.bulkPut(next);
+      await db.aimTraces.delete(r.id);
+      await putBuilt(next);
     });
     linked++;
   }
@@ -170,11 +196,14 @@ export async function linkRecent(settings: AimSettings, history?: History, since
 
 /** Re-run the analysis (e.g. after changing a game's FOV or sensitivity). */
 export async function reanalyse(rec: AimRecording, settings: AimSettings): Promise<AimRecording | null> {
-  if (!rec.trace) return null;
+  const trace = rec.hasTrace ? await loadTrace(rec.id) : null;
+  if (!trace) return null;
   const run = rec.runId ? ((await db.runs.get(rec.runId)) ?? null) : null;
   const game = settings.games.find((g) => g.exe.toLowerCase() === rec.game.toLowerCase());
-  const { frames, clicks } = decodeTrace(rec.trace);
-  const next: AimRecording = { ...build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null), id: rec.id, keep: rec.keep, pb: rec.pb, autoKeep: rec.autoKeep, pendingRun: rec.pendingRun };
+  const { frames, clicks } = decodeTrace(trace);
+  const built = build({ frames, clicks, start: frames[0].t, end: frames[frames.length - 1].t }, rec, run, game, rec.label, rec.video ?? null);
+  // Same id, flags and replay data: only the analysis changes.
+  const next: AimRecording = { ...built.rec, id: rec.id, keep: rec.keep, pb: rec.pb, autoKeep: rec.autoKeep, pendingRun: rec.pendingRun };
   await db.aimRecordings.put(next);
   return next;
 }
@@ -189,7 +218,7 @@ const ANALYSIS_VERSION = 4;
 /** Re-analyse saved recordings (those with a replay) after an analysis change. */
 export async function reanalyseOutdated(settings: AimSettings): Promise<void> {
   if (((await getMeta<number>('aimAnalysisVersion')) ?? 1) >= ANALYSIS_VERSION) return;
-  const ids = await db.aimRecordings.filter((r) => !!r.trace).primaryKeys();
+  const ids = await db.aimRecordings.filter((r) => r.hasTrace).primaryKeys();
   for (const id of ids) {
     const rec = await db.aimRecordings.get(id);
     if (rec) await reanalyse(rec, settings).catch((e) => console.warn('reanalyse', id, e));
@@ -210,7 +239,10 @@ export async function pruneRecordings(rules: CleanupRules, now = Date.now()): Pr
   for (const r of recs) {
     if (!r) continue;
     if (r.video) await deleteVideo(r.video.name).catch(() => {});
-    await db.aimRecordings.update(r.id, { trace: null, bytes: 0, video: null });
+    await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
+      await db.aimTraces.delete(r.id);
+      await db.aimRecordings.update(r.id, { hasTrace: false, bytes: 0, video: null });
+    });
   }
   return ids.size;
 }
@@ -259,6 +291,12 @@ export async function syncPbRecordings(scope: AimSettings['autoKeepPbs']): Promi
   });
 }
 
+/** Recordings filed under `name` (their scenario, else their label; see recordingName), from the indexes. */
+export async function recordingsNamed(name: string): Promise<AimRecording[]> {
+  const recs = await db.aimRecordings.where('scenario').equals(name).or('label').equals(name).toArray();
+  return recs.filter((r) => (r.scenario ?? r.label) === name);
+}
+
 export async function setKeep(id: string, keep: boolean): Promise<void> {
   await db.aimRecordings.update(id, { keep });
 }
@@ -283,12 +321,18 @@ export async function storageBytes(): Promise<number> {
 }
 
 export async function deleteAllAimData(): Promise<void> {
-  await db.aimRecordings.clear();
+  await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
+    await db.aimRecordings.clear();
+    await db.aimTraces.clear();
+  });
   await deleteAllVideos();
 }
 
 export async function deleteRecording(rec: AimRecording): Promise<void> {
-  await db.aimRecordings.delete(rec.id);
+  await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
+    await db.aimRecordings.delete(rec.id);
+    await db.aimTraces.delete(rec.id);
+  });
   if (rec.video) await deleteVideo(rec.video.name).catch(() => {});
 }
 
@@ -314,7 +358,7 @@ export async function clipSteamVideos(folder: string, now = Date.now(), sinceMs 
   const recent = await db.aimRecordings.where('startedAt').above(new Date(now - sinceMs)).toArray();
   let attached = 0;
   for (const r of recent) {
-    if (r.video || !r.trace || noFootage.has(r.id)) continue;
+    if (r.video || !r.hasTrace || noFootage.has(r.id)) continue;
     const clip = await steamClip(folder, r.startedAt.getTime(), r.endedAt.getTime());
     if (clip.status === 'ready' && clip.video) {
       await db.aimRecordings.update(r.id, { video: toRef(clip.video) });

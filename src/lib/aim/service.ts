@@ -31,7 +31,6 @@ const DRAIN_MS = 3000;
 let status: AimStatus = { state: 'off', game: null, message: null, fps: 0, processMs: 0, color: null };
 let settings: AimSettings | null = null;
 const listeners = new Set<() => void>();
-const savedListeners = new Set<() => void>();
 
 function setStatus(s: AimStatus) {
   status = s;
@@ -46,12 +45,6 @@ export function useAimStatus(): AimStatus {
     },
     () => status,
   );
-}
-
-/** Called after each saved recording. */
-export function onRecordingSaved(cb: () => void): () => void {
-  savedListeners.add(cb);
-  return () => savedListeners.delete(cb);
 }
 
 // ---- draining -------------------------------------------------------------
@@ -83,7 +76,7 @@ async function drain() {
     await dropUnfinishedAttempts();
     await autoKeepPbs();
     // Copy Steam's footage soon after each recording: Steam deletes old footage.
-    if (settings.steamVideo && (await clipSteamVideos(settings.steamFolder))) savedListeners.forEach((l) => l());
+    if (settings.steamVideo) await clipSteamVideos(settings.steamFolder);
     await cleanupVideos(await listVideos());
   } catch (e) {
     console.warn('aim drain failed', e);
@@ -108,7 +101,7 @@ async function autoKeepPbs() {
   if (!autoKeepDue && now - lastAutoKeep < AUTO_KEEP_MS) return;
   autoKeepDue = false;
   lastAutoKeep = now;
-  if (await syncPbRecordings(settings?.autoKeepPbs ?? 'benchmarks')) savedListeners.forEach((l) => l());
+  await syncPbRecordings(settings?.autoKeepPbs ?? 'benchmarks');
 }
 
 /**
@@ -122,9 +115,8 @@ async function dropUnfinishedAttempts() {
   const now = Date.now();
   if (now - lastDropCheck < DROP_CHECK_MS) return;
   lastDropCheck = now;
-  const dropped = await dropUnfinished(checkedAll ? DAY_MS : Infinity, now);
+  await dropUnfinished(checkedAll ? DAY_MS : Infinity, now);
   checkedAll = true;
-  if (dropped) savedListeners.forEach((l) => l());
 }
 
 /** The capture keeps its last 10 minutes: what it has from `since` on (for the start of a run seen late). */
@@ -141,7 +133,6 @@ async function flush(now: number) {
   if (done.length) {
     autoKeepDue = true;
     await pruneRecordings(settings);
-    savedListeners.forEach((l) => l());
   }
 }
 

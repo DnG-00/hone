@@ -1,19 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { BarChart3, ChevronLeft } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { fmtDuration, scenarioKey } from '../../lib/aim/format';
+import { fmtDuration } from '../../lib/aim/format';
+import { recordingsNamed } from '../../lib/aim/store';
 import { loadAimSettings, type AimSettings } from '../../lib/aim/settings';
-import { db } from '../../lib/db';
 import { href } from '../../lib/router';
 import { Button, Card, Empty, PageHeader } from '../ui';
 import { RecordingTable } from './RecordingTable';
 
 /** Every recording of one scenario (or label), newest first: just the list. The analysis is on the scenario's Analysis page. */
 export function ScenarioRecordingsPage({ name }: { name: string }) {
-  const recordings = useLiveQuery(
-    async () => (await db.aimRecordings.toArray()).filter((r) => scenarioKey(r) === name),
-    [name],
-  );
+  const recordings = useLiveQuery(() => recordingsNamed(name), [name]);
   const [settings, setSettings] = useState<AimSettings>();
   useEffect(() => void loadAimSettings().then(setSettings), []);
   const sorted = useMemo(

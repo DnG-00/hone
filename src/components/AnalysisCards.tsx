@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts';
 import { rankHistory } from '../lib/analysis';
 import type { Benchmark } from '../lib/benchmark';
-import { fmtDate } from '../lib/format';
+import { fmtDate, fmtDay } from '../lib/format';
 import { rankText } from '../lib/rating';
 import type { Run } from '../lib/types';
 import { CardBody, Section } from './ui';
@@ -48,7 +48,7 @@ export function RankHistory({ b, runs }: { b: Benchmark; runs: Run[] }) {
                   type="number"
                   scale="time"
                   domain={['dataMin', 'dataMax']}
-                  tickFormatter={(t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                  tickFormatter={fmtDay}
                   tick={{ fill: 'var(--ink-3)', fontSize: 12 }}
                   stroke="var(--border)"
                 />

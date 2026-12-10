@@ -15,7 +15,7 @@ interface Prunable {
   id: string;
   startedAt: Date;
   bytes: number;
-  trace: unknown;
+  hasTrace: boolean;
   video?: { bytes: number } | null;
   keep?: boolean;
   autoKeep?: 1;
@@ -40,7 +40,7 @@ export function toPrune(recs: readonly Prunable[], rules: CleanupRules, now: num
   const maxBytes = rules.maxStorageGB > 0 ? rules.maxStorageGB * GB : Infinity;
   const maxCount = rules.maxRecordings > 0 ? rules.maxRecordings : Infinity;
   const candidates = recs
-    .filter((r) => !isKept(r) && (r.trace || r.video))
+    .filter((r) => !isKept(r) && (r.hasTrace || r.video))
     .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
   const out: string[] = [];
   let count = 0;

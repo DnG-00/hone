@@ -687,12 +687,12 @@ describe('cleanup rules', () => {
     id,
     startedAt: new Date(now - days * DAY),
     bytes: 1000,
-    trace: {},
+    hasTrace: true,
     video: gb ? { bytes: gb * GB } : null,
     ...extra,
   });
   const none = { retentionDays: 0, maxStorageGB: 0, maxRecordings: 0 };
-  const recs = [rec('a', 1, 1), rec('b', 5, 2), rec('c', 10, 3), rec('d', 40, 1), rec('e', 60, 0, { trace: null })];
+  const recs = [rec('a', 1, 1), rec('b', 5, 2), rec('c', 10, 3), rec('d', 40, 1), rec('e', 60, 0, { hasTrace: false })];
 
   it('keeps everything with no limits, and skips recordings already cleaned', () => {
     expect(toPrune(recs, none, now)).toEqual([]);

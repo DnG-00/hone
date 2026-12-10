@@ -4,7 +4,7 @@ import type { Run } from '../types';
 import { analyse, type AimAnalysis } from './analysis';
 import { aimUnits, type AimUnits } from './geometry';
 import type { AimRecording } from './store';
-import { decodeTrace, type AimFrame } from './types';
+import { decodeTrace, type AimFrame, type AimTrace } from './types';
 
 export interface RecordingAnalysis {
   frames: AimFrame[];
@@ -19,9 +19,13 @@ export interface RecordingAnalysis {
  * was removed (or it is too short). With its KovaaK's run, hits are calibrated
  * against the run's own count.
  */
-export function analyseRecording(rec: AimRecording, run?: Pick<Run, 'hits' | 'misses' | 'killLog'> | null): RecordingAnalysis | null {
-  if (!rec.trace) return null;
-  const { frames, clicks } = decodeTrace(rec.trace);
+export function analyseRecording(
+  rec: AimRecording,
+  trace: AimTrace | null,
+  run?: Pick<Run, 'hits' | 'misses' | 'killLog'> | null,
+): RecordingAnalysis | null {
+  if (!trace) return null;
+  const { frames, clicks } = decodeTrace(trace);
   if (frames.length < 2) return null;
   const units = aimUnits(frames, rec);
   const analysis = analyse(frames, clicks, units, run ? { hits: run.hits, shots: run.hits + run.misses, kills: run.killLog } : undefined);

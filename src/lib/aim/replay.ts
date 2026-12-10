@@ -2,7 +2,6 @@
 // integrated into view angles, and targets are placed in the same angle space,
 // so a replay can show the crosshair moving over still targets ("world") or
 // targets moving around a fixed crosshair ("crosshair").
-import type { Shot } from './analysis';
 import { pxToDeg, type AimUnits } from './geometry';
 import { outline } from './shape';
 import type { AimFrame } from './types';
@@ -99,14 +98,6 @@ export function indexAt(r: Replay, ms: number): number {
 /** Frame index range [from, to] of the trail ending at `ms`, `windowMs` long. */
 export function trailRange(r: Replay, ms: number, windowMs: number): [number, number] {
   return [indexAt(r, ms - windowMs), indexAt(r, ms)];
-}
-
-/** Shots placed in world angles: crosshair position at the click. */
-export function shotPositions(r: Replay, shots: readonly Shot[], start: number) {
-  return shots.map((s) => {
-    const i = indexAt(r, s.t - start);
-    return { shot: s, i, x: r.yaw[i], y: r.pitch[i] };
-  });
 }
 
 /**

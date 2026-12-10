@@ -1,4 +1,3 @@
-import { open, save } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
 import { Check, Download, Monitor, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -28,11 +27,11 @@ export function AppearanceSettings() {
 
   const importFile = async () => {
     setError(null);
-    const path = await open({ title: 'Import a theme', filters: [{ name: 'Theme', extensions: ['json', 'css'] }] });
-    if (typeof path !== 'string') return;
     try {
-      const text = await invoke<string>('read_text_file', { path });
-      const theme = parseTheme(text, path.split(/[\\/]/).pop() ?? 'theme');
+      // The dialog opens in the app (Rust), which reads the file: the page never handles file paths.
+      const picked = await invoke<{ name: string; text: string } | null>('pick_theme_file');
+      if (!picked) return;
+      const theme = parseTheme(picked.text, picked.name);
       const next = [...user, theme];
       setUser(next);
       await saveUserThemes(next);
@@ -44,8 +43,7 @@ export function AppearanceSettings() {
 
   const exportCurrent = async () => {
     const t = resolveTheme(choice, user, systemMode());
-    const path = await save({ title: 'Export theme', defaultPath: `${t.name}.json`, filters: [{ name: 'Theme', extensions: ['json'] }] });
-    if (path) await invoke('write_text_file', { path, contents: exportTheme(t) });
+    await invoke('save_theme_file', { name: `${t.name}.json`, contents: exportTheme(t) });
   };
 
   const remove = async (t: Theme) => {

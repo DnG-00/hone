@@ -9,6 +9,7 @@ import type { AimType } from '../../lib/analysis';
 import { scenarioKey } from '../../lib/benchmark';
 import { videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
+import { fmtDay } from '../../lib/format';
 import { href } from '../../lib/router';
 import { CardBody, Section } from '../ui';
 import { EvidenceClips } from './EvidenceClips';
@@ -20,7 +21,6 @@ const ICONS: Record<Advice['kind'], typeof Target> = {
   speed: Gauge,
 };
 
-const fmtDate = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
 /**
  * Short tips from the last two weeks of runs and recordings across every
@@ -110,7 +110,7 @@ function Tip({
   const playable = useMemo(() => {
     if (!t.group || !t.examples?.length) return [];
     const byId = new Map(recordings.map((r) => [r.id, r]));
-    return t.examples.map((e) => byId.get(e.id)).filter((r): r is AimRecording => !!r?.trace);
+    return t.examples.map((e) => byId.get(e.id)).filter((r): r is AimRecording => !!r?.hasTrace);
   }, [t, recordings]);
   const detailId = `advice-${t.id}`;
 
@@ -148,7 +148,7 @@ function Tip({
                 {t.examples.map((e) => (
                   <li key={e.id}>
                     <a href={href({ page: 'aimRecording', id: e.id })} className="hover:text-accent hover:underline">
-                      {e.scenario} · {fmtDate(e.date)} · <span className="num">{e.value}</span>
+                      {e.scenario} · {fmtDay(e.date)} · <span className="num">{e.value}</span>
                     </a>
                   </li>
                 ))}

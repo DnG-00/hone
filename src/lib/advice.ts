@@ -4,6 +4,7 @@
 import { checks, MISS_KINDS, type AimSummary, type Check, type MissKind } from './aim/analysis';
 import { aimType, type AimType } from './analysis';
 import { scenarioKey, type Benchmark, type BenchmarkScenario } from './benchmark';
+import { fmtDay } from './format';
 import { scenarioTrend } from './insights';
 import { sortByTime } from './stats';
 import type { Run } from './types';
@@ -76,7 +77,6 @@ function median(xs: readonly number[]): number {
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const fmtScore = (x: number) => (Math.abs(x) >= 100 ? Math.round(x).toLocaleString('en-US') : (Math.round(x * 10) / 10).toString());
-const fmtDate = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /** A benchmark scenario and the tab it was found on (the first tab that lists it). */
 interface Listed {
@@ -399,7 +399,7 @@ function plateaus(list: ScenarioRuns[], since: number, benchmarks: readonly Benc
       kind: 'plateau',
       title: `Stuck on ${name}`,
       text: harder ? `Play ${harder} (harder) for a while, then come back.` : 'Play a harder variant for a while, then come back.',
-      evidence: `No PB in ${stuck} runs · best ${fmtScore(best.score)} on ${fmtDate(best.playedAt)} · last ${RECENT_BLOCK} runs median ${fmtScore(last)}`,
+      evidence: `No PB in ${stuck} runs · best ${fmtScore(best.score)} on ${fmtDay(best.playedAt)} · last ${RECENT_BLOCK} runs median ${fmtScore(last)}`,
       scenario: name,
       why: 'A harder version forces faster, more precise movement, so the easier one feels slower when you come back.',
       recent: recent.slice(-RECENT_BLOCK).map((r) => r.score),

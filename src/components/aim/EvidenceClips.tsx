@@ -8,6 +8,7 @@ import { gatherClips, type Clip, type Moment } from '../../lib/aim/evidence';
 import { analyseRec, cachedAnalysis, momentsFor } from '../../lib/aim/evidenceCache';
 import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import type { AimRecording } from '../../lib/aim/store';
+import { fmtDay } from '../../lib/format';
 import { href } from '../../lib/router';
 import { Button, Dialog } from '../ui';
 import { ExportVideoButton } from './ExportVideoButton';
@@ -37,7 +38,7 @@ export function EvidenceClips({
 }) {
   const recs = useMemo(() => {
     const byId = new Map(recordings.map((r) => [r.id, r]));
-    return examples.map((e) => ({ ex: e, rec: byId.get(e.id) })).filter((x): x is { ex: AdviceExample; rec: AimRecording } => !!x.rec?.trace);
+    return examples.map((e) => ({ ex: e, rec: byId.get(e.id) })).filter((x): x is { ex: AdviceExample; rec: AimRecording } => !!x.rec?.hasTrace);
   }, [examples, recordings]);
   const [found, setFound] = useState<Map<string, Moment[]>>(new Map());
   const [index, setIndex] = useState(0);
@@ -128,7 +129,7 @@ export function EvidenceClips({
             {clip.moment.label}
           </span>
           <span className="text-sm text-ink-3">
-            {clip.rec.ex.scenario} · {fmtDate(clip.rec.ex.date)} · {clip.rec.ex.value} in this recording
+            {clip.rec.ex.scenario} · {fmtDay(clip.rec.ex.date)} · {clip.rec.ex.value} in this recording
           </span>
         </div>
       ) : null}
@@ -142,7 +143,7 @@ export function EvidenceClips({
       {/* Every clip as a dot in its kind's colour; the current one ringed. */}
       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
         {clips.map((c, k) => {
-          const label = `Clip ${k + 1}: ${c.moment.label} · ${c.rec.ex.scenario} · ${fmtDate(c.rec.ex.date)}`;
+          const label = `Clip ${k + 1}: ${c.moment.label} · ${c.rec.ex.scenario} · ${fmtDay(c.rec.ex.date)}`;
           return (
             <button
               key={`${c.rec.rec.id}:${c.moment.t}`}
@@ -162,7 +163,6 @@ export function EvidenceClips({
   );
 }
 
-const fmtDate = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
 /** One moment in its recording's replay (video when saved), looping ±1.5 s: the same player as the recording page. */
 function ClipPlayer({ rec, moment, extra }: { rec: AimRecording; moment: Moment; extra?: ReactNode }) {

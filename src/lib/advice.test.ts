@@ -3,6 +3,7 @@ import { adviceFor, harderScenario, MAX_ADVICE, type AdviceRecording } from './a
 import { findings, type AimSummary, type MissKind, type TrackingStats } from './aim/analysis';
 import type { AimType } from './analysis';
 import type { Benchmark, BenchmarkScenario } from './benchmark';
+import { fmtDay } from './format';
 import type { Run } from './types';
 
 const NOW = new Date(2026, 0, 30, 12).getTime();
@@ -202,7 +203,7 @@ describe('advice: plateau', () => {
     expect(tip.kind).toBe('plateau');
     expect(tip.title).toBe('Stuck on Pasu Easy');
     expect(tip.text).toBe('Play Pasu Hard (harder) for a while, then come back.');
-    expect(tip.evidence).toMatch(/^No PB in 14 runs · best 1,000 on 3 Jan · last 10 runs median 9\d\d$/);
+    expect(tip.evidence).toMatch(new RegExp(`^No PB in 14 runs · best 1,000 on ${fmtDay(day(2))} · last 10 runs median 9\\d\\d$`));
   });
 
   it('stays quiet while scores still climb or when there are too few recent runs', () => {

@@ -5,7 +5,7 @@ import { findings, nearest, type AimSummary } from '../../lib/aim/analysis';
 import { pxToDeg } from '../../lib/aim/geometry';
 import { analyseRecording } from '../../lib/aim/recordingAnalysis';
 import { gameName, isKovaaks, loadAimSettings, type AimSettings } from '../../lib/aim/settings';
-import { deleteRecording, findSteamVideo, reanalyse, setKeep, type AimRecording } from '../../lib/aim/store';
+import { deleteRecording, findSteamVideo, loadTrace, reanalyse, setKeep, type AimRecording } from '../../lib/aim/store';
 import type { SteamClip } from '../../lib/aim/videos';
 import { isDesktop } from '../../lib/desktop';
 import { db } from '../../lib/db';
@@ -40,10 +40,10 @@ export function AimRecordingPage({ id }: { id: string }) {
   }, [linked]);
   const run = useLiveQuery(async () => (rec?.runId ? ((await db.runs.get(rec.runId)) ?? null) : null), [rec?.runId]);
   const steps = useLiveQuery(() => (rec ? neighbours(rec) : null), [rec?.id, rec?.scenario, rec?.startedAt.getTime()]);
-  const labels = useLiveQuery(async () => {
-    const all = await db.aimRecordings.toArray();
-    return [...new Set(all.map((r) => r.label).filter((l): l is string => !!l))].sort();
-  }, []);
+  // Read apart from the recording; the trace only changes when the replay data is removed.
+  const trace = useLiveQuery(async () => (rec?.hasTrace ? await loadTrace(rec.id) : null), [rec?.id, rec?.hasTrace]);
+  // Labels straight from the index (recordings without one aren't in it).
+  const labels = useLiveQuery(async () => ((await db.aimRecordings.orderBy('label').uniqueKeys()) as string[]).filter(Boolean).sort(), []);
   const [settings, setSettings] = useState<AimSettings>();
   const [time, setTime] = useState(0);
   const onTime = useCallback((t: number) => setTime(t), []);
@@ -53,7 +53,7 @@ export function AimRecordingPage({ id }: { id: string }) {
   }, []);
 
   const data = useMemo(() => {
-    const a = rec ? analyseRecording(rec, run) : null;
+    const a = rec ? analyseRecording(rec, trace ?? null, run) : null;
     if (!a) return null;
     const { frames, units, start } = a;
     // Angle to the nearest target over time, ~600 points.
@@ -65,14 +65,15 @@ export function AimRecordingPage({ id }: { id: string }) {
         return { s: (f.t - start) / 1000, err: tg ? pxToDeg(Math.hypot(tg.x, tg.y), units.focal) : null };
       });
     return { ...a, error };
-  }, [rec, run]);
+  }, [rec, trace, run]);
 
   const back = (
     <Button variant="secondary" asChild>
       <a href={href({ page: 'recordings' })}>Back to Recordings</a>
     </Button>
   );
-  if (rec === undefined || linked) return null;
+  // Wait for the replay data too, so the page doesn't flash "Replay removed".
+  if (rec === undefined || linked || (rec?.hasTrace && trace === undefined)) return null;
   if (!rec) {
     return (
       <Empty title="Recording not found" action={back}>
@@ -245,7 +246,7 @@ function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: Aim
           </Button>
         }
       >
-        {settings && rec.trace && (
+        {settings && rec.hasTrace && (
           <MenuItem icon={<RefreshCw />} onSelect={() => reanalyse(rec, settings)}>
             Re-analyse with current settings
           </MenuItem>
