@@ -1,7 +1,7 @@
 // Analysis page insights over runs and benchmarks: which rank-ups are closest,
 // how the rank developed over time, how settings compare per aim type, and
 // how aim-capture misses spread over a benchmark's categories. Pure functions.
-import { MISS_KINDS, type MissKind } from './aim/analysis';
+import { MISS_KINDS, TRACK_STATES, type MissKind, type TrackState } from './aim/analysis';
 import { rankStatus, scenarioKey, type Benchmark } from './benchmark';
 import { settingsKey } from './insights';
 import { rateBenchmark, type BenchmarkRating } from './rating';
@@ -256,23 +256,65 @@ export interface CategoryMisses {
   total: number;
   /** Miss kinds by count, most first (only kinds that occurred). */
   kinds: { kind: MissKind; count: number; share: number }[];
+  /** Where the crosshair was while tracking (null without tracking recordings). */
+  tracking: TrackingShares | null;
 }
 
-/** Aim-capture misses summed per benchmark category (recordings matched by scenario name). */
+/** Share of tracking time on, behind, ahead of and otherwise off the target, over several recordings. */
+export interface TrackingShares {
+  recordings: number;
+  states: Record<TrackState, number>;
+}
+
+interface TrackedSummary {
+  durationMs?: number;
+  tracking?: { onTarget: number; states?: Record<TrackState, number> } | null;
+}
+
+/**
+ * Tracking shares averaged over recordings, weighted by length. Counts only
+ * recordings with a target found (some time on it) and known states (they
+ * need the sensitivity); null when there are none.
+ */
+export function trackingShares(summaries: readonly TrackedSummary[]): TrackingShares | null {
+  const states = Object.fromEntries(TRACK_STATES.map((k) => [k, 0])) as Record<TrackState, number>;
+  let weight = 0;
+  let recordings = 0;
+  for (const s of summaries) {
+    const st = s.tracking?.states;
+    if (!st || !(s.tracking!.onTarget > 0)) continue;
+    const w = Math.max(1, s.durationMs ?? 1);
+    for (const k of TRACK_STATES) states[k] += (st[k] ?? 0) * w;
+    weight += w;
+    recordings++;
+  }
+  if (!recordings) return null;
+  for (const k of TRACK_STATES) states[k] /= weight;
+  return { recordings, states };
+}
+
+/**
+ * Aim-capture misses summed per benchmark category, across every benchmark
+ * (recordings matched by scenario name; a scenario listed in several tabs
+ * uses the first). Recordings of scenarios in no benchmark are left out.
+ */
 export function missesByCategory(
-  recordings: readonly { scenario?: string | null; summary: { missKinds: Record<MissKind, number> } }[],
-  b: Benchmark,
+  recordings: readonly { scenario?: string | null; summary: { missKinds: Record<MissKind, number> } & TrackedSummary }[],
+  benchmarks: readonly Benchmark[],
 ): CategoryMisses[] {
-  const catOf = new Map(b.scenarios.map((s) => [scenarioKey(s.name), s.category]));
-  const sums = new Map<string, { recordings: number; misses: Record<MissKind, number> }>();
+  const listed = benchmarks.flatMap((b) => b.scenarios);
+  const catOf = new Map<string, string>();
+  for (const s of listed) if (!catOf.has(scenarioKey(s.name))) catOf.set(scenarioKey(s.name), s.category);
+  const sums = new Map<string, { recordings: number; misses: Record<MissKind, number>; summaries: TrackedSummary[] }>();
   for (const r of recordings) {
     const cat = r.scenario ? catOf.get(scenarioKey(r.scenario)) : undefined;
     if (!cat) continue;
-    const s = sums.get(cat) ?? sums.set(cat, { recordings: 0, misses: Object.fromEntries(MISS_KINDS.map((k) => [k, 0])) as Record<MissKind, number> }).get(cat)!;
+    const s = sums.get(cat) ?? sums.set(cat, { recordings: 0, misses: Object.fromEntries(MISS_KINDS.map((k) => [k, 0])) as Record<MissKind, number>, summaries: [] }).get(cat)!;
     s.recordings++;
+    s.summaries.push(r.summary);
     for (const k of MISS_KINDS) s.misses[k] += r.summary.missKinds[k] ?? 0;
   }
-  const order = [...new Set(b.scenarios.map((s) => s.category))];
+  const order = [...new Set(listed.map((s) => s.category))];
   return [...sums]
     .map(([category, s]) => {
       const total = MISS_KINDS.reduce((n, k) => n + s.misses[k], 0);
@@ -283,6 +325,7 @@ export function missesByCategory(
         kinds: MISS_KINDS.filter((k) => s.misses[k] > 0)
           .map((k) => ({ kind: k, count: s.misses[k], share: s.misses[k] / total }))
           .sort((x, y) => y.count - x.count),
+        tracking: trackingShares(s.summaries),
       };
     })
     .sort((x, y) => order.indexOf(x.category) - order.indexOf(y.category));

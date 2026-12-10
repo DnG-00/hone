@@ -1,13 +1,9 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts';
-import { MISS_COLORS, MISS_LABELS } from '../lib/aim/analysis';
-import { missesByCategory, rankHistory } from '../lib/analysis';
+import { rankHistory } from '../lib/analysis';
 import type { Benchmark } from '../lib/benchmark';
-import { db } from '../lib/db';
 import { fmtDate } from '../lib/format';
 import { rankText } from '../lib/rating';
-import { href } from '../lib/router';
 import type { Run } from '../lib/types';
 import { CardBody, Section } from './ui';
 
@@ -113,66 +109,4 @@ function HistoryTooltip({ active, payload, label, ranks }: Pick<TooltipContentPr
   );
 }
 
-/** Aim-capture misses per benchmark category: what goes wrong in each kind of scenario. */
-export function MissesByCategory({ b }: { b: Benchmark }) {
-  const recordings = useLiveQuery(() => db.aimRecordings.toArray(), []);
-  const cats = useMemo(
-    () => (recordings ? missesByCategory(recordings.map((r) => ({ scenario: r.scenario ?? r.label, summary: r.summary })), b) : []),
-    [recordings, b],
-  );
-  if (!recordings) return null;
-
-  return (
-    <Section
-      title="Why you miss, by category"
-      description="From aim capture recordings of this benchmark's scenarios."
-    >
-      <CardBody className="pt-0">
-        {cats.length === 0 ? (
-          <p className="text-sm text-ink-3">
-            No recordings of this benchmark's scenarios yet.{' '}
-            {recordings.length === 0 && (
-              <a className="text-accent hover:underline" href={href({ page: 'settings', tab: 'capture' })}>
-                Turn on aim capture
-              </a>
-            )}
-          </p>
-        ) : (
-          <ul className="divide-y divide-line">
-            {cats.map((c) => (
-              <li key={c.category} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5">
-                <span className="w-40 shrink-0">
-                  <span className="block text-sm font-medium text-ink">{c.category}</span>
-                  <span className="num text-xs text-ink-3">
-                    {c.recordings} recording{c.recordings === 1 ? '' : 's'}
-                  </span>
-                </span>
-                {c.total === 0 ? (
-                  <span className="text-sm text-ink-3">No misses classified</span>
-                ) : (
-                  <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    {/* Share of each kind as one stacked bar, then the top kinds named. */}
-                    <span className="flex h-2 overflow-hidden rounded-full bg-surface-2">
-                      {c.kinds.map((k) => (
-                        <span key={k.kind} style={{ width: `${k.share * 100}%`, background: MISS_COLORS[k.kind] }} title={MISS_LABELS[k.kind]} />
-                      ))}
-                    </span>
-                    <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-2">
-                      {c.kinds.slice(0, 3).map((k) => (
-                        <span key={k.kind} className="num flex items-center gap-1.5">
-                          <span className="inline-block size-2 rounded-full" style={{ background: MISS_COLORS[k.kind] }} />
-                          {MISS_LABELS[k.kind]} {Math.round(k.share * 100)}%
-                        </span>
-                      ))}
-                    </span>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardBody>
-    </Section>
-  );
-}
 

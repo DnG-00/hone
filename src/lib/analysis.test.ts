@@ -179,12 +179,43 @@ describe('missesByCategory', () => {
         { scenario: 'Unknown', summary: misses({ overshoot: 9 }) },
         { scenario: null, summary: misses({ overshoot: 9 }) },
       ],
-      b,
+      [b],
     );
     expect(out.map((c) => c.category)).toEqual(['Clicking', 'Tracking']);
     expect(out[0]).toMatchObject({ recordings: 2, total: 10 });
     expect(out[0].kinds.map((k) => k.kind)).toEqual(['early', 'overshoot']);
     expect(out[0].kinds[0].share).toBeCloseTo(0.6);
     expect(out[1]).toMatchObject({ total: 3, kinds: [{ kind: 'off-axis', count: 3, share: 1 }] });
+  });
+
+  it('covers every benchmark; a scenario in two uses the first', () => {
+    const other = bench([sc('Speed', 'Fast', 'Pasu', [1]), sc('Reading', 'Wide', 'Wide Wall', [1])]);
+    const out = missesByCategory(
+      [
+        { scenario: 'Pasu', summary: misses({ overshoot: 1 }) },
+        { scenario: 'Wide Wall', summary: misses({ late: 1 }) },
+      ],
+      [b, other],
+    );
+    expect(out.map((c) => c.category)).toEqual(['Clicking', 'Reading']);
+  });
+
+  it('averages tracking time by recording length, skipping ones without a target or states', () => {
+    const states = (on: number, behind: number, ahead: number) => ({ on, behind, ahead, off: 1 - on - behind - ahead });
+    const out = missesByCategory(
+      [
+        { scenario: 'Smooth', summary: { ...misses({}), durationMs: 30_000, tracking: { onTarget: 0.4, states: states(0.4, 0.5, 0.1) } } },
+        { scenario: 'Smooth', summary: { ...misses({}), durationMs: 60_000, tracking: { onTarget: 0.7, states: states(0.7, 0.2, 0.1) } } },
+        { scenario: 'Smooth', summary: { ...misses({}), durationMs: 60_000, tracking: { onTarget: 0, states: states(0, 0, 0) } } },
+        { scenario: 'Smooth', summary: { ...misses({}), durationMs: 60_000, tracking: { onTarget: 0.5 } } },
+        { scenario: 'Pasu', summary: misses({ overshoot: 1 }) },
+      ],
+      [b],
+    );
+    const tracking = out.find((c) => c.category === 'Tracking')!.tracking!;
+    expect(tracking.recordings).toBe(2);
+    expect(tracking.states.on).toBeCloseTo(0.6); // (0.4·30 + 0.7·60) / 90
+    expect(tracking.states.behind).toBeCloseTo(0.3);
+    expect(out.find((c) => c.category === 'Clicking')!.tracking).toBeNull();
   });
 });

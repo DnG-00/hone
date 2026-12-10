@@ -18,7 +18,7 @@ import { bestScores, mostPlayedBenchmark, rankText, rateBenchmark, valueRank, ty
 import type { Run } from '../lib/types';
 import { SettingsCard } from './InsightCards';
 import { BenchmarkPicker } from './BenchmarkPicker';
-import { MissesByCategory, RankHistory } from './AnalysisCards';
+import { RankHistory } from './AnalysisCards';
 import { NOT_IN_BENCHMARK } from './BenchmarkPicker';
 import { OtherScenarioList, ScenarioList } from './ScenarioList';
 import { rankColor } from '../lib/rankColors';
@@ -152,7 +152,6 @@ function AnalysisView({
 
       <ScenarioList b={b} bests={bests} rating={rating} />
       <RankHistory b={b} runs={runs} />
-      <MissesByCategory b={b} />
 
     </section>
   );
