@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   fetchBenchmarks,
   keepLabels,
@@ -479,6 +479,26 @@ function CategoryFilter({
   );
 }
 
+/** Column widths (px) of the category tables: the scenario name keeps at least NAME_MIN_PX. */
+const NAME_MIN_PX = 240;
+const PB_PX = 96; // w-24
+const RANK_PX = 176; // w-44
+const THRESHOLD_PX = 80; // w-20
+
+/** Width of an element (0 until measured). */
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 function CategoryTable({
   category,
   rows,
@@ -496,26 +516,29 @@ function CategoryTable({
   const held = (sub: string | undefined) => !!holding?.names.has(sub || category);
   const tag = holding && (
     <span
-      className="ml-2 rounded bg-warn/15 px-1.5 py-0.5 align-middle text-[10px] font-semibold normal-case tracking-normal text-warn"
+      className="ml-2 inline-block whitespace-nowrap rounded bg-warn/15 px-1.5 py-0.5 align-middle text-[10px] font-semibold normal-case tracking-normal text-warn"
       title={`Below ${holding.next}: raise it to raise your rank`}
     >
       Below {holding.next}
     </span>
   );
   // Rank and progress share one column, and threshold cells are compact, so
-  // tabs with 8+ ranks fit the page width without scrolling. Fixed column
-  // widths (the scenario column takes the rest) line up every category's table;
-  // grid lines between every row and column.
+  // tabs with 8+ ranks fit a wide page without scrolling. The threshold columns
+  // only show when the table is wide enough for them and a readable scenario
+  // name (measured, not the window: the sidebar takes part of it); narrower, the
+  // rank column's "+N to <rank>" stands in for them. Fixed column widths (the
+  // scenario column takes the rest) line up every category's table; grid lines
+  // between every row and column.
+  const [box, width] = useWidth();
+  const thresholds = width >= NAME_MIN_PX + PB_PX + RANK_PX + ranks.length * THRESHOLD_PX;
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-xs">
-      <table className="w-full table-fixed border-collapse text-sm [&_td]:border-line [&_th]:border-line [&_tr>*+*]:border-l">
+    <div ref={box} className="overflow-x-auto rounded-xl border border-line bg-surface shadow-xs">
+      <table className="w-full min-w-[32rem] table-fixed border-collapse text-sm [&_td]:border-line [&_th]:border-line [&_tr>*+*]:border-l">
         <colgroup>
           <col />
           <col className="w-24" />
           <col className="w-44" />
-          {ranks.map((r) => (
-            <col key={r} className="hidden w-20 lg:table-column" />
-          ))}
+          {thresholds && ranks.map((r) => <col key={r} className="w-20" />)}
         </colgroup>
         <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-3">
           <tr>
@@ -525,11 +548,12 @@ function CategoryTable({
             </th>
             <th className="px-3 py-2 text-right font-medium">PB</th>
             <th className="px-3 py-2 font-medium">Rank</th>
-            {ranks.map((r, i) => (
-              <th key={r} className="hidden px-1.5 py-2 text-center text-[11px] font-medium normal-case tracking-normal lg:table-cell">
-                <RankLabel name={r} index={i} ranks={ranks} colors={colors} />
-              </th>
-            ))}
+            {thresholds &&
+              ranks.map((r, i) => (
+                <th key={r} className="px-1.5 py-2 text-center text-[11px] font-medium normal-case tracking-normal">
+                  <RankLabel name={r} index={i} ranks={ranks} colors={colors} />
+                </th>
+              ))}
           </tr>
         </thead>
         <tbody className="num">
@@ -572,14 +596,12 @@ function CategoryTable({
                   )}
                   {row.pb !== null && row.toNext === null && <div className="mt-0.5 text-[11px] text-good">Top rank</div>}
                 </td>
-                {s.thresholds.map((t, j) => (
-                  <td
-                    key={j}
-                    className={`hidden px-1.5 py-2 text-center text-xs lg:table-cell ${row.rank >= j && t !== null ? 'font-medium text-ink' : 'text-ink-3'}`}
-                  >
-                    {t !== null ? fmtScore(t) : ''}
-                  </td>
-                ))}
+                {thresholds &&
+                  s.thresholds.map((t, j) => (
+                    <td key={j} className={`px-1.5 py-2 text-center text-xs ${row.rank >= j && t !== null ? 'font-medium text-ink' : 'text-ink-3'}`}>
+                      {t !== null ? fmtScore(t) : ''}
+                    </td>
+                  ))}
               </tr>
             );
           })}
