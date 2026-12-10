@@ -4,7 +4,7 @@ import { Check, Download, Monitor, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { BUILT_IN, chooseTheme, exportTheme, loadThemes, parseTheme, resolveTheme, saveUserThemes, systemMode, type Theme, type ThemeChoice } from '../../lib/theme';
-import { Button, Card, CardBody, CardHeader, IconButton, useConfirm } from '../ui';
+import { Button, CardBody, IconButton, Section, useConfirm } from '../ui';
 
 /** Pick a built-in or imported theme, import theme files, export a template. */
 export function AppearanceSettings() {
@@ -57,21 +57,20 @@ export function AppearanceSettings() {
   };
 
   return (
-    <Card>
-      <CardHeader
-        title="Theme"
-        description="Pick a theme or import one. A theme file is JSON (export one for a template) or CSS with --name: value lines."
-        actions={
-          <>
-            <Button size="sm" icon={<Upload />} onClick={importFile}>
-              Import…
-            </Button>
-            <Button size="sm" variant="ghost" icon={<Download />} onClick={exportCurrent}>
-              Export current
-            </Button>
-          </>
-        }
-      />
+    <Section
+      title="Theme"
+      description="Pick a theme or import one. A theme file is JSON (export one for a template) or CSS with --name: value lines."
+      actions={
+        <>
+          <Button size="sm" icon={<Upload />} onClick={importFile}>
+            Import…
+          </Button>
+          <Button size="sm" variant="ghost" icon={<Download />} onClick={exportCurrent}>
+            Export current
+          </Button>
+        </>
+      }
+    >
       <CardBody className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <ThemeCard name="System" note="Follows Windows" icon={<Monitor />} tokens={BUILT_IN.find((t) => t.mode === systemMode())!.tokens} active={choice === 'system'} onPick={() => pick('system')} />
@@ -89,7 +88,7 @@ export function AppearanceSettings() {
         </div>
         {error && <p className="text-sm text-bad">{error}</p>}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 

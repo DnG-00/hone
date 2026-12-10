@@ -2,7 +2,7 @@ import { FolderOpen, RefreshCw } from 'lucide-react';
 import { href } from '../../lib/router';
 import { changeStatsDir, rescanStats, useStatsSync } from '../../lib/statsSync';
 import { CaptureSettings, DebugSettings, StorageSettings, VideoSettings } from '../aim/AimSettings';
-import { Button, Card, CardBody, CardHeader, HintTooltips, ImportSummary, PageHeader, PrivacyNote, TabList, TabPanel, Tabs } from '../ui';
+import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, TabList, TabPanel, Tabs } from '../ui';
 import { AppearanceSettings } from './AppearanceSettings';
 
 const SETTINGS_TABS = [
@@ -48,11 +48,10 @@ export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
 function StatsFolderCard() {
   const { dir, status } = useStatsSync();
   return (
-    <Card>
-      <CardHeader
-        title="KovaaK's stats folder"
-        description="Hone reads it to name recordings by scenario, convert movement to degrees using your sensitivity, and rank you on benchmarks. Found through Steam and watched for new runs."
-      />
+    <Section
+      title="KovaaK's stats folder"
+      description="Hone reads it to name recordings by scenario, convert movement to degrees using your sensitivity, and rank you on benchmarks. Found through Steam and watched for new runs."
+    >
       <CardBody className="space-y-3">
         <PrivacyNote>Hone reads only the stats CSV files in this folder, and only on this PC.</PrivacyNote>
         <div className="flex flex-wrap items-center gap-2">
@@ -75,6 +74,6 @@ function StatsFolderCard() {
           </p>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }

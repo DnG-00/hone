@@ -5,7 +5,7 @@ import { fmtDuration, groupByScenario, hitRateText, topMiss, type ScenarioGroup 
 import type { AimSettings as Settings } from '../../lib/aim/settings';
 import { deleteRecording, type AimRecording } from '../../lib/aim/store';
 import { href } from '../../lib/router';
-import { Button, Card, CardHeader, PageHeader, Segmented, useConfirm } from '../ui';
+import { Button, Card, PageHeader, Section, Segmented, useConfirm } from '../ui';
 import { AimEmpty, GameSelect } from './AimShared';
 import { RecordingTable } from './RecordingTable';
 import { useAimRecordings } from './useAimRecordings';
@@ -125,33 +125,33 @@ function ScenarioGroups({ recordings, settings, view }: { recordings: AimRecordi
       )}
 
       {unnamed && unnamedRows && (
-        <Card className="overflow-hidden">
-          <CardHeader
-            className="pb-3"
-            emphasis="title"
-            title="Unnamed recordings"
-            description={
-              <span className="num">
-                {unnamed.recordings.length} recording{unnamed.recordings.length === 1 ? '' : 's'} without a scenario name
-              </span>
-            }
-            actions={
-              <>
-                {unnamed.recordings.length > LIST_ROWS && (
-                  <Button size="sm" variant="ghost" onClick={() => setAllUnnamed((v) => !v)}>
-                    {allUnnamed ? 'Show fewer' : `Show all ${unnamed.recordings.length}`}
-                  </Button>
-                )}
-                {deletable.length > 0 && (
-                  <Button size="sm" variant="ghost" icon={<Trash2 />} className="hover:text-bad" loading={deleting} onClick={deleteUnnamed}>
-                    Delete
-                  </Button>
-                )}
-              </>
-            }
-          />
+        <Section
+          className="pb-3"
+          emphasis="title"
+          title="Unnamed recordings"
+          description={
+            <span className="num">
+              {unnamed.recordings.length} recording{unnamed.recordings.length === 1 ? '' : 's'} without a scenario name
+            </span>
+          }
+          actions={
+            <>
+              {unnamed.recordings.length > LIST_ROWS && (
+                <Button size="sm" variant="ghost" onClick={() => setAllUnnamed((v) => !v)}>
+                  {allUnnamed ? 'Show fewer' : `Show all ${unnamed.recordings.length}`}
+                </Button>
+              )}
+              {deletable.length > 0 && (
+                <Button size="sm" variant="ghost" icon={<Trash2 />} className="hover:text-bad" loading={deleting} onClick={deleteUnnamed}>
+                  Delete
+                </Button>
+              )}
+            </>
+          }
+          cardClassName="overflow-hidden"
+        >
           <RecordingTable recordings={unnamedRows} settings={settings} bare />
-        </Card>
+        </Section>
       )}
     </section>
   );

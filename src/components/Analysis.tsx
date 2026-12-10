@@ -23,7 +23,7 @@ import { rankColor } from '../lib/rankColors';
 import { useCurrentRank } from '../lib/sheetRank';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
-import { Heading, PageHeader, Stat as Tile } from './ui';
+import { Heading, PageHeader, Section, Stat as Tile } from './ui';
 
 export function Analysis({ runs, selectedId }: { runs: Run[]; selectedId?: string }) {
   const benchmarks = useLiveQuery(() => db.benchmarks.toArray(), []);
@@ -93,17 +93,15 @@ function AnalysisView({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <div className="rounded-xl border border-line bg-surface shadow-xs p-4 lg:col-span-3">
-          <Heading level="card">Skill radar</Heading>
+        <Section title="Skill radar" className="lg:col-span-3" cardClassName="p-4">
           {counted.length >= 3 ? (
             <SkillRadar subs={counted} b={b} />
           ) : (
             <p className="py-10 text-center text-sm text-ink-3">A radar needs at least three subcategories.</p>
           )}
-        </div>
+        </Section>
 
-        <div className="rounded-xl border border-line bg-surface shadow-xs p-4 lg:col-span-2">
-          <Heading level="card" className="mb-3">Categories</Heading>
+        <Section title="Categories" className="lg:col-span-2" cardClassName="p-4">
           {/* One block per category: dividers between them, subcategories indented under a guide line. */}
           <ul className="divide-y divide-line">
             {rating.categories.map((c) => (
@@ -135,7 +133,7 @@ function AnalysisView({
               </li>
             ))}
           </ul>
-        </div>
+        </Section>
       </div>
 
       <p className="text-xs text-ink-3">

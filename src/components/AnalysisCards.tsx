@@ -11,7 +11,7 @@ import { rankText, type BenchmarkRating } from '../lib/rating';
 import { href } from '../lib/router';
 import type { Run } from '../lib/types';
 import { RankLabel } from './RankLabel';
-import { Card, CardBody, CardHeader, Tooltip as Tip } from './ui';
+import { CardBody, Section, Tooltip as Tip } from './ui';
 
 const RANK_UP_ROWS = 8;
 
@@ -19,16 +19,15 @@ const RANK_UP_ROWS = 8;
 export function ClosestRankUps({ b, bests, rating }: { b: Benchmark; bests: Map<string, number>; rating: BenchmarkRating }) {
   const ups = useMemo(() => closestRankUps(b, bests, rating).slice(0, RANK_UP_ROWS), [b, bests, rating]);
   return (
-    <Card>
-      <CardHeader
-        title="Closest rank-ups"
-        description={
-          <>
-            Smallest gaps to each scenario's next rank. <Star className="inline size-3 fill-accent text-accent" /> lifts a
-            subcategory that's holding your rank back.
-          </>
-        }
-      />
+    <Section
+      title="Closest rank-ups"
+      description={
+        <>
+          Smallest gaps to each scenario's next rank. <Star className="inline size-3 fill-accent text-accent" /> lifts a
+          subcategory that's holding your rank back.
+        </>
+      }
+    >
       <CardBody className="px-2 pt-0">
         {ups.length === 0 ? (
           <p className="px-3 py-4 text-sm text-ink-3">Every scenario is at the top rank.</p>
@@ -73,7 +72,7 @@ export function ClosestRankUps({ b, bests, rating }: { b: Benchmark; bests: Map<
           </ul>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 
@@ -101,11 +100,10 @@ export function RankHistory({ b, runs }: { b: Benchmark; runs: Run[] }) {
   }, [history, now, n]);
 
   return (
-    <Card>
-      <CardHeader
-        title="Rank history"
-        description="Your rank and each category over time, from your personal bests. Uses Hone's rating, which can differ slightly from the sheet's own formulas."
-      />
+    <Section
+      title="Rank history"
+      description="Your rank and each category over time, from your personal bests. Uses Hone's rating, which can differ slightly from the sheet's own formulas."
+    >
       <CardBody>
         {data.length < 2 ? (
           <p className="py-8 text-center text-sm text-ink-3">Play this benchmark's scenarios on a few days to see your progress.</p>
@@ -161,7 +159,7 @@ export function RankHistory({ b, runs }: { b: Benchmark; runs: Run[] }) {
           </>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 
@@ -190,11 +188,10 @@ export function MissesByCategory({ b }: { b: Benchmark }) {
   if (!recordings) return null;
 
   return (
-    <Card>
-      <CardHeader
-        title="Why you miss, by category"
-        description="From aim capture recordings of this benchmark's scenarios."
-      />
+    <Section
+      title="Why you miss, by category"
+      description="From aim capture recordings of this benchmark's scenarios."
+    >
       <CardBody className="pt-0">
         {cats.length === 0 ? (
           <p className="text-sm text-ink-3">
@@ -240,7 +237,7 @@ export function MissesByCategory({ b }: { b: Benchmark }) {
           </ul>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 

@@ -1,7 +1,7 @@
 export { Button, IconButton } from './button';
 export { useConfirm } from './confirm';
 export { buttonVariants } from './variants';
-export { Card, CardBody, CardHeader } from './card';
+export { Card, CardBody, CardHeader, Section } from './card';
 export { ConfirmProvider, Dialog } from './dialog';
 export { Field, Input, UnitInput, controlClass } from './field';
 export { Heading } from './heading';

@@ -5,7 +5,7 @@ import { weekCompare, type WeekStats } from '../../lib/aim/format';
 import type { AimSettings } from '../../lib/aim/settings';
 import type { AimRecording } from '../../lib/aim/store';
 import { href } from '../../lib/router';
-import { Card, CardBody, CardHeader } from '../ui';
+import { CardBody, Section } from '../ui';
 import { RecordingTable } from './RecordingTable';
 
 /** Recordings shown on the Aim page. */
@@ -14,18 +14,18 @@ const RECENT = 4;
 /** The latest recordings, each opening its replay, with a way to the full list. */
 export function RecentRecordings({ recordings, settings }: { recordings: AimRecording[]; settings?: AimSettings }) {
   return (
-    <Card className="overflow-hidden">
-      <CardHeader
-        className="pb-3"
-        title="Recent recordings"
-        actions={
-          <a href={href({ page: 'recordings' })} className="flex items-center gap-1 text-sm font-medium text-accent hover:underline">
-            View all {recordings.length} <ChevronRight className="size-4" />
-          </a>
-        }
-      />
+    <Section
+      className="pb-3"
+      title="Recent recordings"
+      actions={
+        <a href={href({ page: 'recordings' })} className="flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+          View all {recordings.length} <ChevronRight className="size-4" />
+        </a>
+      }
+      cardClassName="overflow-hidden"
+    >
       <RecordingTable recordings={recordings.slice(0, RECENT)} settings={settings} bare />
-    </Card>
+    </Section>
   );
 }
 
@@ -72,8 +72,7 @@ export function WeekTrend({ recordings }: { recordings: AimRecording[] }) {
   const compare = lastWeek.recordings > 0;
 
   return (
-    <Card>
-      <CardHeader title="This week vs last week" description="Your last 7 days against the 7 before them." />
+    <Section title="This week vs last week" description="Your last 7 days against the 7 before them.">
       <CardBody>
         {thisWeek.recordings === 0 ? (
           <p className="text-sm text-ink-3">No recordings in the last 7 days.</p>
@@ -107,7 +106,7 @@ export function WeekTrend({ recordings }: { recordings: AimRecording[] }) {
           </>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 

@@ -5,7 +5,7 @@ import { sumMisses } from '../../lib/aim/format';
 import { aimUnits } from '../../lib/aim/geometry';
 import type { AimRecording } from '../../lib/aim/store';
 import { decodeTrace } from '../../lib/aim/types';
-import { Card, CardBody, CardHeader, PageHeader } from '../ui';
+import { CardBody, PageHeader, Section } from '../ui';
 import { AdviceCard } from './AdviceCard';
 import { RecentRecordings, WeekTrend } from './AimRecent';
 import { AimEmpty, GameSelect } from './AimShared';
@@ -32,12 +32,11 @@ export function AimPage() {
       ) : (
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeader title="Why you miss" description="All misses in these recordings. Hover a row for what it means." />
+            <Section title="Why you miss" description="All misses in these recordings. Hover a row for what it means.">
               <CardBody>
                 <MissBreakdown counts={sumMisses(filtered.map((r) => r.summary))} />
               </CardBody>
-            </Card>
+            </Section>
             <ShotGrouping recordings={filtered} />
           </div>
           <AdviceCard recordings={recordings} />
@@ -78,17 +77,16 @@ function ShotGrouping({ recordings }: { recordings: AimRecording[] }) {
 
   if (points.length < 5) {
     return (
-      <Card>
-        <CardHeader title="Shot grouping" description="Appears after a few misses in clicking scenarios." />
-      </Card>
+      <Section title="Shot grouping">
+        <CardBody className="text-sm text-ink-3">Appears after a few misses in clicking scenarios.</CardBody>
+      </Section>
     );
   }
   const lim = Math.min(6, Math.max(1, ...points.map((p) => Math.max(Math.abs(p.x), Math.abs(p.y))))) * 1.05;
   const byKind = MISS_KINDS.filter((k) => k !== 'static').map((k) => ({ k, data: points.filter((p) => p.kind === k) }));
 
   return (
-    <Card>
-      <CardHeader title="Shot grouping" description="Your crosshair at each miss relative to the target (centre), rotated so your movement points right." />
+    <Section title="Shot grouping" description="Your crosshair at each miss relative to the target (centre), rotated so your movement points right.">
       <CardBody>
       <ResponsiveContainer width="100%" height={260}>
         <ScatterChart margin={{ top: 12, right: 12, bottom: 8, left: 0 }}>
@@ -133,6 +131,6 @@ function ShotGrouping({ recordings }: { recordings: AimRecording[] }) {
           ))}
       </div>
       </CardBody>
-    </Card>
+    </Section>
   );
 }

@@ -6,7 +6,7 @@ import { fmtDate } from '../lib/format';
 import { settingsChanges, settingsPeriods } from '../lib/insights';
 import { cn } from '../lib/cn';
 import type { Run } from '../lib/types';
-import { Badge, Button, Card, CardBody, CardHeader, Segmented, Tooltip as Tip } from './ui';
+import { Badge, Button, CardBody, Section, Segmented, Tooltip as Tip } from './ui';
 
 const fmtChange = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
 const tone = (x: number) => (x >= 0.01 ? 'text-good' : x <= -0.01 ? 'text-bad' : 'text-ink-2');
@@ -29,12 +29,11 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
 
   if (rows.length <= 1) {
     return (
-      <Card>
-        <CardHeader title="Sensitivity & FOV" />
+      <Section title="Sensitivity & FOV">
         <CardBody className="pt-0 text-sm text-ink-2">
           All {runs.length} runs used the same settings: <span className="font-medium text-ink">{rows[0]?.setting ?? '—'}</span>.
         </CardBody>
-      </Card>
+      </Section>
     );
   }
 
@@ -44,16 +43,15 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
   const shown = showAll ? rows : rows.filter((r) => r.effect !== null || r.current);
   const hidden = rows.length - rows.filter((r) => r.effect !== null || r.current).length;
   return (
-    <Card>
-      <CardHeader
-        title="Sensitivity & FOV"
-        description="How you score on each setting compared with your usual level on the same scenarios, so getting better over time isn't credited to newer settings."
-        actions={
-          groups.length > 1 && (
-            <Segmented label="Aim type" value={group} onChange={setGroup} options={groups.map((g) => ({ value: g, label: g }))} />
-          )
-        }
-      />
+    <Section
+      title="Sensitivity & FOV"
+      description="How you score on each setting compared with your usual level on the same scenarios, so getting better over time isn't credited to newer settings."
+      actions={
+        groups.length > 1 && (
+          <Segmented label="Aim type" value={group} onChange={setGroup} options={groups.map((g) => ({ value: g, label: g }))} />
+        )
+      }
+    >
       <CardBody className="space-y-3 pt-0">
         <SensCurve rows={rows} scale={scale} />
         <div className="overflow-x-auto">
@@ -85,7 +83,7 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
         </p>
         <Switches runs={runs} open={showSwitches} onToggle={() => setShowSwitches((v) => !v)} />
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 

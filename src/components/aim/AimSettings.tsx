@@ -15,7 +15,7 @@ import {
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes } from '../../lib/aim/store';
 import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
-import { Button, Card, CardBody, CardHeader, Field, Input, PrivacyNote, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
+import { Button, CardBody, Field, Input, PrivacyNote, Section, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
 
 
 type Update = (next: Settings) => Promise<void>;
@@ -29,11 +29,10 @@ export function CaptureSettings() {
   if (!s) return null;
   return (
     <>
-      <Card>
-        <CardHeader
-          title="Aim capture"
-          description="Hone captures your mouse and the targets (not video) while one of your aim trainers is the focused window. Each scenario you play becomes a recording you can replay and analyse."
-        />
+      <Section
+        title="Aim capture"
+        description="Hone captures your mouse and the targets (not video) while one of your aim trainers is the focused window. Each scenario you play becomes a recording you can replay and analyse."
+      >
         <CardBody className="space-y-4">
           <Switch
             checked={s.enabled}
@@ -60,10 +59,9 @@ export function CaptureSettings() {
             Screen capture is what streaming tools do; use it there at your own judgement.
           </PrivacyNote>
         </CardBody>
-      </Card>
+      </Section>
       <GamesCard s={s} update={update} />
-      <Card>
-        <CardHeader title="Performance" />
+      <Section title="Performance">
         <CardBody className="flex flex-wrap gap-x-8 gap-y-4">
           <Field label="Frames analysed per second" hint="Higher is smoother; lowers itself if the PC can't keep up.">
             {(id) => (
@@ -94,7 +92,7 @@ export function CaptureSettings() {
             )}
           </Field>
         </CardBody>
-      </Card>
+      </Section>
     </>
   );
 }
@@ -109,21 +107,20 @@ function GamesCard({ s, update }: { s: Settings; update: Update }) {
   const cell = 'h-8 text-xs';
 
   return (
-    <Card>
-      <CardHeader
-        title="Games"
-        description="KovaaK's recordings use the run's FOV and sensitivity. For other games, set them for exact angles (otherwise sensitivity is estimated)."
-        actions={
-          <>
-            <Button size="sm" icon={<Plus />} onClick={async () => setWindows(await listWindows())}>
-              From running programs
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => update({ ...s, games: [...s.games, blank] })}>
-              Add manually
-            </Button>
-          </>
-        }
-      />
+    <Section
+      title="Games"
+      description="KovaaK's recordings use the run's FOV and sensitivity. For other games, set them for exact angles (otherwise sensitivity is estimated)."
+      actions={
+        <>
+          <Button size="sm" icon={<Plus />} onClick={async () => setWindows(await listWindows())}>
+            From running programs
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => update({ ...s, games: [...s.games, blank] })}>
+            Add manually
+          </Button>
+        </>
+      }
+    >
       <CardBody>
         {windows && (
           <div className="mb-4 max-h-60 overflow-y-auto rounded-ui border border-line">
@@ -201,7 +198,7 @@ function GamesCard({ s, update }: { s: Settings; update: Update }) {
           </table>
         </div>
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 
@@ -308,11 +305,10 @@ function SteamVideo({ s, update }: { s: Settings; update: Update }) {
   const recent = info?.newest != null && info.at - info.newest < 10 * 60_000;
 
   return (
-    <Card>
-      <CardHeader
-        title="Steam video"
-        description="Optional. Aim capture doesn't record video; this shows the real game behind the replay by borrowing Steam's background recording."
-      />
+    <Section
+      title="Steam video"
+      description="Optional. Aim capture doesn't record video; this shows the real game behind the replay by borrowing Steam's background recording."
+    >
       <CardBody className="space-y-4">
         <Switch
           checked={s.steamVideo}
@@ -361,7 +357,7 @@ function SteamVideo({ s, update }: { s: Settings; update: Update }) {
           </p>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 
@@ -391,8 +387,7 @@ function VideoFolder({ s, update }: { s: Settings; update: Update }) {
   };
 
   return (
-    <Card>
-      <CardHeader title="Video folder" description="Where Hone keeps its copies. Changing it moves the existing videos." />
+    <Section title="Video folder" description="Where Hone keeps its copies. Changing it moves the existing videos.">
       <CardBody className="flex flex-wrap items-center gap-2">
         <code className="rounded-ui bg-surface-2 px-2.5 py-1.5 text-xs break-all">{folder ?? '…'}</code>
         <Button size="sm" icon={<FolderOpen />} loading={moving} onClick={choose}>
@@ -405,7 +400,7 @@ function VideoFolder({ s, update }: { s: Settings; update: Update }) {
         )}
         {error && <p className="w-full text-xs text-bad">{error}</p>}
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 
@@ -462,11 +457,10 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
 
   return (
     <>
-      <Card>
-        <CardHeader
-          title="Cleanup rules"
-          description="A recording past any limit loses its replay and video, oldest first; its findings stay. Leave a box empty for no limit."
-        />
+      <Section
+        title="Cleanup rules"
+        description="A recording past any limit loses its replay and video, oldest first; its findings stay. Leave a box empty for no limit."
+      >
         <CardBody className="space-y-4">
           <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
             {RULES.map((r) => (
@@ -498,12 +492,11 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
             />
           </div>
         </CardBody>
-      </Card>
-      <Card>
-        <CardHeader
-          title="Usage"
-          description="Replay data is about 150–400 KB per minute of play; video depends on Steam's recording quality."
-        />
+      </Section>
+      <Section
+        title="Usage"
+        description="Replay data is about 150–400 KB per minute of play; video depends on Steam's recording quality."
+      >
         <CardBody className="flex flex-wrap items-center gap-4">
           <span className="num text-2xl font-semibold">{bytes === undefined ? '…' : formatBytes(bytes)}</span>
           <span className="text-sm text-ink-3">replays and videos</span>
@@ -519,7 +512,7 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
             Delete all aim data
           </Button>
         </CardBody>
-      </Card>
+      </Section>
     </>
   );
 }
@@ -530,8 +523,7 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
 export function DebugSettings() {
   const [debugDir, setDebugDir] = useState<string | null>(null);
   return (
-    <Card>
-      <CardHeader title="Detection debugging" description="Saves 10 captured images with what was detected, to check detection on a new game." />
+    <Section title="Detection debugging" description="Saves 10 captured images with what was detected, to check detection on a new game.">
       <CardBody className="space-y-3">
         <PrivacyNote title="Saves screenshots" tone="caution">
           Unlike normal capture, this writes images of the captured area to the app data folder. Delete them when you
@@ -544,6 +536,6 @@ export function DebugSettings() {
           </p>
         )}
       </CardBody>
-    </Card>
+    </Section>
   );
 }

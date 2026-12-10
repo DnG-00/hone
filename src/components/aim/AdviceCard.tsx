@@ -8,7 +8,7 @@ import type { AimRecording } from '../../lib/aim/store';
 import { videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { href } from '../../lib/router';
-import { Card, CardBody, CardHeader } from '../ui';
+import { CardBody, Section } from '../ui';
 import { EvidenceClips } from './EvidenceClips';
 
 const ICONS: Record<Advice['kind'], typeof Target> = {
@@ -34,11 +34,10 @@ export function AdviceCard({ recordings }: { recordings: readonly AimRecording[]
   if (!benchmarks || !runs) return null;
 
   return (
-    <Card>
-      <CardHeader
-        title="Advice"
-        description={`From your last ${ADVICE_WINDOW_DAYS} days of runs and aim recordings. Each tip shows the numbers it's based on.`}
-      />
+    <Section
+      title="Advice"
+      description={`From your last ${ADVICE_WINDOW_DAYS} days of runs and aim recordings. Each tip shows the numbers it's based on.`}
+    >
       <CardBody className="pt-1">
         {tips.length ? (
           <ul className="divide-y divide-line">
@@ -67,7 +66,7 @@ export function AdviceCard({ recordings }: { recordings: readonly AimRecording[]
           recordings={recordings}
         />
       ) : null}
-    </Card>
+    </Section>
   );
 }
 

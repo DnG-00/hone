@@ -8,7 +8,7 @@ import { db } from '../../lib/db';
 import { fmtScore } from '../../lib/format';
 import { href } from '../../lib/router';
 import { ChevronLeft } from 'lucide-react';
-import { Button, Card, CardBody, CardHeader, Empty, Heading, PageHeader, Stat } from '../ui';
+import { Button, CardBody, Empty, PageHeader, Section, Stat } from '../ui';
 import { MissBreakdown } from './MissBreakdown';
 import { RecordingTable } from './RecordingTable';
 
@@ -101,18 +101,16 @@ export function AimScenarioPage({ name }: { name: string }) {
           {trend.length > 1 && series.length > 0 && <TrendChart data={trend} series={series} hasScore={hasScore} />}
 
           {shots > 0 && (
-            <Card>
-              <CardHeader title="Why you miss" description="All misses in these recordings." />
+            <Section title="Why you miss" description="All misses in these recordings.">
               <CardBody>
                 <MissBreakdown counts={sumMisses(sorted.map((r) => r.summary))} />
               </CardBody>
-            </Card>
+            </Section>
           )}
 
-          <Card className="overflow-hidden">
-            <CardHeader className="pb-3" title="Recordings" />
+          <Section title="Recordings" cardClassName="overflow-hidden">
             <RecordingTable recordings={sorted} settings={settings} showTitle={false} bare />
-          </Card>
+          </Section>
         </div>
       )}
     </>
@@ -122,8 +120,7 @@ export function AimScenarioPage({ name }: { name: string }) {
 function LatestFindings({ notes }: { notes: string[] }) {
   if (!notes.length) return null;
   return (
-    <Card>
-      <CardHeader title="From your latest recording" />
+    <Section title="From your latest recording">
       <CardBody>
         <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2 marker:text-ink-3">
           {notes.slice(0, 4).map((n) => (
@@ -131,7 +128,7 @@ function LatestFindings({ notes }: { notes: string[] }) {
           ))}
         </ul>
       </CardBody>
-    </Card>
+    </Section>
   );
 }
 
@@ -140,25 +137,26 @@ type TrendRow = AimTrendPoint & { n: number };
 /** Aim metrics per recording (left axis, %) with the run's score as faint context (right axis). */
 function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Series[]; hasScore: boolean }) {
   return (
-    <Card>
-      <CardBody className="pt-4">
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <Heading level="card">Trend</Heading>
-        <ul className="ml-auto flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
-          {series.map((s) => (
-            <li key={s.key} className="flex items-center gap-1.5">
-              <span className="inline-block w-4 border-t-2" style={{ borderColor: s.color }} />
-              {s.label}
-            </li>
-          ))}
-          {hasScore && (
-            <li className="flex items-center gap-1.5">
-              <span className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: SCORE_COLOR }} />
-              Score
-            </li>
-          )}
-        </ul>
-      </div>
+    <Section
+      title="Trend"
+      actions={
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
+              {series.map((s) => (
+                <li key={s.key} className="flex items-center gap-1.5">
+                  <span className="inline-block w-4 border-t-2" style={{ borderColor: s.color }} />
+                  {s.label}
+                </li>
+              ))}
+              {hasScore && (
+                <li className="flex items-center gap-1.5">
+                  <span className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: SCORE_COLOR }} />
+                  Score
+                </li>
+              )}
+            </ul>
+      }
+    >
+      <CardBody>
       <ResponsiveContainer width="100%" height={280}>
         <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid stroke="var(--border)" vertical={false} />
@@ -236,6 +234,6 @@ function TrendChart({ data, series, hasScore }: { data: TrendRow[]; series: Seri
         </ComposedChart>
       </ResponsiveContainer>
       </CardBody>
-    </Card>
+    </Section>
   );
 }
