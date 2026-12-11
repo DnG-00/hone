@@ -22,11 +22,6 @@ export interface AimStatus {
   color: ColorRange | null;
 }
 
-export interface WindowInfo {
-  exe: string;
-  title: string;
-}
-
 const DRAIN_MS = 3000;
 
 let status: AimStatus = { state: 'off', game: null, message: null, fps: 0, processMs: 0, color: null };
@@ -266,9 +261,6 @@ export async function startAimService(): Promise<void> {
     .catch((e) => console.warn('reanalyse', e));
 }
 
-export async function listWindows(): Promise<WindowInfo[]> {
-  return isDesktop ? invoke<WindowInfo[]>('aim_list_windows') : [];
-}
 
 /** Save the next few captured frames as images for checking detection. Returns the folder. */
 export async function saveDebugFrames(count = 10): Promise<string> {

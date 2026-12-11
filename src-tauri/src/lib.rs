@@ -24,13 +24,23 @@ fn detect_stats_dir() -> Option<String> {
 /// Names of all stats CSVs in `dir`.
 #[tauri::command]
 fn list_stats_files(dir: String) -> Result<Vec<String>, String> {
-    stats::list(&PathBuf::from(dir)).map_err(|e| e.to_string())
+    let dir = PathBuf::from(dir);
+    stats::check_dir(&dir)?;
+    stats::list(&dir).map_err(|e| e.to_string())
+}
+
+/// Whether `dir` is KovaaK's stats folder; the error says why not.
+#[tauri::command]
+fn check_stats_dir(dir: String) -> Result<(), String> {
+    stats::check_dir(&PathBuf::from(dir))
 }
 
 /// Contents of the named stats files in `dir`.
 #[tauri::command]
-async fn read_stats_files(dir: String, names: Vec<String>) -> Vec<stats::StatsFile> {
-    stats::read(&PathBuf::from(dir), names)
+async fn read_stats_files(dir: String, names: Vec<String>) -> Result<Vec<stats::StatsFile>, String> {
+    let dir = PathBuf::from(dir);
+    stats::check_dir(&dir)?;
+    Ok(stats::read(&dir, names))
 }
 
 fn theme_ext(path: &std::path::Path, allowed: &[&str]) -> Result<(), String> {
@@ -119,7 +129,9 @@ fn write_video_file(request: tauri::ipc::Request<'_>, grants: State<SaveGrants>)
 /// Start watching `dir`; stops any previous watcher.
 #[tauri::command]
 fn watch_stats_dir(app: AppHandle, watcher: State<Watcher>, dir: String) -> Result<(), String> {
-    let debouncer = stats::watch(app, &PathBuf::from(dir)).map_err(|e| e.to_string())?;
+    let dir = PathBuf::from(dir);
+    stats::check_dir(&dir)?;
+    let debouncer = stats::watch(app, &dir).map_err(|e| e.to_string())?;
     *watcher.0.lock().unwrap() = Some(debouncer);
     Ok(())
 }
@@ -135,6 +147,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             detect_stats_dir,
             list_stats_files,
+            check_stats_dir,
             read_stats_files,
             watch_stats_dir,
             pick_theme_file,
@@ -144,7 +157,6 @@ pub fn run() {
             aim::aim_configure,
             aim::aim_status,
             aim::aim_take,
-            aim::aim_list_windows,
             aim::aim_save_debug,
             aim::aim_videos,
             aim::aim_delete_video,

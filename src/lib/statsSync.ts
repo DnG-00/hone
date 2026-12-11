@@ -105,7 +105,13 @@ export const rescanStats = () => (!isDesktop ? rescanWeb() : state.dir ? run(() 
 /** Let the user pick the folder. */
 export async function changeStatsDir(): Promise<void> {
   if (!isDesktop) return changeWebDir();
-  const picked = await chooseStatsDir();
+  let picked: string | null;
+  try {
+    picked = await chooseStatsDir();
+  } catch (e) {
+    // Not KovaaK's stats folder: say why, and keep the one in use.
+    return set({ status: { kind: 'error', message: errorMessage(e) } });
+  }
   if (!picked) return;
   if (picked === state.dir) return rescanStats();
   await watchDir(picked);

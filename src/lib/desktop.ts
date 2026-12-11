@@ -34,10 +34,14 @@ export async function resolveStatsDir(): Promise<string | null> {
   return found;
 }
 
-/** Let the user pick the folder manually. Returns null if cancelled. */
+/**
+ * Let the user pick the folder manually. Returns null if cancelled; throws (with
+ * the reason) if it isn't KovaaK's stats folder, which is then not kept.
+ */
 export async function chooseStatsDir(): Promise<string | null> {
   const dir = await open({ directory: true, title: "Select the KovaaK's stats folder" });
   if (typeof dir !== 'string') return null;
+  await invoke('check_stats_dir', { dir });
   await setMeta(DIR_KEY, dir);
   return dir;
 }

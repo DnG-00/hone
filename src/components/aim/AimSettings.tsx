@@ -1,12 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { open } from '@tauri-apps/plugin-dialog';
-import { FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { FolderOpen, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import { formatBytes } from '../../lib/aim/format';
 import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
-import { listWindows, retryVideoCompression, saveDebugFrames, useAimStatus, useCompressProgress, type WindowInfo } from '../../lib/aim/service';
-import type { AimGame, AimSettings as Settings, ColorRange } from '../../lib/aim/settings';
+import { retryVideoCompression, saveDebugFrames, useAimStatus, useCompressProgress } from '../../lib/aim/service';
+import { DEFAULT_GAMES, type AimGame, type AimSettings as Settings, type ColorRange } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
 import { pickVideoFolder, resetVideoFolder, setVideoFolder, steamInfo, type SteamInfo, type VideoFolder as Folder } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
@@ -25,7 +25,7 @@ export function CaptureSettings() {
     <>
       <Section
         title="Aim capture"
-        description="Hone captures your mouse and the targets (not video) while one of your aim trainers is the focused window. Each scenario you play becomes a recording you can replay and analyse."
+        description="Hone captures your mouse and the targets (not video) while KovaaK's is the focused window. Each scenario you play becomes a recording you can replay and analyse. Other aim trainers are in progress."
       >
         <CardBody className="space-y-4">
           <Switch
@@ -40,7 +40,7 @@ export function CaptureSettings() {
           <PrivacyNote title="What aim capture reads and keeps">
             <p>
               It <strong className="font-medium text-ink">reads your screen</strong> (the monitor the game is on, like OBS
-              does) only while one of your games (Games &amp; folders tab) is the focused window. Frames are analysed in memory and
+              does) only while KovaaK's is the focused window. Frames are analysed in memory and
               discarded straight away; no screenshots or video are saved.
             </p>
             <p>
@@ -48,9 +48,9 @@ export function CaptureSettings() {
               and nothing is uploaded.
             </p>
           </PrivacyNote>
-          <PrivacyNote title="Anti-cheat" tone="caution">
-            Hone never touches a game's memory, but some games have anti-cheat (Aim Lab has one for ranked modes).
-            Screen capture is what streaming tools do; use it there at your own judgement.
+          <PrivacyNote title="Anti-cheat">
+            Hone never touches KovaaK's memory, never sends input and only watches the screen, like streaming tools do.
+            KovaaK's has no anti-cheat.
           </PrivacyNote>
         </CardBody>
       </Section>
@@ -95,99 +95,46 @@ const num = (v: string) => (v.trim() === '' || !Number.isFinite(+v) || +v <= 0 ?
 
 function GamesCard({ s, update }: { s: Settings; update: Update }) {
   const status = useAimStatus();
-  const [windows, setWindows] = useState<WindowInfo[] | null>(null);
-  const setGame = (i: number, g: Partial<AimGame>) => update({ ...s, games: s.games.map((x, j) => (j === i ? { ...x, ...g } : x)) });
-  const blank: AimGame = { exe: '', name: '', hfov: null, cm360: null, dpi: null, color: null };
+  // KovaaK's only for now: support for other aim trainers is in progress.
+  const g = s.games[0] ?? DEFAULT_GAMES[0];
+  const set = (c: Partial<AimGame>) => update({ ...s, games: [{ ...g, ...c }] });
   const cell = 'h-8 text-xs';
 
   return (
     <Section
-      title="Games"
-      description="KovaaK's recordings use the run's FOV and sensitivity. For other games, set them for exact angles (otherwise sensitivity is estimated)."
-      actions={
-        <>
-          <Button size="sm" icon={<Plus />} onClick={async () => setWindows(await listWindows())}>
-            From running programs
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => update({ ...s, games: [...s.games, blank] })}>
-            Add manually
-          </Button>
-        </>
-      }
+      title="KovaaK's"
+      description="Hone works with KovaaK's for now; other aim trainers are in progress. Each run's FOV and sensitivity come from its stats file. These are used for attempts without one (restarted or quit): set them for exact angles, otherwise sensitivity is estimated."
     >
       <CardBody>
-        {windows && (
-          <div className="mb-4 max-h-60 overflow-y-auto rounded-ui border border-line">
-            <div className="flex items-center justify-between border-b border-line px-3 py-2 text-xs text-ink-3">
-              Pick the aim trainer's window
-              <Button size="sm" variant="ghost" onClick={() => setWindows(null)}>
-                Close
-              </Button>
-            </div>
-            {windows.length === 0 && <p className="p-3 text-sm text-ink-3">No other program windows found.</p>}
-            {windows.map((w) => (
-              <button
-                key={w.exe}
-                className="flex w-full cursor-pointer items-baseline gap-3 px-3 py-2 text-left text-sm hover:bg-surface-2"
-                onClick={() => {
-                  setWindows(null);
-                  if (s.games.some((g) => g.exe.toLowerCase() === w.exe.toLowerCase())) return;
-                  update({ ...s, games: [...s.games, { ...blank, exe: w.exe, name: w.title.slice(0, 30) }] });
-                }}
-              >
-                <span className="font-mono text-xs">{w.exe}</span>
-                <span className="truncate text-ink-3">{w.title}</span>
-              </button>
-            ))}
-          </div>
-        )}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
+          <table className="w-full min-w-[480px] text-sm">
             <thead className="text-left text-xs text-ink-3">
               <tr>
-                <th className="pb-2 pr-2 font-medium">Name</th>
-                <th className="pb-2 pr-2 font-medium">Program</th>
                 <th className="pb-2 pr-2 font-medium">FOV</th>
                 <th className="pb-2 pr-2 font-medium">cm/360</th>
                 <th className="pb-2 pr-2 font-medium">DPI</th>
                 <th className="pb-2 pr-2 font-medium">Target colour</th>
-                <th />
               </tr>
             </thead>
             <tbody>
-              {s.games.map((g, i) => (
-                <tr key={i} className="border-t border-line">
-                  <td className="py-2 pr-2">
-                    <Input className={`${cell} w-28`} value={g.name} onChange={(e) => setGame(i, { name: e.target.value })} aria-label="Name" />
-                  </td>
-                  <td className="py-2 pr-2">
-                    <Input className={`${cell} w-56 font-mono`} value={g.exe} onChange={(e) => setGame(i, { exe: e.target.value })} aria-label="Program" />
-                  </td>
-                  <td className="py-2 pr-2">
-                    <Input className={`${cell} w-16`} inputMode="decimal" defaultValue={g.hfov ?? ''} placeholder="auto" onBlur={(e) => setGame(i, { hfov: num(e.target.value) })} aria-label="FOV" />
-                  </td>
-                  <td className="py-2 pr-2">
-                    <Input className={`${cell} w-16`} inputMode="decimal" defaultValue={g.cm360 ?? ''} onBlur={(e) => setGame(i, { cm360: num(e.target.value) })} aria-label="cm/360" />
-                  </td>
-                  <td className="py-2 pr-2">
-                    <Input className={`${cell} w-16`} inputMode="numeric" defaultValue={g.dpi ?? ''} onBlur={(e) => setGame(i, { dpi: num(e.target.value) })} aria-label="DPI" />
-                  </td>
-                  <td className="py-2 pr-2">
-                    <ColorPicker
-                      value={g.color}
-                      detected={status.game?.toLowerCase() === g.exe.toLowerCase() ? status.color : null}
-                      onChange={(color) => setGame(i, { color })}
-                    />
-                  </td>
-                  <td className="py-2 text-right">
-                    <Tooltip label="Remove">
-                      <Button size="icon-sm" variant="ghost" aria-label="Remove game" onClick={() => update({ ...s, games: s.games.filter((_, j) => j !== i) })}>
-                        <Trash2 />
-                      </Button>
-                    </Tooltip>
-                  </td>
-                </tr>
-              ))}
+              <tr className="border-t border-line">
+                <td className="py-2 pr-2">
+                  <Input className={`${cell} w-16`} inputMode="decimal" defaultValue={g.hfov ?? ''} placeholder="auto" onBlur={(e) => set({ hfov: num(e.target.value) })} aria-label="FOV" />
+                </td>
+                <td className="py-2 pr-2">
+                  <Input className={`${cell} w-16`} inputMode="decimal" defaultValue={g.cm360 ?? ''} onBlur={(e) => set({ cm360: num(e.target.value) })} aria-label="cm/360" />
+                </td>
+                <td className="py-2 pr-2">
+                  <Input className={`${cell} w-16`} inputMode="numeric" defaultValue={g.dpi ?? ''} onBlur={(e) => set({ dpi: num(e.target.value) })} aria-label="DPI" />
+                </td>
+                <td className="py-2 pr-2">
+                  <ColorPicker
+                    value={g.color}
+                    detected={status.game?.toLowerCase() === g.exe.toLowerCase() ? status.color : null}
+                    onChange={(color) => set({ color })}
+                  />
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -352,9 +299,17 @@ function SteamVideo({ s, update }: { s: Settings; update: Update }) {
 
 function SteamFolder({ s, update }: { s: Settings; update: Update }) {
   const info = useSteamInfo(s);
+  const [error, setError] = useState<string | null>(null);
   const choose = async () => {
     const dir = await open({ directory: true, title: "Select Steam's game recording folder" });
-    if (typeof dir === 'string') await update({ ...s, steamFolder: dir });
+    if (typeof dir !== 'string') return;
+    // Only a folder with Steam's recording layout is kept.
+    if (!(await steamInfo(dir).catch(() => null))?.roots.length) {
+      setError(`${dir} isn't Steam's recording folder. Pick the folder that holds "gamerecordings" (set in Steam → Settings → Game Recording), or that folder itself.`);
+      return;
+    }
+    setError(null);
+    await update({ ...s, steamFolder: dir });
   };
   return (
     <Section title="Steam recording folder" description="Where Steam keeps its background recording, for the replay video.">
@@ -378,7 +333,8 @@ function SteamFolder({ s, update }: { s: Settings; update: Update }) {
                 </div>
               )}
             </Field>
-            {info && info.roots.length === 0 && (
+            {error && <p className="text-xs text-bad">{error}</p>}
+            {!error && info && info.roots.length === 0 && (
               <p className="text-xs text-warn">
                 Hone can't find Steam's recordings. If you moved the folder in Steam's Game Recording settings, choose
                 it here (the folder that holds <span className="font-mono">gamerecordings</span>, or that folder

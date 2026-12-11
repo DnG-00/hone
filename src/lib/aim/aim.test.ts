@@ -651,6 +651,14 @@ describe('settings', () => {
     // Turned off after the change: stays off.
     expect(migrateAimSettings({ steamVideo: false, version: 2 }).steamVideo).toBe(false);
   });
+
+  it("keeps only KovaaK's, with its own settings", () => {
+    const kovaaks = { exe: 'FPSAimTrainer-Win64-Shipping.exe', name: "KovaaK's", hfov: 103, cm360: 34.6, dpi: 1600, color: null };
+    const aimLab = { exe: 'AimLab_tb.exe', name: 'Aim Lab', hfov: null, cm360: null, dpi: null, color: null };
+    expect(migrateAimSettings({ games: [aimLab, kovaaks], version: 2 }).games).toEqual([kovaaks]);
+    expect(migrateAimSettings({ games: [aimLab], version: 2 }).games.map((g) => g.exe)).toEqual(['FPSAimTrainer-Win64-Shipping.exe']);
+    expect(migrateAimSettings(undefined).games).toHaveLength(1);
+  });
 });
 
 describe('scenario grouping and trend', () => {

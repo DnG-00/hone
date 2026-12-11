@@ -18,6 +18,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
+/// The one aim trainer Hone records for now (KovaaK's). Support for others is in
+/// progress; until then the capture ignores any other program it's asked for.
+pub const KOVAAKS_EXE: &str = "FPSAimTrainer-Win64-Shipping.exe";
+
+/// The games the capture may follow: KovaaK's only, whatever the page asks for.
+fn supported_games(mut games: Vec<GameConfig>) -> Vec<GameConfig> {
+    games.retain(|g| g.exe.trim().eq_ignore_ascii_case(KOVAAKS_EXE));
+    games
+}
+
 /// One aim trainer to record.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,13 +83,6 @@ pub struct AimStatus {
     pub color: Option<ColorRange>,
 }
 
-/// A visible top-level window, for "pick from running programs".
-#[derive(Clone, Debug, Serialize)]
-pub struct WindowInfo {
-    pub exe: String,
-    pub title: String,
-}
-
 /// Shared between the commands and the capture worker.
 pub struct AimShared {
     pub config: Mutex<AimConfig>,
@@ -126,8 +129,9 @@ pub type Aim = Arc<AimShared>;
 
 /// Apply settings; starts or stops the background worker.
 #[tauri::command]
-pub fn aim_configure(app: AppHandle, aim: State<Aim>, config: AimConfig) -> AimStatus {
+pub fn aim_configure(app: AppHandle, aim: State<Aim>, mut config: AimConfig) -> AimStatus {
     *aim.app.lock().unwrap() = Some(app);
+    config.games = supported_games(config.games);
     let enabled = config.enabled;
     *aim.config.lock().unwrap() = config;
     if !cfg!(windows) {
@@ -161,15 +165,6 @@ pub fn aim_take(aim: State<Aim>, since: f64) -> Batch {
     let (frames, clicks) = aim.recorder.lock().unwrap().since(since);
     let (screen_w, screen_h, game) = aim.screen.lock().unwrap().clone();
     Batch { frames, clicks, screen_w, screen_h, game }
-}
-
-/// Visible windows and their process names.
-#[tauri::command]
-pub fn aim_list_windows() -> Vec<WindowInfo> {
-    #[cfg(windows)]
-    return win::list_windows();
-    #[cfg(not(windows))]
-    Vec::new()
 }
 
 /// Save the next `count` captured crops (with detections) for tuning. Returns the folder.
@@ -287,7 +282,7 @@ pub fn aim_set_video_dir(app: AppHandle, legacy: Option<String>) -> Result<Strin
     let dir = match load_saved_dir(&app) {
         Some(d) => d,
         None => match legacy.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(std::path::PathBuf::from) {
-            Some(d) if holds_hone_videos(&d) => {
+            Some(d) if holds_hone_videos(&d) && check_video_dir(&d, &system_dirs()).is_ok() => {
                 save_dir_choice(&app, Some(&d))?;
                 d
             }
@@ -312,7 +307,49 @@ pub async fn aim_pick_video_dir(app: AppHandle, window: tauri::WebviewWindow) ->
     let picked = window.dialog().file().set_parent(&window).set_title("Select a folder for recording videos").blocking_pick_folder();
     let Some(picked) = picked else { return Ok(None) };
     let to = picked.into_path().map_err(|e| e.to_string())?;
+    check_video_dir(&to, &system_dirs())?;
     move_videos_to(&app, to).map(Some)
+}
+
+/// Windows' own folders (videos must not go there).
+fn system_dirs() -> Vec<std::path::PathBuf> {
+    ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v))
+        .map(std::path::PathBuf::from)
+        .collect()
+}
+
+/// Whether `dir` is a sensible place for Hone's videos: not a whole drive, not
+/// inside Windows' own folders or Steam's recordings (Steam deletes from there),
+/// and Hone can write to it. The error says why not.
+fn check_video_dir(dir: &std::path::Path, system: &[std::path::PathBuf]) -> Result<(), String> {
+    let no = |why: &str| Err(format!("Hone can't keep videos in {}: {why} Pick another folder.", dir.display()));
+    if !dir.is_absolute() {
+        return no("it isn't a full path.");
+    }
+    if dir.parent().is_none() {
+        return no("that's a whole drive.");
+    }
+    let lower = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+    let inside = |root: &std::path::Path| {
+        let (d, r) = (lower(dir), lower(root));
+        d == r || d.starts_with(&format!("{}{}", r.trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR))
+    };
+    if system.iter().any(|s| inside(s)) {
+        return no("it's one of Windows' own folders.");
+    }
+    if dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("gamerecordings")) {
+        return no("it's inside Steam's recordings, which Steam clears out.");
+    }
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return no("it's a link to another folder.");
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("Can't use {}: {e}", dir.display()))?;
+    let probe = dir.join(".hone-write-test");
+    std::fs::write(&probe, b"").map_err(|_| format!("Hone can't write to {}. Pick another folder.", dir.display()))?;
+    let _ = std::fs::remove_file(probe);
+    Ok(())
 }
 
 /// Move Hone's videos back to the default folder and use it from now on.
@@ -523,6 +560,31 @@ mod tests {
         assert_eq!(&bytes[0..2], b"BM");
         assert_eq!(bytes.len(), 54 + 24);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn refuses_unsafe_video_folders() {
+        let root = std::env::temp_dir().join(format!("hone-vcheck-{}", std::process::id()));
+        let windows = root.join("Windows");
+        let sys = vec![windows.clone()];
+        assert!(check_video_dir(&root.join("Videos").join("Hone"), &sys).is_ok());
+        assert!(check_video_dir(&windows, &sys).is_err());
+        assert!(check_video_dir(&windows.join("System32"), &sys).is_err());
+        // Only inside, not a folder whose name merely starts the same.
+        assert!(check_video_dir(&root.join("WindowsStuff"), &sys).is_ok());
+        assert!(check_video_dir(&root.join("Steam").join("gamerecordings").join("x"), &sys).is_err());
+        assert!(check_video_dir(std::path::Path::new("relative"), &sys).is_err());
+        let drive = std::path::Path::new(if cfg!(windows) { "C:\\" } else { "/" });
+        assert!(check_video_dir(drive, &sys).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn follows_only_kovaaks() {
+        let g = |exe: &str| GameConfig { exe: exe.into(), color: None };
+        let kept = supported_games(vec![g("AimLab_tb.exe"), g("fpsaimtrainer-win64-shipping.exe"), g("cmd.exe"), g("")]);
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].exe.eq_ignore_ascii_case(KOVAAKS_EXE));
     }
 
     #[test]

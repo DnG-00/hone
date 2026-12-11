@@ -36,11 +36,30 @@ async function ensurePermission(handle: FileSystemDirectoryHandle): Promise<void
 
 const aborted = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
+/** Largest stats file read (bytes), as the desktop app. Real ones are a few KB to a few hundred. */
+export const MAX_STATS_BYTES = 4 << 20;
+
+/** As the desktop app: a plain "… Stats.csv" file name, no folders. */
+export const isStatsName = (n: string) => n.endsWith(' Stats.csv') && !/[/\\:]/.test(n);
+
+/**
+ * Whether a picked folder is KovaaK's stats folder: it holds stats files, or it's
+ * the `stats` folder of an install with no runs yet (the browser doesn't say
+ * where a folder is, so only its own name can be checked).
+ */
+export function checkStatsFolder(name: string, fileNames: readonly string[]): void {
+  if (fileNames.some(isStatsName) || name.toLowerCase() === 'stats') return;
+  throw new Error(`"${name}" isn't KovaaK's stats folder: it has no "… Stats.csv" files. It's usually …\\steamapps\\common\\FPSAimTrainer\\FPSAimTrainer\\stats.`);
+}
+
 /** Let the user pick the stats folder. Returns null if cancelled. */
 export async function pickWebDir(): Promise<WebStatsDir | null> {
   if (canRememberDir) {
     try {
       const handle = await window.showDirectoryPicker!({ id: 'kovaaks-stats', mode: 'read' });
+      const names: string[] = [];
+      for await (const entry of handle.values()) if (entry.kind === 'file') names.push(entry.name);
+      checkStatsFolder(handle.name, names);
       await setMeta(HANDLE_KEY, handle);
       return { kind: 'handle', handle };
     } catch (e) {
@@ -52,6 +71,10 @@ export async function pickWebDir(): Promise<WebStatsDir | null> {
   if (!files?.length) return null;
   // "stats/2024.01.01-....csv" → "stats".
   const name = files[0].webkitRelativePath.split('/')[0] || 'stats';
+  checkStatsFolder(
+    name,
+    files.filter((f) => f.webkitRelativePath.split('/').length <= 2).map((f) => f.name),
+  );
   await setMeta(NAME_KEY, name);
   return { kind: 'files', name, files };
 }
@@ -90,8 +113,11 @@ const readFiles =
     Promise.all(
       names.map(async (name) => {
         try {
+          if (!isStatsName(name)) return { name, error: 'not a stats file' };
           const file = await get(name);
-          return file ? { name, text: await file.text() } : { name, error: 'not found' };
+          if (!file) return { name, error: 'not found' };
+          if (file.size > MAX_STATS_BYTES) return { name, error: 'too large for a stats file' };
+          return { name, text: await file.text() };
         } catch (e) {
           return { name, error: e instanceof Error ? e.message : String(e) };
         }

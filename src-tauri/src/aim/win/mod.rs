@@ -5,20 +5,17 @@
 mod capture;
 mod input;
 
-use super::{Aim, GameConfig, WindowInfo};
+use super::{Aim, GameConfig};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible,
-};
-use windows::core::{BOOL, PWSTR};
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GetWindowThreadProcessId};
+use windows::core::PWSTR;
 
 /// Bumped on every start, so threads from an earlier start stop.
 static GENERATION: AtomicU32 = AtomicU32::new(0);
@@ -99,32 +96,3 @@ pub fn focused_game(games: &[GameConfig]) -> Option<Focus> {
     }
 }
 
-unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
-    unsafe {
-        let out = &mut *(lp.0 as *mut Vec<WindowInfo>);
-        if IsWindowVisible(hwnd).as_bool() {
-            let len = GetWindowTextLengthW(hwnd);
-            let pid = window_pid(hwnd);
-            if len > 0 && pid != std::process::id() {
-                let mut buf = vec![0u16; len as usize + 1];
-                let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
-                if let Some(exe) = process_name(pid) {
-                    if !out.iter().any(|w| w.exe.eq_ignore_ascii_case(&exe)) {
-                        out.push(WindowInfo { exe, title: String::from_utf16_lossy(&buf[..n]) });
-                    }
-                }
-            }
-        }
-        BOOL(1)
-    }
-}
-
-/// Visible top-level windows of other programs, one per executable.
-pub fn list_windows() -> Vec<WindowInfo> {
-    let mut out: Vec<WindowInfo> = Vec::new();
-    unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut out as *mut _ as isize));
-    }
-    out.sort_by_key(|w| w.exe.to_lowercase());
-    out
-}

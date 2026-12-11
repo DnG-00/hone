@@ -37,12 +37,12 @@ export function AimEmpty({ settings }: { settings?: AimSettings }) {
         </Button>
       }
     >
-      Hone records your mouse and the targets while your aim trainer is focused, then shows how you miss: overshooting,
+      Hone records your mouse and the targets while KovaaK's is focused, then shows how you miss: overshooting,
       stopping short, clicking early or late, trailing a moving target.
     </Empty>
   ) : (
     <Empty title="No recordings yet">
-      Play a scenario in one of your aim trainers; the recording appears here a few seconds after the targets stop.
+      Play a scenario in KovaaK's; the recording appears here a few seconds after the targets stop.
     </Empty>
   );
 }

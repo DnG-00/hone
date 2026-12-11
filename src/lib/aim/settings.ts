@@ -60,11 +60,8 @@ export interface AimSettings {
 
 export const KOVAAKS_EXE = 'FPSAimTrainer-Win64-Shipping.exe';
 
-export const DEFAULT_GAMES: AimGame[] = [
-  { exe: KOVAAKS_EXE, name: "KovaaK's", hfov: null, cm360: null, dpi: null, color: null },
-  { exe: 'AimLab_tb.exe', name: 'Aim Lab', hfov: null, cm360: null, dpi: null, color: null },
-  { exe: 'Aimbeast.exe', name: 'Aimbeast', hfov: null, cm360: null, dpi: null, color: null },
-];
+/** KovaaK's only for now: support for other aim trainers is in progress (the capture also refuses others). */
+export const DEFAULT_GAMES: AimGame[] = [{ exe: KOVAAKS_EXE, name: "KovaaK's", hfov: null, cm360: null, dpi: null, color: null }];
 
 export const DEFAULT_SETTINGS: AimSettings = {
   enabled: false,
@@ -96,6 +93,8 @@ export async function loadAimSettings(): Promise<AimSettings> {
 export function migrateAimSettings(saved: Partial<AimSettings> | undefined): AimSettings {
   const s = { ...DEFAULT_SETTINGS, ...saved };
   if (saved && (saved.version ?? 1) < 2) s.steamVideo = true;
+  // KovaaK's only (keeping its own FOV, sensitivity and colour); other games saved before are dropped.
+  s.games = [s.games?.find((g) => isKovaaks(g.exe.trim())) ?? DEFAULT_GAMES[0]];
   s.version = DEFAULT_SETTINGS.version;
   return s;
 }
