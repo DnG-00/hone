@@ -67,5 +67,32 @@ export async function steamClip(folder: string, start: number, end: number): Pro
   return invoke<SteamClip>('aim_steam_clip', { folder: folder || null, start, end });
 }
 
-/** URL the webview can play a video file from. */
-export const videoSrc = (path: string) => convertFileSrc(path);
+/**
+ * URL the webview can play a video file from. A compressed video gets its own URL
+ * (the app ignores the query), so nothing cached from the original is mixed in.
+ */
+export const videoSrc = (path: string, compressed?: boolean) => convertFileSrc(path) + (compressed ? '?c' : '');
+
+/** Replace a video with a smaller copy (see compressVideos.ts); returns the new size. */
+export async function replaceVideo(name: string, data: ArrayBuffer): Promise<number> {
+  // Raw bytes, not JSON: the name goes in a header.
+  return invoke<number>('aim_replace_video', new Uint8Array(data), { headers: { name } });
+}
+
+/** Videos open in the page (playing, being measured or exported), by name: not replaced meanwhile. */
+const open = new Map<string, number>();
+
+/** Mark a video open until the returned function is called. */
+export function holdVideo(name: string): () => void {
+  open.set(name, (open.get(name) ?? 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const n = (open.get(name) ?? 1) - 1;
+    if (n > 0) open.set(name, n);
+    else open.delete(name);
+  };
+}
+
+export const videoOpen = (name: string) => open.has(name);

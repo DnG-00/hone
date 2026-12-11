@@ -2,13 +2,13 @@
 // the mouse trail, shot markers, tracking-miss stretches and timeline. Used by
 // the recording page and the Advice card's evidence clips, so both look and
 // behave the same.
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { MISS_COLORS, MISS_KINDS, MISS_LABELS, type AimAnalysis } from '../../lib/aim/analysis';
 import { FLICK_COLORS, shotMarks, TRACK_COLORS, trackSpans } from '../../lib/aim/overlay';
 import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import { buildReplay } from '../../lib/aim/replay';
 import type { AimRecording } from '../../lib/aim/store';
-import { videoSrc } from '../../lib/aim/videos';
+import { holdVideo, videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { ExportVideoButton } from './ExportVideoButton';
 import { Replay, type LegendItem } from './Replay';
@@ -45,7 +45,10 @@ export function RecordingReplay({
   const marks = useMemo(() => shotMarks(analysis), [analysis]);
   const spans = useMemo(() => trackSpans(analysis), [analysis]);
   const v = rec.video;
-  const video = useMemo(() => (v ? { src: videoSrc(v.path), start: v.start, offset: v.offset ?? 0, sync: v.sync } : null), [v]);
+  // Not replaced by a compressed copy while it's on screen.
+  const name = v?.name;
+  useEffect(() => (name ? holdVideo(name) : undefined), [name]);
+  const video = useMemo(() => (v ? { src: videoSrc(v.path, v.compressed), start: v.start, offset: v.offset ?? 0, sync: v.sync } : null), [v]);
   // Measured on the recording page only, not in a short clip.
   const { measuring, measure } = useVideoSync(rec, frames, units.screenW, !compact);
 

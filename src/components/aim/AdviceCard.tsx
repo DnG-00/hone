@@ -7,7 +7,7 @@ import { momentsFor } from '../../lib/aim/evidenceCache';
 import type { AimRecording } from '../../lib/aim/store';
 import type { AimType } from '../../lib/analysis';
 import { scenarioKey } from '../../lib/benchmark';
-import { videoSrc } from '../../lib/aim/videos';
+import { holdVideo, videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { fmtDay } from '../../lib/format';
 import { href } from '../../lib/router';
@@ -187,6 +187,8 @@ function EvidenceTile({ group, recs, evidence, onPlay }: { group: string; recs: 
     };
   }, [source, group]);
   const v = source?.video;
+  const name = v?.name;
+  useEffect(() => (name ? holdVideo(name) : undefined), [name]);
   const at = v && moment ? Math.max(0, (moment.t - (v.start + (v.offset ?? 0))) / 1000) : null;
   const el = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
@@ -213,7 +215,7 @@ function EvidenceTile({ group, recs, evidence, onPlay }: { group: string; recs: 
       {v && at !== null ? (
         <video
           ref={el}
-          src={videoSrc(v.path)}
+          src={videoSrc(v.path, v.compressed)}
           muted
           playsInline
           preload="metadata"

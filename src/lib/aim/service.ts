@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { backfillKillLogs, isDesktop } from '../desktop';
+import { compressNextVideo, retryFailedVideos } from './compressVideos';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
@@ -34,6 +35,11 @@ const listeners = new Set<() => void>();
 
 function setStatus(s: AimStatus) {
   status = s;
+  if (playing()) {
+    lastPlaying = Date.now();
+    // Leave the graphics card to the game.
+    compressing?.abort();
+  }
   listeners.forEach((l) => l());
 }
 
@@ -45,6 +51,37 @@ export function useAimStatus(): AimStatus {
     },
     () => status,
   );
+}
+
+// ---- compressing videos ---------------------------------------------------
+
+/** Compress videos only after this long (ms) without playing (an aim game focused). */
+const COMPRESS_IDLE_MS = 60_000;
+const COMPRESS_CHECK_MS = 15_000;
+/** Counts from start-up, so starting the app doesn't begin with heavy work. */
+let lastPlaying = Date.now();
+let compressing: AbortController | null = null;
+
+const playing = () => status.state === 'recording' || status.state === 'warning';
+
+/** Compress saved videos one at a time (see compressVideos.ts) while you're not playing. */
+async function compressVideos() {
+  const quality = settings?.compressVideos;
+  if (!quality || quality === 'off' || compressing || playing() || Date.now() - lastPlaying < COMPRESS_IDLE_MS) return;
+  const ctrl = (compressing = new AbortController());
+  try {
+    while (!ctrl.signal.aborted && (await compressNextVideo(quality, ctrl.signal)));
+  } finally {
+    compressing = null;
+  }
+}
+
+/** Try the videos given up on again, starting now (if you're not playing). */
+export async function retryVideoCompression(): Promise<void> {
+  await retryFailedVideos();
+  // Asked for from the settings: no need to wait for a quiet minute.
+  if (!playing()) lastPlaying = 0;
+  void compressVideos().catch((e) => console.warn('compress videos', e));
 }
 
 // ---- draining -------------------------------------------------------------
@@ -142,6 +179,7 @@ async function flush(now: number) {
 export async function applyAimSettings(next: AimSettings): Promise<void> {
   // A changed PB scope applies on the next pass.
   if (settings && settings.autoKeepPbs !== next.autoKeepPbs) autoKeepDue = true;
+  if (next.compressVideos !== settings?.compressVideos) compressing?.abort();
   settings = next;
   if (!isDesktop) return;
   const s = await invoke<AimStatus>('aim_configure', {
@@ -185,6 +223,7 @@ export async function startAimService(): Promise<void> {
   const s = await loadAimSettings();
   // Before anything lists, clips or plays videos.
   await setVideoFolder(s.videoFolder).catch((e) => console.warn('video folder', e));
+  setInterval(() => void compressVideos().catch((e) => console.warn('compress videos', e)), COMPRESS_CHECK_MS);
   await pruneRecordings(s);
   await applyAimSettings(s);
   // In the background: summaries saved by an older analysis.

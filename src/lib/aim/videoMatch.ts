@@ -22,6 +22,10 @@ export type VideoRef = Pick<VideoFile, 'name' | 'path' | 'start' | 'bytes'> & {
    * not measured yet.
    */
   sync?: 'auto' | 'manual' | 'failed';
+  /** Replaced by a smaller copy (see compressVideos.ts), or found not worth it: not compressed again. */
+  compressed?: boolean;
+  /** Compressing failed every time it was tried: not tried again unless asked (retryFailedVideos). */
+  compressFailed?: boolean;
 };
 
 /**

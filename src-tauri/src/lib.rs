@@ -148,6 +148,7 @@ pub fn run() {
             aim::aim_save_debug,
             aim::aim_videos,
             aim::aim_delete_video,
+            aim::aim_replace_video,
             aim::aim_delete_all_videos,
             aim::aim_set_video_dir,
             aim::aim_pick_video_dir,

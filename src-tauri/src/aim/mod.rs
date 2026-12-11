@@ -396,6 +396,32 @@ pub fn aim_delete_video(app: AppHandle, name: String) -> Result<(), String> {
     }
 }
 
+/// Replace a video with a smaller copy of it (compressed in the page). The copy is
+/// the raw request body (not JSON, which would make it several times larger), the
+/// file name the `name` header (only names Hone writes). Returns the new size.
+/// Fails, leaving the video as it was, if it can't be replaced (e.g. it's open).
+#[tauri::command]
+pub fn aim_replace_video(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<u64, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("Expected the video's bytes.".into()) };
+    let name = request.headers().get("name").and_then(|v| v.to_str().ok()).ok_or("Missing the video's name.")?;
+    if videofmt::parse_video_name(name).is_none() {
+        return Err("not a recording video".into());
+    }
+    let dir = video_dir(&app)?;
+    let path = dir.join(name);
+    if !path.exists() {
+        return Err("The video is gone.".into());
+    }
+    // Written beside it, then swapped in: never a half-written video.
+    let tmp = dir.join(format!("{name}.compressing"));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("Couldn't write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Couldn't replace {name}: {e}")
+    })?;
+    Ok(bytes.len() as u64)
+}
+
 /// Delete all finished videos.
 #[tauri::command]
 pub fn aim_delete_all_videos(app: AppHandle) -> Result<(), String> {

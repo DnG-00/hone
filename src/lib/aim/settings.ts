@@ -48,6 +48,8 @@ export interface AimSettings {
   autoKeepPbs: 'benchmarks' | 'all' | 'off';
   /** Folder for the video copies; empty = the app data folder. */
   videoFolder: string;
+  /** Re-encode videos smaller while you're not playing: at high or medium quality, or not at all. */
+  compressVideos: 'medium' | 'high' | 'off';
   /** Copy Steam's background game recording of each recording (desktop app). */
   steamVideo: boolean;
   /** Steam's game recording folder; empty = find it automatically. */
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: AimSettings = {
   dropUnfinished: true,
   autoKeepPbs: 'benchmarks',
   videoFolder: '',
+  compressVideos: 'medium',
   steamVideo: true,
   steamFolder: '',
   version: 2,

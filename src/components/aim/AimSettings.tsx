@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import { formatBytes } from '../../lib/aim/format';
 import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
-import { listWindows, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
+import { listWindows, retryVideoCompression, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
 import type { AimGame, AimSettings as Settings, ColorRange } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
 import { pickVideoFolder, resetVideoFolder, setVideoFolder, steamInfo, type SteamInfo, type VideoFolder as Folder } from '../../lib/aim/videos';
@@ -426,6 +426,9 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
   const recs = useLiveQuery(() => db.aimRecordings.toArray(), []);
   const bytes = useLiveQuery(storageBytes, []);
   const kept = recs?.filter(isKept).length ?? 0;
+  const videos = new Map((recs ?? []).flatMap((r) => (r.video ? [[r.video.name, r.video] as const] : [])));
+  const compressed = [...videos.values()].filter((v) => v.compressed).length;
+  const failedVideos = [...videos.values()].filter((v) => v.compressFailed).length;
 
   const rules: CleanupRules = {
     retentionDays: parseRule(draft.retentionDays),
@@ -518,6 +521,32 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
               />
             )}
           </Field>
+          <Field
+            label="Compress videos"
+            hint={`Re-encodes each saved video once, while you're not playing (it stops when a game is focused). Medium is about 8× smaller than Steam's footage, High about 4×; both look the same in the replay.${videos.size ? ` ${compressed} of ${plural(videos.size, 'video')} done.` : ''}`}
+          >
+            {(id) => (
+              <Select
+                id={id}
+                className="w-56"
+                value={s.compressVideos}
+                onChange={(compressVideos) => void update({ ...s, compressVideos })}
+                options={[
+                  { value: 'medium', label: 'Medium (smallest)' },
+                  { value: 'high', label: 'High' },
+                  { value: 'off', label: 'Off' },
+                ]}
+              />
+            )}
+          </Field>
+          {failedVideos > 0 && s.compressVideos !== 'off' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+              {plural(failedVideos, 'video')} couldn't be compressed after 3 tries, so {failedVideos === 1 ? "it's" : "they're"} kept as they are.
+              <Button size="sm" variant="ghost" onClick={() => void retryVideoCompression()}>
+                Try again
+              </Button>
+            </div>
+          )}
           <div className="border-t border-line pt-4">
             <Switch
               checked={s.dropUnfinished}

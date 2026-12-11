@@ -16,7 +16,7 @@ import { captionAt, cssVar, drawCaption, drawOverlay, shotIndex, shotMarks, span
 import type { RecordingAnalysis } from './recordingAnalysis';
 import { buildReplay, indexAt } from './replay';
 import type { AimRecording } from './store';
-import { videoSrc } from './videos';
+import { holdVideo, videoSrc } from './videos';
 
 /** The overlay is drawn as on a replay this wide (px), then scaled to the video: lines keep their on-screen weight. */
 const OVERLAY_WIDTH = 960;
@@ -55,7 +55,8 @@ export async function exportRecordingVideo({ rec, data, from = 0, to, onProgress
   // Video seconds ↔ replay ms, as the replay lines them up.
   const vStart = v.start + (v.offset ?? 0);
 
-  const input = new Input({ source: new UrlSource(videoSrc(v.path)), formats: ALL_FORMATS });
+  const input = new Input({ source: new UrlSource(videoSrc(v.path, v.compressed)), formats: ALL_FORMATS });
+  const release = holdVideo(v.name);
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error("The saved video couldn't be read.");
@@ -107,5 +108,6 @@ export async function exportRecordingVideo({ rec, data, from = 0, to, onProgress
     return new Blob([output.target.buffer!], { type: 'video/mp4' });
   } finally {
     input.dispose();
+    release();
   }
 }

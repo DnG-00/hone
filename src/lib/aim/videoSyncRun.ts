@@ -4,7 +4,7 @@
 // frame.
 import type { ColorRange } from './settings';
 import type { AimFrame } from './types';
-import { videoSrc } from './videos';
+import { holdVideo, videoSrc } from './videos';
 import {
   atEdge,
   bestOffset,
@@ -122,7 +122,8 @@ async function measureWithin(
   v.preload = 'auto';
   // Needed to read the pixels: the video comes from another origin (the asset protocol).
   v.crossOrigin = 'anonymous';
-  v.src = videoSrc(video.path);
+  v.src = videoSrc(video.path, video.compressed);
+  const release = holdVideo(video.name);
   try {
     await within(
       new Promise<void>((resolve, reject) => {
@@ -171,6 +172,7 @@ async function measureWithin(
     }
     return best && best.score >= MIN_SCORE ? best : null;
   } finally {
+    release();
     v.pause();
     v.removeAttribute('src');
     v.load();
