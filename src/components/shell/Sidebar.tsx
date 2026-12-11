@@ -131,7 +131,7 @@ function StatsStatus() {
         {failed.length > 0 && (
           <>
             {' · '}
-            <a className="text-bad hover:underline" href={href({ page: 'settings', tab: 'data' })}>
+            <a className="text-bad hover:underline" href={href({ page: 'settings', tab: 'games' })}>
               {failed.length} failed
             </a>
           </>

@@ -92,12 +92,12 @@ function NoRuns() {
       title="No KovaaK's runs yet"
       action={
         <Button asChild>
-          <a href={href({ page: 'settings', tab: 'data' })}>Stats folder settings</a>
+          <a href={href({ page: 'settings', tab: 'games' })}>Stats folder settings</a>
         </Button>
       }
     >
       Benchmarks and Analysis rank your KovaaK's scores. Hone reads them from the stats folder, which it finds through
-      Steam and watches for new runs. If it isn't found, choose it in Settings → Data.
+      Steam and watches for new runs. If it isn't found, choose it in Settings → Games & folders.
     </Empty>
   );
 }

@@ -1,21 +1,26 @@
 import { FolderOpen, RefreshCw } from 'lucide-react';
 import { href } from '../../lib/router';
 import { changeStatsDir, rescanStats, useStatsSync } from '../../lib/statsSync';
-import { CaptureSettings, DebugSettings, StorageSettings, VideoSettings } from '../aim/AimSettings';
+import { CaptureSettings, DebugSettings, GamesAndFolders, StorageSettings, VideoSettings } from '../aim/AimSettings';
 import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, TabList, TabPanel, Tabs } from '../ui';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ReplayColourSettings } from './ReplayColourSettings';
 
 const SETTINGS_TABS = [
   { value: 'capture', label: 'Capture' },
+  // Everything that points Hone at a folder or a program, in one place.
+  { value: 'games', label: 'Games & folders' },
   { value: 'video', label: 'Video' },
   { value: 'storage', label: 'Storage' },
   { value: 'appearance', label: 'Appearance' },
-  { value: 'data', label: 'Data' },
 ] as const;
 
+/** Tabs that were merged into another (old links still land in the right place). */
+const MOVED: Record<string, string> = { data: 'games' };
+
 export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
-  const current = SETTINGS_TABS.some((t) => t.value === tab) ? tab : 'capture';
+  const wanted = MOVED[tab] ?? tab;
+  const current = SETTINGS_TABS.some((t) => t.value === wanted) ? wanted : 'capture';
   return (
     // One step larger than the shared components' defaults, for this page only;
     // card headings (`h3.text-xs`) two steps, so they stand out.
@@ -26,6 +31,11 @@ export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
           <TabList tabs={[...SETTINGS_TABS]} />
           <TabPanel value="capture">
             <CaptureSettings />
+            <DebugSettings />
+          </TabPanel>
+          <TabPanel value="games">
+            <StatsFolderCard />
+            <GamesAndFolders />
           </TabPanel>
           <TabPanel value="video">
             <VideoSettings />
@@ -36,10 +46,6 @@ export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
           <TabPanel value="appearance">
             <AppearanceSettings />
             <ReplayColourSettings />
-          </TabPanel>
-          <TabPanel value="data">
-            <StatsFolderCard />
-            <DebugSettings />
           </TabPanel>
         </Tabs>
       </HintTooltips>

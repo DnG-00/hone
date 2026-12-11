@@ -40,7 +40,7 @@ export function CaptureSettings() {
           <PrivacyNote title="What aim capture reads and keeps">
             <p>
               It <strong className="font-medium text-ink">reads your screen</strong> (the monitor the game is on, like OBS
-              does) only while a game in the list below is the focused window. Frames are analysed in memory and
+              does) only while one of your games (Games &amp; folders tab) is the focused window. Frames are analysed in memory and
               discarded straight away; no screenshots or video are saved.
             </p>
             <p>
@@ -54,7 +54,6 @@ export function CaptureSettings() {
           </PrivacyNote>
         </CardBody>
       </Section>
-      <GamesCard s={s} update={update} />
       <Section title="Performance">
         <CardBody className="flex flex-wrap gap-x-8 gap-y-4">
           <Field label="Frames analysed per second" hint="Higher is smoother; lowers itself if the PC can't keep up.">
@@ -271,12 +270,26 @@ export function VideoSettings() {
   return (
     <>
       <SteamVideo s={s} update={update} />
+      <CompressVideos s={s} update={update} />
+    </>
+  );
+}
+
+/** The games to capture, and the folders for video (the stats folder's card is in SettingsPage). */
+export function GamesAndFolders() {
+  const { s, update } = useAimSettings();
+  if (!s) return null;
+  return (
+    <>
+      <GamesCard s={s} update={update} />
+      <SteamFolder s={s} update={update} />
       <VideoFolder s={s} update={update} />
     </>
   );
 }
 
-function SteamVideo({ s, update }: { s: Settings; update: Update }) {
+/** Steam's recording folders as found (or as picked), checked every 15 s while Steam video is on. */
+function useSteamInfo(s: Settings) {
   const [info, setInfo] = useState<(SteamInfo & { at: number }) | null>(null);
   useEffect(() => {
     if (!s.steamVideo) return;
@@ -292,11 +305,11 @@ function SteamVideo({ s, update }: { s: Settings; update: Update }) {
       clearInterval(t);
     };
   }, [s.steamVideo, s.steamFolder]);
+  return info;
+}
 
-  const choose = async () => {
-    const dir = await open({ directory: true, title: "Select Steam's game recording folder" });
-    if (typeof dir === 'string') await update({ ...s, steamFolder: dir });
-  };
+function SteamVideo({ s, update }: { s: Settings; update: Update }) {
+  const info = useSteamInfo(s);
   const recent = info?.newest != null && info.at - info.newest < 10 * 60_000;
 
   return (
@@ -313,32 +326,13 @@ function SteamVideo({ s, update }: { s: Settings; update: Update }) {
         />
         <PrivacyNote title="Saved video shows your whole screen" tone="caution">
           The copies are real video of the game window, so anything on screen during a scenario is in them: overlays,
-          notifications, chat or your name. They stay on this PC in the video folder below until the cleanup rules or
-          you delete them.
+          notifications, chat or your name. They stay on this PC in the video folder (Games &amp; folders tab) until the
+          cleanup rules or you delete them.
         </PrivacyNote>
-        {s.steamVideo && (
-          <Field label="Steam recording folder" hint={s.steamFolder ? 'Chosen by you.' : 'Found automatically.'}>
-            {() => (
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="rounded-ui bg-surface-2 px-2.5 py-1.5 text-xs break-all">
-                  {info === null ? '…' : (info.roots[0] ?? (s.steamFolder ? 'not a Steam recording folder' : 'not found'))}
-                </code>
-                <Button size="sm" icon={<FolderOpen />} onClick={choose}>
-                  Choose…
-                </Button>
-                {s.steamFolder && (
-                  <Button size="sm" variant="ghost" onClick={() => update({ ...s, steamFolder: '' })}>
-                    Find automatically
-                  </Button>
-                )}
-              </div>
-            )}
-          </Field>
-        )}
         {s.steamVideo && info && info.roots.length === 0 && (
           <p className="text-xs text-warn">
-            Hone can't find Steam's recordings. If you moved the folder in Steam's Game Recording settings, choose it
-            here (the folder that holds <span className="font-mono">gamerecordings</span>, or that folder itself).
+            Hone can't find Steam's recordings. If you moved the folder in Steam's Game Recording settings, choose it in
+            the Games &amp; folders tab.
           </p>
         )}
         {s.steamVideo && info && info.roots.length > 0 && (
@@ -350,6 +344,50 @@ function SteamVideo({ s, update }: { s: Settings; update: Update }) {
                 : 'No footage yet. Check that background recording is on in Steam.'}{' '}
             Steam's own buffer has its own size limit in Steam's Game Recording settings.
           </p>
+        )}
+      </CardBody>
+    </Section>
+  );
+}
+
+function SteamFolder({ s, update }: { s: Settings; update: Update }) {
+  const info = useSteamInfo(s);
+  const choose = async () => {
+    const dir = await open({ directory: true, title: "Select Steam's game recording folder" });
+    if (typeof dir === 'string') await update({ ...s, steamFolder: dir });
+  };
+  return (
+    <Section title="Steam recording folder" description="Where Steam keeps its background recording, for the replay video.">
+      <CardBody className="space-y-3">
+        {s.steamVideo ? (
+          <>
+            <Field label="Folder" hint={s.steamFolder ? 'Chosen by you.' : 'Found automatically.'}>
+              {() => (
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="rounded-ui bg-surface-2 px-2.5 py-1.5 text-xs break-all">
+                    {info === null ? '…' : (info.roots[0] ?? (s.steamFolder ? 'not a Steam recording folder' : 'not found'))}
+                  </code>
+                  <Button size="sm" icon={<FolderOpen />} onClick={choose}>
+                    Choose…
+                  </Button>
+                  {s.steamFolder && (
+                    <Button size="sm" variant="ghost" onClick={() => update({ ...s, steamFolder: '' })}>
+                      Find automatically
+                    </Button>
+                  )}
+                </div>
+              )}
+            </Field>
+            {info && info.roots.length === 0 && (
+              <p className="text-xs text-warn">
+                Hone can't find Steam's recordings. If you moved the folder in Steam's Game Recording settings, choose
+                it here (the folder that holds <span className="font-mono">gamerecordings</span>, or that folder
+                itself).
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-sm text-ink-3">Only used when Steam video is on (Video tab).</p>
         )}
       </CardBody>
     </Section>
@@ -399,6 +437,49 @@ function VideoFolder({ s, update }: { s: Settings; update: Update }) {
   );
 }
 
+function CompressVideos({ s, update }: { s: Settings; update: Update }) {
+  const recs = useLiveQuery(() => db.aimRecordings.toArray(), []);
+  const videos = new Map((recs ?? []).flatMap((r) => (r.video ? [[r.video.name, r.video] as const] : [])));
+  const compressed = [...videos.values()].filter((v) => v.compressed).length;
+  const failed = [...videos.values()].filter((v) => v.compressFailed).length;
+  return (
+    <Section
+      title="Compression"
+      description="Steam records at a high fixed quality, far more than a replay needs. Hone re-encodes each saved video once, while you're not playing (it stops when a game is focused)."
+    >
+      <CardBody className="space-y-3">
+        <Field
+          label="Compress videos"
+          hint={`Medium is about 8× smaller than Steam's footage, High about 4×; both look the same in the replay.${videos.size ? ` ${compressed} of ${plural(videos.size, 'video')} done.` : ''}`}
+        >
+          {(id) => (
+            <Select
+              id={id}
+              className="w-56"
+              value={s.compressVideos}
+              onChange={(compressVideos) => void update({ ...s, compressVideos })}
+              options={[
+                { value: 'medium', label: 'Medium (smallest)' },
+                { value: 'high', label: 'High' },
+                { value: 'off', label: 'Off' },
+              ]}
+            />
+          )}
+        </Field>
+        {failed > 0 && s.compressVideos !== 'off' && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+            {plural(failed, 'video')} couldn't be compressed after 3 tries, so {failed === 1 ? "it's" : "they're"} kept
+            as they are.
+            <Button size="sm" variant="ghost" onClick={() => void retryVideoCompression()}>
+              Try again
+            </Button>
+          </div>
+        )}
+      </CardBody>
+    </Section>
+  );
+}
+
 // ---- Storage ---------------------------------------------------------------
 
 const RULES: { key: keyof CleanupRules; label: string; unit: string }[] = [
@@ -426,9 +507,6 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
   const recs = useLiveQuery(() => db.aimRecordings.toArray(), []);
   const bytes = useLiveQuery(storageBytes, []);
   const kept = recs?.filter(isKept).length ?? 0;
-  const videos = new Map((recs ?? []).flatMap((r) => (r.video ? [[r.video.name, r.video] as const] : [])));
-  const compressed = [...videos.values()].filter((v) => v.compressed).length;
-  const failedVideos = [...videos.values()].filter((v) => v.compressFailed).length;
 
   const rules: CleanupRules = {
     retentionDays: parseRule(draft.retentionDays),
@@ -521,32 +599,6 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
               />
             )}
           </Field>
-          <Field
-            label="Compress videos"
-            hint={`Re-encodes each saved video once, while you're not playing (it stops when a game is focused). Medium is about 8× smaller than Steam's footage, High about 4×; both look the same in the replay.${videos.size ? ` ${compressed} of ${plural(videos.size, 'video')} done.` : ''}`}
-          >
-            {(id) => (
-              <Select
-                id={id}
-                className="w-56"
-                value={s.compressVideos}
-                onChange={(compressVideos) => void update({ ...s, compressVideos })}
-                options={[
-                  { value: 'medium', label: 'Medium (smallest)' },
-                  { value: 'high', label: 'High' },
-                  { value: 'off', label: 'Off' },
-                ]}
-              />
-            )}
-          </Field>
-          {failedVideos > 0 && s.compressVideos !== 'off' && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-              {plural(failedVideos, 'video')} couldn't be compressed after 3 tries, so {failedVideos === 1 ? "it's" : "they're"} kept as they are.
-              <Button size="sm" variant="ghost" onClick={() => void retryVideoCompression()}>
-                Try again
-              </Button>
-            </div>
-          )}
           <div className="border-t border-line pt-4">
             <Switch
               checked={s.dropUnfinished}
@@ -581,7 +633,7 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
   );
 }
 
-// ---- Data ------------------------------------------------------------------
+// ---- Debugging (Capture tab) ------------------------------------------------
 
 /** Debug frames for checking detection on a new game. */
 export function DebugSettings() {
