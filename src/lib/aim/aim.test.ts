@@ -470,6 +470,14 @@ describe('tracking states and events', () => {
       expect(m.endT - T0).toBeGreaterThan(1380);
     });
 
+    it("doesn't count the flick to the next target as behind or ahead", () => {
+      // Target 2 moves, so the trip to it would otherwise read as behind it.
+      const moving = { id: 2, pos: (t: number) => [20 + 0.01 * (t - 1000), 0] as [number, number], r: 1, from: 1000, to: 1e9 };
+      const a = analyse(simulate(3000, (t) => [t < 1150 ? 0 : t < 1700 ? ease(0, 25.5, 1150, 1700)(t) : 20 + 0.01 * (t - 1000), 0], [at(1, 0, 0, 1000), moving]), held(3000), UNITS);
+      const flick = a.track!.states.filter((_, i) => i >= 138 && i < 192);
+      expect(flick.filter((s) => s === 'behind' || s === 'ahead')).toEqual([]);
+    });
+
     it('also when you go for another target while the first is still there', () => {
       expect(misses(flickTo(20), [at(1, 0, 0, 1e9), at(2, 20, 0, 1e9)])).toEqual(['switch landed']);
     });

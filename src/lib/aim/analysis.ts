@@ -1097,6 +1097,12 @@ function trackingCore(
   });
   closeRun();
   misses.sort((a, b) => a.t - b.t);
+  // During a flick (after a dash, or to the next target) you're moving to a
+  // target, not tracking one: not behind or ahead of it.
+  w = 0;
+  frames.forEach((f, i) => {
+    if ((states[i] === 'behind' || states[i] === 'ahead') && inDash(f.t)) states[i] = 'off';
+  });
 
   const shares = Object.fromEntries(TRACK_STATES.map((k) => [k, 0])) as Record<TrackState, number>;
   for (const s of samples) shares[states[s.i] ?? 'off'] += 1 / samples.length;
