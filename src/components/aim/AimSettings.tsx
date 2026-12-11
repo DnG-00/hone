@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import { formatBytes } from '../../lib/aim/format';
 import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
-import { listWindows, retryVideoCompression, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
+import { listWindows, retryVideoCompression, saveDebugFrames, useAimStatus, useCompressProgress, type WindowInfo } from '../../lib/aim/service';
 import type { AimGame, AimSettings as Settings, ColorRange } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
 import { pickVideoFolder, resetVideoFolder, setVideoFolder, steamInfo, type SteamInfo, type VideoFolder as Folder } from '../../lib/aim/videos';
@@ -442,6 +442,7 @@ function CompressVideos({ s, update }: { s: Settings; update: Update }) {
   const videos = new Map((recs ?? []).flatMap((r) => (r.video ? [[r.video.name, r.video] as const] : [])));
   const compressed = [...videos.values()].filter((v) => v.compressed).length;
   const failed = [...videos.values()].filter((v) => v.compressFailed).length;
+  const running = useCompressProgress();
   return (
     <Section
       title="Compression"
@@ -466,6 +467,13 @@ function CompressVideos({ s, update }: { s: Settings; update: Update }) {
             />
           )}
         </Field>
+        {running && (
+          <p className="flex items-center gap-2 text-xs text-ink-2">
+            <span className="inline-block size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
+            Compressing now: {Math.floor(running.done * 100)}% of this video,{' '}
+            {running.left === 1 ? 'the last one' : `${running.left} left`}.
+          </p>
+        )}
         {failed > 0 && s.compressVideos !== 'off' && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
             {plural(failed, 'video')} couldn't be compressed after 3 tries, so {failed === 1 ? "it's" : "they're"} kept

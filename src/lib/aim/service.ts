@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { backfillKillLogs, isDesktop } from '../desktop';
-import { compressNextVideo, retryFailedVideos } from './compressVideos';
+import { compressNextVideo, retryFailedVideos, videosToCompress } from './compressVideos';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
@@ -64,15 +64,47 @@ let compressing: AbortController | null = null;
 
 const playing = () => status.state === 'recording' || status.state === 'warning';
 
+/** A video being compressed: share of it done (0–1), and videos left counting it. */
+export interface CompressProgress {
+  done: number;
+  left: number;
+}
+let progress: CompressProgress | null = null;
+const progressListeners = new Set<() => void>();
+
+function setProgress(p: CompressProgress | null) {
+  progress = p;
+  progressListeners.forEach((l) => l());
+}
+
+/** The compression running now, or null. */
+export function useCompressProgress(): CompressProgress | null {
+  return useSyncExternalStore(
+    (cb) => {
+      progressListeners.add(cb);
+      return () => progressListeners.delete(cb);
+    },
+    () => progress,
+  );
+}
+
 /** Compress saved videos one at a time (see compressVideos.ts) while you're not playing. */
 async function compressVideos() {
   const quality = settings?.compressVideos;
   if (!quality || quality === 'off' || compressing || playing() || Date.now() - lastPlaying < COMPRESS_IDLE_MS) return;
   const ctrl = (compressing = new AbortController());
   try {
-    while (!ctrl.signal.aborted && (await compressNextVideo(quality, ctrl.signal)));
+    while (!ctrl.signal.aborted) {
+      const left = await videosToCompress();
+      // Shown once a video is actually under way (one waiting to be retried isn't).
+      const onProgress = (done: number) => {
+        if (!progress || Math.floor(done * 100) !== Math.floor(progress.done * 100)) setProgress({ done, left });
+      };
+      if (!left || !(await compressNextVideo(quality, ctrl.signal, onProgress))) break;
+    }
   } finally {
     compressing = null;
+    setProgress(null);
   }
 }
 

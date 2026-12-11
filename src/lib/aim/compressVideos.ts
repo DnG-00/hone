@@ -29,7 +29,12 @@ let unsupported = false;
  * A smaller copy of the video, or null when it isn't worth it (the copy isn't
  * much smaller). Throws if it can't be made, or when `signal` aborts.
  */
-export async function compressVideo(v: VideoRef, quality: CompressQuality, signal?: AbortSignal): Promise<ArrayBuffer | null> {
+export async function compressVideo(
+  v: VideoRef,
+  quality: CompressQuality,
+  signal?: AbortSignal,
+  onProgress?: (done: number) => void,
+): Promise<ArrayBuffer | null> {
   const release = holdVideo(v.name);
   const input = new Input({ source: new UrlSource(videoSrc(v.path, v.compressed)), formats: ALL_FORMATS });
   try {
@@ -44,6 +49,7 @@ export async function compressVideo(v: VideoRef, quality: CompressQuality, signa
     // A key frame every second keeps seeking in the replay quick.
     const conv = await Conversion.init({ input, output, video: { codec: 'avc', bitrate, keyFrameInterval: 1, hardwareAcceleration: 'prefer-hardware' } });
     if (!conv.isValid) throw new Error("The video can't be converted.");
+    if (onProgress) conv.onProgress = (done) => onProgress(done);
     const cancel = () => void conv.cancel();
     signal?.addEventListener('abort', cancel);
     try {
@@ -73,7 +79,7 @@ export async function compressVideo(v: VideoRef, quality: CompressQuality, signa
  * one to do (false: nothing left, or nothing can be done now). Recordings that
  * share the video are all updated.
  */
-export async function compressNextVideo(quality: CompressQuality, signal?: AbortSignal): Promise<boolean> {
+export async function compressNextVideo(quality: CompressQuality, signal?: AbortSignal, onProgress?: (done: number) => void): Promise<boolean> {
   if (unsupported) return false;
   const now = Date.now();
   let next: VideoRef | undefined;
@@ -88,7 +94,7 @@ export async function compressNextVideo(quality: CompressQuality, signal?: Abort
   if (!next) return false;
   const v = next;
   try {
-    const out = await compressVideo(v, quality, signal);
+    const out = await compressVideo(v, quality, signal, onProgress);
     // Opened meanwhile (e.g. you started watching it): leave it for later.
     if (videoOpen(v.name)) return true;
     const bytes = out ? await replaceVideo(v.name, out) : v.bytes;
@@ -103,6 +109,15 @@ export async function compressNextVideo(quality: CompressQuality, signal?: Abort
     if (tries >= MAX_TRIES) await setVideo(v.name, { compressFailed: true });
   }
   return true;
+}
+
+/** Videos still to compress (not done, not given up on). */
+export async function videosToCompress(): Promise<number> {
+  const names = new Set<string>();
+  await db.aimRecordings.each((r) => {
+    if (r.video && !r.video.compressed && !r.video.compressFailed) names.add(r.video.name);
+  });
+  return names.size;
 }
 
 /** Update a video's entry in every recording that uses it. */

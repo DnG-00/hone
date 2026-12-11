@@ -1,6 +1,6 @@
 import { BarChart3, Crosshair, Film, FolderOpen, RefreshCw, Settings, Trophy } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { applyAimSettings, startAimService, useAimStatus } from '../../lib/aim/service';
+import { applyAimSettings, startAimService, useAimStatus, useCompressProgress } from '../../lib/aim/service';
 import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { cn } from '../../lib/cn';
 import { href, type Route } from '../../lib/router';
@@ -37,6 +37,7 @@ export function Sidebar({ route }: { route: Route }) {
       <div className="mt-auto space-y-1 border-t border-line p-3">
         <RecordingStatus />
         <StatsStatus />
+        <CompressStatus />
         <NavItem icon={<Settings />} to={href({ page: 'settings' })} active={route.page === 'settings'}>
           Settings
         </NavItem>
@@ -110,6 +111,21 @@ function RecordingStatus() {
         <Switch checked={settings.enabled} onChange={toggle} label="Aim capture" hideLabel />
       )}
     </StatusRow>
+  );
+}
+
+/** Shown only while saved videos are being compressed (see lib/aim/compressVideos.ts). */
+function CompressStatus() {
+  const p = useCompressProgress();
+  if (!p) return null;
+  const line = `${Math.floor(p.done * 100)}% · ${p.left === 1 ? 'last video' : `${p.left} videos left`}`;
+  return (
+    <StatusRow
+      title="Compressing videos"
+      dot="bg-accent animate-pulse"
+      line={line}
+      lineTitle="Shrinking saved videos while you're not playing. It stops as soon as a game is focused."
+    />
   );
 }
 
