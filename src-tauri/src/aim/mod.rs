@@ -191,14 +191,6 @@ fn default_video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("aim-video"))
 }
 
-/// `dir` if given (trimmed, non-empty), else the default folder.
-fn resolve_video_dir(app: &AppHandle, dir: Option<&str>) -> Result<std::path::PathBuf, String> {
-    match dir.map(str::trim).filter(|d| !d.is_empty()) {
-        Some(d) => Ok(std::path::PathBuf::from(d)),
-        None => default_video_dir(app),
-    }
-}
-
 fn video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = match VIDEO_DIR.lock().unwrap().clone() {
         Some(d) => d,
@@ -206,6 +198,47 @@ fn video_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     };
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't use the video folder {}: {e}", dir.display()))?;
     Ok(dir)
+}
+
+// The video folder is chosen here, in a dialog, and remembered here: the webview
+// never names it. Its files become playable (asset protocol), so a folder the page
+// could name would let script in the page read any files there.
+
+/// Where the chosen folder is remembered (absent = the default folder).
+fn saved_dir_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("video-dir.txt"))
+}
+
+fn load_saved_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let text = std::fs::read_to_string(saved_dir_file(app).ok()?).ok()?;
+    let dir = text.trim();
+    (!dir.is_empty()).then(|| std::path::PathBuf::from(dir))
+}
+
+/// Remember `dir` (None = the default folder).
+fn save_dir_choice(app: &AppHandle, dir: Option<&std::path::Path>) -> Result<(), String> {
+    let file = saved_dir_file(app)?;
+    match dir {
+        Some(d) => {
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&file, d.to_string_lossy().as_bytes()).map_err(|e| e.to_string())
+        }
+        None => match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Whether `dir` already holds videos Hone wrote (for taking over a folder chosen
+/// by an earlier version, which kept the choice in the page).
+fn holds_hone_videos(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|es| es.flatten().any(|e| videofmt::parse_video_name(&e.file_name().to_string_lossy()).is_some()))
+        .unwrap_or(false)
 }
 
 /// Use `dir` for videos from now on (and let the webview play files in it).
@@ -246,19 +279,52 @@ fn remux_old_videos(dir: std::path::PathBuf) {
     });
 }
 
-/// Set the video folder (empty = default). Returns the folder in use.
+/// Start using the remembered video folder; returns it. `legacy` is the folder an
+/// earlier version kept in the page: taken over once, only while nothing is
+/// remembered here and only if it already holds Hone's videos.
 #[tauri::command]
-pub fn aim_set_video_dir(app: AppHandle, dir: Option<String>) -> Result<String, String> {
-    let dir = resolve_video_dir(&app, dir.as_deref())?;
+pub fn aim_set_video_dir(app: AppHandle, legacy: Option<String>) -> Result<String, String> {
+    let dir = match load_saved_dir(&app) {
+        Some(d) => d,
+        None => match legacy.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(std::path::PathBuf::from) {
+            Some(d) if holds_hone_videos(&d) => {
+                save_dir_choice(&app, Some(&d))?;
+                d
+            }
+            _ => default_video_dir(&app)?,
+        },
+    };
     Ok(use_video_dir(&app, dir)?.to_string_lossy().into_owned())
 }
 
-/// Move Hone's videos into `dir` (empty = default) and use it from now on.
-/// Returns the videos at their new paths.
+/// The folder in use and its videos, after a change.
+#[derive(Clone, Debug, Serialize)]
+pub struct VideoDir {
+    pub dir: String,
+    pub videos: Vec<VideoFile>,
+}
+
+/// Ask for a folder for videos (in a dialog), move Hone's videos there and use it
+/// from now on. None if cancelled.
 #[tauri::command]
-pub async fn aim_move_videos(app: AppHandle, dir: Option<String>) -> Result<Vec<VideoFile>, String> {
-    let from = video_dir(&app)?;
-    let to = resolve_video_dir(&app, dir.as_deref())?;
+pub async fn aim_pick_video_dir(app: AppHandle, window: tauri::WebviewWindow) -> Result<Option<VideoDir>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = window.dialog().file().set_parent(&window).set_title("Select a folder for recording videos").blocking_pick_folder();
+    let Some(picked) = picked else { return Ok(None) };
+    let to = picked.into_path().map_err(|e| e.to_string())?;
+    move_videos_to(&app, to).map(Some)
+}
+
+/// Move Hone's videos back to the default folder and use it from now on.
+#[tauri::command]
+pub async fn aim_reset_video_dir(app: AppHandle) -> Result<VideoDir, String> {
+    let to = default_video_dir(&app)?;
+    move_videos_to(&app, to)
+}
+
+/// Move Hone's videos into `to`, all or nothing, then use and remember it.
+fn move_videos_to(app: &AppHandle, to: std::path::PathBuf) -> Result<VideoDir, String> {
+    let from = video_dir(app)?;
     std::fs::create_dir_all(&to).map_err(|e| format!("Can't use the video folder {}: {e}", to.display()))?;
     let same = std::fs::canonicalize(&from).ok() == std::fs::canonicalize(&to).ok();
     if !same {
@@ -278,8 +344,10 @@ pub async fn aim_move_videos(app: AppHandle, dir: Option<String>) -> Result<Vec<
             moved.push((src, dst));
         }
     }
-    use_video_dir(&app, to)?;
-    aim_videos(app)
+    let default = default_video_dir(app)?;
+    save_dir_choice(app, (to != default).then_some(to.as_path()))?;
+    let dir = use_video_dir(app, to)?;
+    Ok(VideoDir { dir: dir.to_string_lossy().into_owned(), videos: aim_videos(app.clone())? })
 }
 
 /// Rename, or copy and delete when the folders are on different drives.
@@ -429,6 +497,18 @@ mod tests {
         assert_eq!(&bytes[0..2], b"BM");
         assert_eq!(bytes.len(), 54 + 24);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn takes_over_only_folders_with_hone_videos() {
+        let dir = std::env::temp_dir().join(format!("hone-vdir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        assert!(!holds_hone_videos(&dir));
+        std::fs::write(dir.join("1700000000000-1700000060000.mp4"), b"x").unwrap();
+        assert!(holds_hone_videos(&dir));
+        assert!(!holds_hone_videos(&dir.join("missing")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -11,14 +11,29 @@ export async function deleteVideo(name: string): Promise<void> {
   if (isDesktop) await invoke('aim_delete_video', { name });
 }
 
-/** Use `dir` for videos (empty = the app data folder). Returns the folder in use. */
-export async function setVideoFolder(dir: string): Promise<string> {
-  return isDesktop ? invoke<string>('aim_set_video_dir', { dir: dir || null }) : '';
+/**
+ * Start using the video folder the app remembers; returns it. The app chooses and
+ * remembers the folder itself (the page never names one); `legacy` is the folder
+ * an earlier version saved in the settings, taken over once if it holds videos.
+ */
+export async function setVideoFolder(legacy: string): Promise<string> {
+  return isDesktop ? invoke<string>('aim_set_video_dir', { legacy: legacy || null }) : '';
 }
 
-/** Move the existing videos into `dir` and use it from now on; returns them at their new paths. */
-export async function moveVideos(dir: string): Promise<VideoFile[]> {
-  return isDesktop ? invoke<VideoFile[]>('aim_move_videos', { dir: dir || null }) : [];
+/** The video folder in use and its videos at their paths there. */
+export interface VideoFolder {
+  dir: string;
+  videos: VideoFile[];
+}
+
+/** Ask for a folder (the app's own dialog), move the videos there and use it; null if cancelled. */
+export async function pickVideoFolder(): Promise<VideoFolder | null> {
+  return isDesktop ? invoke<VideoFolder | null>('aim_pick_video_dir') : null;
+}
+
+/** Move the videos back to the default folder and use it. */
+export async function resetVideoFolder(): Promise<VideoFolder | null> {
+  return isDesktop ? invoke<VideoFolder>('aim_reset_video_dir') : null;
 }
 
 export async function deleteAllVideos(): Promise<void> {

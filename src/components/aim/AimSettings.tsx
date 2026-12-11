@@ -8,7 +8,7 @@ import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
 import { listWindows, saveDebugFrames, useAimStatus, type WindowInfo } from '../../lib/aim/service';
 import type { AimGame, AimSettings as Settings, ColorRange } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
-import { moveVideos, setVideoFolder, steamInfo, type SteamInfo } from '../../lib/aim/videos';
+import { pickVideoFolder, resetVideoFolder, setVideoFolder, steamInfo, type SteamInfo, type VideoFolder as Folder } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { Button, CardBody, Field, Input, PrivacyNote, Section, Select, Switch, Tooltip, UnitInput, useConfirm } from '../ui';
 import { useAimSettings, type Update } from './useAimSettings';
@@ -364,32 +364,32 @@ function VideoFolder({ s, update }: { s: Settings; update: Update }) {
     setVideoFolder(s.videoFolder).then(setFolder, (e) => setError(String(e)));
   }, [s.videoFolder]);
 
-  const move = async (dir: string) => {
+  // The app picks, moves and remembers the folder; the settings keep a copy for showing it.
+  const move = async (to: () => Promise<Folder | null>, isDefault: boolean) => {
     setMoving(true);
     setError(null);
     try {
-      await relinkVideos(await moveVideos(dir));
-      await update({ ...s, videoFolder: dir });
+      const done = await to();
+      if (!done) return;
+      await relinkVideos(done.videos);
+      setFolder(done.dir);
+      await update({ ...s, videoFolder: isDefault ? '' : done.dir });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setMoving(false);
     }
   };
-  const choose = async () => {
-    const dir = await open({ directory: true, title: 'Select a folder for recording videos' });
-    if (typeof dir === 'string') await move(dir);
-  };
 
   return (
     <Section title="Video folder" description="Where Hone keeps its copies. Changing it moves the existing videos.">
       <CardBody className="flex flex-wrap items-center gap-2">
         <code className="rounded-ui bg-surface-2 px-2.5 py-1.5 text-xs break-all">{folder ?? '…'}</code>
-        <Button size="sm" icon={<FolderOpen />} loading={moving} onClick={choose}>
+        <Button size="sm" icon={<FolderOpen />} loading={moving} onClick={() => move(pickVideoFolder, false)}>
           {moving ? 'Moving videos…' : 'Change…'}
         </Button>
         {s.videoFolder && (
-          <Button size="sm" variant="ghost" disabled={moving} onClick={() => move('')}>
+          <Button size="sm" variant="ghost" disabled={moving} onClick={() => move(resetVideoFolder, true)}>
             Use default
           </Button>
         )}
