@@ -262,8 +262,20 @@ pub async fn aim_move_videos(app: AppHandle, dir: Option<String>) -> Result<Vec<
     std::fs::create_dir_all(&to).map_err(|e| format!("Can't use the video folder {}: {e}", to.display()))?;
     let same = std::fs::canonicalize(&from).ok() == std::fs::canonicalize(&to).ok();
     if !same {
+        // All or nothing: if one can't be moved (e.g. it's playing), put back the
+        // ones already moved, so every recording still finds its video.
+        let mut moved: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
         for v in aim_videos(app.clone())? {
-            move_file(std::path::Path::new(&v.path), &to.join(&v.name))?;
+            let (src, dst) = (std::path::PathBuf::from(&v.path), to.join(&v.name));
+            if let Err(e) = move_file(&src, &dst) {
+                for (src, dst) in moved.iter().rev() {
+                    if let Err(back) = move_file(dst, src) {
+                        eprintln!("move video back {}: {back}", dst.display());
+                    }
+                }
+                return Err(format!("{e} Nothing was moved."));
+            }
+            moved.push((src, dst));
         }
     }
     use_video_dir(&app, to)?;
@@ -275,8 +287,12 @@ fn move_file(from: &std::path::Path, to: &std::path::Path) -> Result<(), String>
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    std::fs::copy(from, to).map_err(|e| format!("Couldn't move {}: {e}", from.display()))?;
-    std::fs::remove_file(from).map_err(|e| e.to_string())
+    std::fs::copy(from, to).map_err(|e| format!("Couldn't move {}: {e}.", from.display()))?;
+    std::fs::remove_file(from).map_err(|e| {
+        // The original stays (e.g. it's open): drop the copy rather than keep two.
+        let _ = std::fs::remove_file(to);
+        format!("Couldn't move {}: {e}.", from.display())
+    })
 }
 
 /// Finished recording videos, oldest first.
