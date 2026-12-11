@@ -656,7 +656,9 @@ fn sample_names(dir: &Path) -> String {
 /// buffering). Chunk file times are this much later than the frames in them.
 /// Measured by lining up a KovaaK's replay by hand; the replay's Sync control
 /// corrects what is left.
-pub const CAPTURE_DELAY_MS: f64 = 133.0;
+// Testing automatic video sync: no fixed delay, the measurement should find it.
+// pub const CAPTURE_DELAY_MS: f64 = 133.0;
+pub const CAPTURE_DELAY_MS: f64 = 0.0;
 
 pub fn make_clip(roots: &[PathBuf], start: f64, end: f64, out_dir: &Path, now: f64) -> Result<Clip, String> {
     const PAD: f64 = 1000.0;

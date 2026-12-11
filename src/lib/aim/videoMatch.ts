@@ -14,8 +14,14 @@ export interface VideoFile {
 
 /** What a recording stores about its video. */
 export type VideoRef = Pick<VideoFile, 'name' | 'path' | 'start' | 'bytes'> & {
-  /** Manual timing correction, ms, added to `start`. */
+  /** Timing correction, ms, added to `start`. */
   offset?: number;
+  /**
+   * Where `offset` came from: measured from the video, set by hand (never
+   * measured over), or measuring failed (not tried again by itself). Missing:
+   * not measured yet.
+   */
+  sync?: 'auto' | 'manual' | 'failed';
 };
 
 /**

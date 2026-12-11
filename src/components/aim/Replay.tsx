@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
 import { captionAt, cssVar, drawOverlay, markPath, shotIndex, spanColors, type ReplayMark, type ReplaySpan } from '../../lib/aim/overlay';
 import { indexAt, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
+import type { VideoRef } from '../../lib/aim/videoMatch';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
@@ -42,6 +43,15 @@ function loadCaptionPos(): CaptionPos {
 /** One frame at 60 fps: the step of the video timing correction. */
 const SYNC_STEP = 1000 / 60;
 
+const syncHint = (sync: VideoRef['sync'], measuring = false) =>
+  measuring
+    ? 'Lining the replay up with the video…'
+    : sync === 'auto'
+      ? 'Measured from the video. Shift it a frame at a time if the trail and clicks still look off.'
+      : sync === 'failed'
+        ? "Couldn't be measured from this video. If the trail and clicks don't line up, shift it a frame at a time."
+        : "If the trail and clicks don't line up with the video, shift it a frame at a time.";
+
 const VIEW_HELP: Record<View, string> = {
   video: 'The recorded video, with your mouse trail and clicks drawn where they were; misses colour the trail.',
   world: 'Targets stay where they were in the game; the crosshair moves over them.',
@@ -71,6 +81,7 @@ export function Replay({
   screenW,
   video,
   onVideoOffset,
+  videoSync,
   time,
   onTime,
   loop,
@@ -98,11 +109,13 @@ export function Replay({
   screenW: number;
   /**
    * The recording's video, if there is one: playable URL, its first frame (epoch ms),
-   * and a manual correction (ms) added to that when the timing is slightly off.
+   * a correction (ms) added to that, and where the correction came from.
    */
-  video?: { src: string; start: number; offset: number } | null;
+  video?: { src: string; start: number; offset: number; sync?: VideoRef['sync'] } | null;
   /** Save a new timing correction for the video. */
   onVideoOffset?: (ms: number) => void;
+  /** Measuring the correction from the video: whether it's running, and run it again. */
+  videoSync?: { measuring: boolean; measure: () => void };
   time: number;
   onTime: (ms: number) => void;
   /** Play only this stretch (ms from the start), over and over. */
@@ -700,7 +713,7 @@ export function Replay({
               {shots.length > 0 && <Switch checked={showMarks} onChange={toggleMarks} label="Markers" description="Off: only the mouse trail." />}
               {isVideo && <Switch checked={showDetections} onChange={setShowDetections} label="Show detections" description="Outline what Hone saw as targets." />}
               {isVideo && video && onVideoOffset && (
-                <Field label="Video sync" hint="If the trail and clicks don't line up with the video, shift it a frame at a time.">
+                <Field label="Video sync" hint={syncHint(video.sync, videoSync?.measuring)}>
                   {() => (
                     <div className="flex items-center gap-1">
                       <IconButton variant="secondary" size="icon-sm" label="Video earlier" onClick={() => onVideoOffset(video.offset - SYNC_STEP)}>
@@ -713,10 +726,17 @@ export function Replay({
                       <IconButton variant="secondary" size="icon-sm" label="Video later" onClick={() => onVideoOffset(video.offset + SYNC_STEP)}>
                         <Plus />
                       </IconButton>
-                      {video.offset !== 0 && (
-                        <Button size="sm" variant="ghost" onClick={() => onVideoOffset(0)}>
-                          Reset
+                      {videoSync ? (
+                        <Button size="sm" variant="ghost" disabled={videoSync.measuring} onClick={videoSync.measure}>
+                          {videoSync.measuring ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                          {videoSync.measuring ? 'Measuring' : 'Measure again'}
                         </Button>
+                      ) : (
+                        video.offset !== 0 && (
+                          <Button size="sm" variant="ghost" onClick={() => onVideoOffset(0)}>
+                            Reset
+                          </Button>
+                        )
                       )}
                     </div>
                   )}

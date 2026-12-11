@@ -12,6 +12,7 @@ import { videoSrc } from '../../lib/aim/videos';
 import { db } from '../../lib/db';
 import { ExportVideoButton } from './ExportVideoButton';
 import { Replay, type LegendItem } from './Replay';
+import { useVideoSync } from './useVideoSync';
 
 export function RecordingReplay({
   rec,
@@ -44,7 +45,9 @@ export function RecordingReplay({
   const marks = useMemo(() => shotMarks(analysis), [analysis]);
   const spans = useMemo(() => trackSpans(analysis), [analysis]);
   const v = rec.video;
-  const video = useMemo(() => (v ? { src: videoSrc(v.path), start: v.start, offset: v.offset ?? 0 } : null), [v]);
+  const video = useMemo(() => (v ? { src: videoSrc(v.path), start: v.start, offset: v.offset ?? 0, sync: v.sync } : null), [v]);
+  // Measured on the recording page only, not in a short clip.
+  const { measuring, measure } = useVideoSync(rec, frames, units.screenW, !compact);
 
   return (
     <Replay
@@ -59,7 +62,8 @@ export function RecordingReplay({
       focal={units.focal}
       screenW={units.screenW}
       video={video}
-      onVideoOffset={(offset) => v && db.aimRecordings.update(rec.id, { video: { ...v, offset } })}
+      onVideoOffset={(offset) => v && db.aimRecordings.update(rec.id, { video: { ...v, offset, sync: 'manual' } })}
+      videoSync={compact ? undefined : { measuring, measure }}
       time={time}
       onTime={onTime}
       loop={loop}

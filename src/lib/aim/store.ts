@@ -11,6 +11,7 @@ import { decodeTrace, encodeTrace, traceBytes, type AimClick, type AimFrame, typ
 import { pbRuns, toPrune, unfinishedToDrop, type CleanupRules } from './retention';
 import { orphanVideos, toRef, type VideoFile, type VideoRef } from './videoMatch';
 import { deleteAllVideos, deleteVideo, steamClip, type SteamClip } from './videos';
+import { defaultVideoOffset } from './videoSyncRun';
 
 export interface AimRecording {
   id: string;
@@ -348,7 +349,7 @@ const noFootage = new Set<string>();
 export async function findSteamVideo(rec: AimRecording, folder: string): Promise<SteamClip> {
   const clip = await steamClip(folder, rec.startedAt.getTime(), rec.endedAt.getTime());
   if (clip.status === 'ready' && clip.video) {
-    await db.aimRecordings.update(rec.id, { video: toRef(clip.video) });
+    await db.aimRecordings.update(rec.id, { video: { ...toRef(clip.video), offset: defaultVideoOffset() } });
     noFootage.delete(rec.id);
   }
   return clip;
@@ -361,7 +362,7 @@ export async function clipSteamVideos(folder: string, now = Date.now(), sinceMs 
     if (r.video || !r.hasTrace || noFootage.has(r.id)) continue;
     const clip = await steamClip(folder, r.startedAt.getTime(), r.endedAt.getTime());
     if (clip.status === 'ready' && clip.video) {
-      await db.aimRecordings.update(r.id, { video: toRef(clip.video) });
+      await db.aimRecordings.update(r.id, { video: { ...toRef(clip.video), offset: defaultVideoOffset() } });
       attached++;
     } else if (clip.status === 'none' && now - r.endedAt.getTime() > 30_000) {
       noFootage.add(r.id);
