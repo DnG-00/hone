@@ -185,6 +185,18 @@ export function AimRecordingPage({ id }: { id: string }) {
   );
 }
 
+/** Why a PB recording isn't kept automatically, per the setting (Settings → Storage). */
+function notKeptWhy(settings?: AimSettings): string {
+  switch (settings?.autoKeepPbs) {
+    case 'off':
+      return 'Keeping PB recordings automatically is off (Settings → Storage).';
+    case 'all':
+      return 'Not kept automatically yet; it will be shortly (Settings → Storage).';
+    default:
+      return "Kept automatically only for benchmark scenarios, and this isn't one (Settings → Storage).";
+  }
+}
+
 /** Keep toggle, and a menu with re-analyse and delete. */
 function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: AimSettings }) {
   const confirm = useConfirm();
@@ -195,7 +207,7 @@ function RecordingActions({ rec, settings }: { rec: AimRecording; settings?: Aim
           label={
             rec.autoKeep
               ? 'Your PB on this scenario: the cleanup rules leave it alone until you beat it'
-              : 'Your PB on this scenario. Kept automatically only for benchmark scenarios (see Settings → Storage).'
+              : `Your PB on this scenario. ${notKeptWhy(settings)}`
           }
         >
           <span className="flex items-center gap-1.5 text-sm text-warn">
