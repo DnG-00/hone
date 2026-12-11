@@ -13,6 +13,25 @@ const MOMENTS = 6;
 const RANGE_MS = 800;
 /** Video looked at either side of a moment, beyond the search range (ms). */
 const AROUND_MS = 500;
+/** Longest wait (ms) for the video to load or seek before giving up. */
+const LOAD_MS = 10_000;
+
+/** `p`, or an error once `ms` pass (so a video that never loads can't hang the measurement). */
+const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} took too long`)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+
 /** Lowest correlation trusted. */
 const MIN_SCORE = 0.5;
 
@@ -75,10 +94,14 @@ export async function measureVideoOffset(
   v.crossOrigin = 'anonymous';
   v.src = videoSrc(video.path);
   try {
-    await new Promise<void>((resolve, reject) => {
-      v.onloadeddata = () => resolve();
-      v.onerror = () => reject(new Error('video failed to load'));
-    });
+    await within(
+      new Promise<void>((resolve, reject) => {
+        v.onloadeddata = () => resolve();
+        v.onerror = () => reject(new Error('video failed to load'));
+      }),
+      LOAD_MS,
+      'loading the video',
+    );
     const scale = v.videoWidth / screenW;
     // A disk well inside a typical target, but more than the game's own crosshair.
     const r = Math.max(3, Math.min(24, radius * scale * 0.5));
@@ -136,9 +159,13 @@ async function readStretch(
   signal?: AbortSignal,
 ): Promise<Crop[]> {
   v.currentTime = a;
-  await new Promise<void>((resolve) => {
-    v.onseeked = () => resolve();
-  });
+  await within(
+    new Promise<void>((resolve) => {
+      v.onseeked = () => resolve();
+    }),
+    LOAD_MS,
+    'seeking the video',
+  );
   const out: Crop[] = [];
   await new Promise<void>((resolve) => {
     // Give up on a stretch that stalls (e.g. the window is minimised and frames stop).
