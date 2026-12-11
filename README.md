@@ -1,232 +1,182 @@
+<div align="center">
+
 # Hone
 
-Aim analysis for aim trainers, as a Windows desktop app (Tauri). Hone records your mouse and the
-targets while you play, then shows *how* you miss: overshoots, undershoots, late or early clicks,
-tracking that falls behind or runs ahead, all on a replay with your mouse trail. It reads KovaaK's
-stats folder to name recordings by scenario, convert movement to degrees, and rank you on
-benchmarks. No account and no backend.
+## Benchmark tracking and aim analysis for KovaaK's
 
-## Run it
+Hone tracks your KovaaK's scores against benchmarks imported from Google Sheets, such as Viscose's benchmarks, so you no longer have to type every score in by hand. Hone can also analyse your aim, if you want it to. Turn on Aim capture, and it records your mouse movement during each scenario to show where you missed. Turn on Steam's background recording as well, and Hone draws your mouse movement over the game footage, so you can see exactly where your aim went wrong.
 
-```bash
-npm install
-npm run tauri dev     # run the desktop app with hot reload
-npm test              # TypeScript unit tests (cargo test in src-tauri for Rust)
-npm run tauri build   # build installers into src-tauri/target/release/bundle
-```
+</div>
 
-`npm run dev` opens the same frontend in a normal browser: the web version below.
+## What Hone does
 
-## Web version
+<img src="docs/images/replay-flick.gif" alt="A replay of a KovaaK's run in Hone: the mouse trail is drawn over the game footage, and a caption names a flick that overshot the next target" width="100%">
 
-Benchmarks and Analysis also run as a plain website, with no server code: everything is static
-files, and each visitor's runs and benchmarks are stored in their own browser (IndexedDB). Nothing
-is uploaded; the only requests leave for Google Sheets when importing or refreshing a benchmark.
+- **[See why you miss](#see-why-you-miss):** every miss sorted by cause: overshoot, undershoot, early or late click.
+- **[Replays](#replays-with-your-real-footage):** your mouse trail and shots drawn over your game footage.
+- **[Recordings](#every-recording-organised):** every run saved by scenario, with cleanup and compression built in.
+- **[Benchmarks](#benchmarks-ranked-the-way-the-sheet-ranks-them):** your PBs ranked with the sheet's own formulas.
+- **[Skill analysis](#skill-analysis):** strengths, weaknesses, plateaus and what to play next.
 
-```bash
-npm run build         # type-checks and writes the static site to dist/
-npx vite preview      # serve dist/ locally to check it
-```
+### See why you miss
 
-Host the contents of `dist/` on any static host (GitHub Pages, Netlify, Cloudflare Pages, an
-nginx folder). Pages are addressed by `#/…` hashes, so no rewrite rules are needed. The build uses
-absolute asset paths (`/assets/…`): to serve it from a subfolder such as
-`https://user.github.io/hone/`, build with `npx vite build --base=/hone/`.
+Score and accuracy say *that* you missed. Hone records your mouse and the targets while you play, and sorts every miss by its cause:
 
-In the browser:
+- **Overshoot:** you flicked past the target.
+- **Undershoot:** you stopped short of it.
+- **Early click:** you clicked before reaching it.
+- **Late click:** you clicked after leaving it.
+- **Off-axis:** your flick went in the wrong direction.
 
-- **Stats folder**: Settings → Stats folder → Choose, or the folder button in the sidebar. Chrome and Edge
-  remember the folder: after playing, press **Sync again** (the browser may ask once per visit to
-  allow reading it). Firefox and Safari can't remember a folder, so Sync asks you to pick it again.
-  Either way only new runs are imported. The browser can't watch the folder, so new runs come in
-  only when you sync.
-- **Desktop only**: aim capture, Recordings, replays and videos, Steam clips and the capture,
-  video and storage settings. They need the Windows app, which records the screen and mouse.
-- Data stays per browser and per site address: another browser, a private window or clearing the
-  site's data starts empty.
+For tracking, Hone shows how much of the time you were on the target, behind it or ahead of it. The Advice card turns your last two weeks of runs into a few concrete tips. Each tip shows the numbers it's based on and links to a clip of the habit.
 
-Security: the build adds a Content-Security-Policy `<meta>` tag (only `self` and Google Sheets;
-left out of the desktop build, which has its own in `tauri.conf.json`). Browser storage is shared
-by everything on the same origin, so give Hone its own one (a custom domain or subdomain), not a
-subfolder of a site that hosts other people's pages. On `user.github.io/hone`, any other project
-under `user.github.io` could read visitors' Hone data. If the host can set headers, also send
-`Content-Security-Policy: frame-ancestors 'none'` (a `<meta>` tag can't), so other sites can't
-frame it.
+<img src="docs/images/aim.png" alt="Hone's Aim page: a breakdown of misses by type, a shot-grouping chart, and an Advice card with a video clip" width="100%">
 
-## Desktop app
+### Replays with your real footage
 
-The app is a React frontend in [Tauri](https://tauri.app). The Rust layer (`src-tauri/src`)
-handles the stats folder and aim capture:
+Every recording can be replayed frame by frame. Hone draws a mouse trail shaded by speed, and marks every shot by miss type. Clicking a tick on the timeline jumps to that shot.
 
-- **Finds the stats folder** through Steam: the `SteamPath` registry value, then every
-  library listed in `steamapps/libraryfolders.vdf`, so installs on other drives work too.
-- **Watches the folder** and imports each run a moment after the challenge ends.
-- Reads only `... Stats.csv` files inside that folder.
+If Steam's background recording is on, the replay plays your actual game footage with the trail drawn on top. You can also download it as an MP4.
 
-Runs are deduplicated by filename, so re-importing is safe and only new files are parsed. If
-Steam can't find the folder, pick it yourself: Steam → right-click KovaaK's → Manage → Browse
-local files → FPSAimTrainer → stats.
+<img src="docs/images/replay-click.gif" alt="A clicking scenario replayed in Hone: the mouse trail flicks between targets, and each shot is marked green for a hit" width="100%">
 
-Requirements: [Rust](https://rustup.rs) and the
-[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS (on Windows,
-the Microsoft C++ Build Tools; WebView2 ships with Windows 10/11).
+### Organised recordings
 
-CI builds the Windows installer on every push to `main` or `dev`: open the workflow run
-under **Actions** and download the `hone-windows` artifact.
+Recordings are grouped by scenario and linked to their KovaaK's run, so each one has its scenario name, FOV, sensitivity and score.
 
-## Benchmarks
+Press **Keep** on a recording to keep it from auto-deletion. You can choose how the rest are managed in Settings:
 
-The **Benchmarks** page imports a public benchmark spreadsheet (Viscose, Voltaic, …) from its
-Google Sheets link. Every tab with a `Scenario` column becomes a benchmark: scenarios grouped by
-category, one score threshold per rank, and your personal best ranked against them.
+| Setting | What it does | Default |
+| --- | --- | --- |
+| **Keep PB recordings automatically** | Keeps the recording of each scenario's best score until you beat it: for benchmark scenarios, all scenarios, or off | Benchmark scenarios |
+| **Remove after** | Removes the replay and video of recordings older than this. Their findings stay | 30 days |
+| **Storage limit** | Removes the oldest replays and videos once they take up more than this | No limit |
+| **Keep only the newest** | Keeps replays and videos for only this many recordings | No limit |
+| **Delete unfinished KovaaK's attempts** | Deletes recordings of attempts you restarted or quit, which have no score | On |
+| **Use Steam's background recording as replay video** | Copies the game footage of each recording from Steam | On |
+| **Compress videos** | Shrinks videos in the background while you're not playing, often to about an eighth of their size: Medium (smallest), High, or Off | Medium |
 
-- Data comes from Google's `gviz` CSV endpoint, which allows cross-origin requests, so it works
-  without a server. The rank names are fetched as a separate header row,
-  because that export blanks text cells in mostly-numeric columns.
-- Rank columns are the first run of named numeric columns after the scenario column. Named
-  columns after a gap (e.g. "Viscose") are reference players' scores, not ranks.
-- Sheet scenario names are matched to played ones ignoring case and extra spaces.
-- The sheet must be shared as "Anyone with the link can view".
-- **Current rank is calculated with the sheet's own formulas.** At import Hone also downloads
-  the sheet as .xlsx (which keeps formulas), finds the cells where scores are entered and the
-  cell that shows the rank (plus the overall energy cell, if any), and stores the formulas the
-  rank depends on. Your PBs are written into those score cells and the rank cell is evaluated,
-  so the result matches the sheet, including tags like "Complete", and follows formula
-  changes after a Refresh.
-  - Evaluation uses [HyperFormula](https://hyperformula.handsontable.com/) (GPL-3.0), with
-    array arithmetic on. Before evaluating, Hone translates the export: Google's
-    `__xludf.DUMMYFUNCTION("…")` wrappers are unwrapped to the original formula (or the
-    sheet's last value for drawing functions and spilled ranges), `IMPORTRANGE` data is
-    fetched from public sheets at import and inlined, and scientific notation / bare
-    booleans are rewritten. `TRUNC`/`INT` snap floating-point noise (e.g. 799.9999999999 → 800).
-  - If the layout isn't recognised or a formula can't be evaluated, Hone falls back to its
-    built-in method (energy as in Voltaic, or the lowest rank across subcategories as in
-    Viscose). The Current rank tile says which was used.
-- The per-subcategory breakdown (radar, categories, Focus next) uses the built-in method,
-  since sheets don't consistently calculate it.
+Kept recordings are never removed, and don't count toward the limits.
 
-## Analysis
+<p>
+<img src="docs/images/recordings.png" alt="Hone's Recordings page: recordings grouped by scenario" width="49%">
+<img src="docs/images/recording.png" alt="A recording in Hone: the run's settings, findings, stats, and the replay with game footage" width="49%">
+</p>
 
-The **Analysis** page rates you with the selected benchmark's **own method** (the same rules as
-"Current rank" on the Benchmarks page):
+### Benchmarks, ranked the way the sheet ranks them
 
-- **Energy benchmarks** (the sheet lists energy per rank; coded from Voltaic's formulas): a score's
-  energy is interpolated between rank thresholds, keeps growing past the top rank up to the next
-  difficulty's first rank, and below the first rank starts from the previous difficulty's top
-  energy. A subcategory is the whole-number best energy in it; your overall energy is the
-  whole-number harmonic mean of the counted subcategories (Strafe doesn't count); your rank is
-  the highest whose energy you meet.
-- **Other benchmarks** (coded from Viscose's formulas): each subcategory is the best rank you've
-  reached in it; your current rank is the lowest rank across subcategories.
-- "Complete" is shown when every scenario, including uncounted ones, reaches your current rank.
-- Rank thresholds, names, colours and energy values are read from the sheet (Refresh picks up
-  changes); the calculation rules themselves are coded in `src/lib/rating.ts`.
-- Either way a rank needs a score in every counted subcategory.
-- Shows your current rank, strongest and weakest category, a skill radar (one axis per counted
-  subcategory, rings in the sheet's rank colours), a category breakdown, and the three weakest
-  subcategories with what to play next. Defaults to the benchmark tab you've played most.
+Paste the link to any public benchmark spreadsheet, such as Viscose or Voltaic. Hone ranks your personal bests against it. Your current rank is calculated with the spreadsheet's own formulas, so it matches what the sheet would show, tags like "Complete" included.
 
-Also on the Analysis page:
+The page also shows the scores you need for the next rank, and which subcategories are holding you back.
 
-- **Progress trends / plateaus:** a robust (Theil–Sen) trend over each scenario's last 20 runs
-  plus runs since the last PB → improving / steady / plateau / declining.
-- **Sensitivity & FOV changes:** runs are split into periods of unchanged settings; for each
-  change, every scenario played on both sides compares its first 10 runs after the change with
-  what its last 10 runs before (and their trend) predicted.
+<img src="docs/images/benchmarks.png" alt="Hone's Benchmarks page: the current rank, counts per rank, and each scenario's personal best against the rank thresholds" width="100%">
 
-## Aim analysis (Windows)
+### Skill analysis
 
-Stats files say how well you scored, not *how* you missed. The **Aim** page measures that from
-recordings of your aim trainer: any trainer (KovaaK's, Aim Lab, Aimbeast, …), since it works from the
-screen rather than the game's files.
+The Analysis page shows where you're strong and weak on a benchmark: a skill radar, ratings by category and subcategory, and what to play next. It also has:
 
-- **Aim capture (opt-in, automatic):** once turned on, Hone captures your mouse and the targets (not video) while one of the configured programs is the
-  focused window (games list with "Add from running programs"). A recording starts when targets
-  appear and ends after 3 s without targets; KovaaK's recordings are linked to their run, which
-  provides the scenario name, FOV and sensitivity.
-- **Capture:** DXGI Desktop Duplication of the monitor the game is on (like OBS "Display
-  Capture"), so it works while the game runs fullscreen with fullscreen optimisations (true
-  exclusive fullscreen gives black frames, and Hone says so). Only the centre of the game area is
-  copied, on the GPU, into a ring of small staging textures; detection reads every 2nd pixel at
-  60 frames/s by default on a below-normal-priority thread and lowers the rate if it runs over
-  budget. Mouse movement and left clicks come from Raw Input (the keyboard is never read). Nothing
-  touches the game's memory.
-- **Detection:** targets are found by colour (Auto, a picked colour, or White; set per game), as
-  blobs that fill at least 40% of their box and aren't thinner than 1:5 (so pills and bodies
-  count, not lines), and tracked between frames. White targets (bright and nearly unsaturated)
-  are supported; Auto picks white when it outnumbers any single hue. Each target keeps its
-  outline (its edge in 16 directions), so hits on tiles and bodies follow the real shape rather
-  than a circle; "Show detections" in the replay draws them.
-- **Hits:** a click counts as a hit when the crosshair, corrected for the mouse movement between
-  the last frame and the click, is inside the target's outline (or within 1.1× its radius when it
-  has none). A target that disappears within 150 ms of the click and stays gone also counts, with
-  a little extra margin. When a recording is linked to a KovaaK's run with about the same number
-  of shots (±15%), Hone calibrates its hits to the game's hit rate: the clicks closest to their
-  target are the hits (this corrects targets that look bigger than they are because of glow).
-  The recording page shows both counts.
-- **Analysis (no AI; deterministic maths in `src/lib/aim`):** each miss is classified as
-  overshoot, undershoot, early click, late click, off-axis or still, from the error at the click
-  relative to the direction of the flick. Flicks get reaction time, flick time, peak speed,
-  corrections and settle time; tracking gets time on target, lag/lead, jitter, horizontal vs
-  vertical error, and, per frame, whether you are on the target, *behind* it (trailing along its
-  movement) or *ahead* of it (shown as a strip under the replay). Overshoot and undershoot come in
-  two groups, since they are different skills. *While tracking* (the target not dashing), each
-  stretch off the target (150 ms or more) is typed by how you came off it: your crosshair moving
-  away from the target means you went past it (overshoot), the target moving away from you means
-  you didn't keep up (undershoot). After each *dash* (a sudden speed-up), the flick you make to
-  catch it is judged where it ends: past the target, short of it, or landed; with reaction time
-  and time to get back on. On the replay these colour the trail where they happened, with a tick
-  on the timeline (hover for what it was, click to jump) and a caption while they play (drag it
-  away from the game's own UI; double-click to reset), so nothing covers the target. Direction
-  changes also get your reaction time and how far you carried on the old way. These need a known
-  sensitivity.
-  Errors are in degrees (from the FOV) and
-  target radii; sensitivity comes from the run, the game's settings, or is estimated from how
-  targets move with the mouse. Findings are written in plain language.
-- **Replay:** a reconstruction from the recorded numbers: mouse movement integrated into view
-  angles with the targets placed in the same space, a fading mouse trail shaded by speed, click
-  markers by miss type (or tracking events), world/crosshair/whole-path views, 0.25–1× speed,
-  frame stepping and jumping between misses. "Markers" can be turned off to see only the trail.
-- **Steam video (optional, on by default):** aim capture doesn't record video. With *Steam → Settings → Game
-  Recording → Record in background* on and the trainer launched through Steam, Hone copies the
-  part of Steam's footage that matches each recording right after it ends (Steam deletes old
-  footage). The replay then shows the real scenario, with the game's own crosshair, and the trail
-  and markers drawn on top. Steam stores footage as fragmented-MP4 chunks (`gamerecordings/video/bg_*`); Hone
-  joins the video chunks covering the recording (±1 s) into one MP4 in its app data folder
-  (`aim-video/`), with timestamps moved to start at 0. Wall-clock timing comes from the chunks'
-  file times (median over chunks); a *Sync* control shifts the video a frame at a time if it is
-  off. The recording folder is found through the Steam install (it can be moved in Steam's
-  settings; pick it in Hone if it isn't found). Steam's own files are never changed.
-- **Pages:** the Aim home lists recordings grouped by scenario, with misses and shot grouping
-  across all of them. Each scenario opens an aim profile: findings from the latest recording, a
-  trend of its aim metrics (hit rate and overshoot/undershoot share for clicking; on target,
-  behind/ahead and dash flicks landed for tracking) with the KovaaK's score as a faint line, the
-  miss breakdown, and every recording. Benchmark and Analysis scenario links open this page.
-- **Storage:** screen frames are analysed in memory and discarded. Recordings (target positions,
-  mouse movement, clicks; about 150–400 KB per minute) and their summaries are kept in the app's
-  local database; video copies go to `aim-video/` in the app data folder, or a folder you pick
-  (existing videos are moved there). Cleanup rules remove the replay and video of the oldest
-  recordings past an age (30 days by default), a storage limit in GB, or a number of recordings;
-  findings stay. Recordings marked **Keep** are never removed and don't count toward the limits.
-  The rules apply after you press Apply, which says how many replays would go. Nothing is
-  uploaded. Steam's own background recording has its own size limit in Steam's settings.
-- "Save debug frames" writes a few captured crops with the detections to the app data folder, for
-  checking detection on a new game.
+- **Progress trends:** whether each scenario is improving, steady, on a plateau or declining.
+- **Settings changes:** how changing your sensitivity or FOV affected your scores.
+
+<img src="docs/images/analysis.png" alt="Hone's Analysis page: current rank, strongest and weakest category, a skill radar in the benchmark's rank colours, and category breakdowns" width="100%">
+
+## Web version vs desktop app
+
+Benchmark tracking also runs as a website. Aim capture needs the Windows app, which reads the screen and mouse while you play.
+
+| | Web version | Desktop app (Windows) |
+| --- | :---: | :---: |
+| **Benchmarks:** import sheets, rank with the sheet's formulas | ✅ | ✅ |
+| **Analysis:** skill radar, categories, what to play next | ✅ | ✅ |
+| **Trends and plateaus, sensitivity/FOV changes** | ✅ | ✅ |
+| **Themes** (built in and imported) | ✅ | ✅ |
+| **Reading your KovaaK's stats** | You pick the folder and press Sync after playing | Found through Steam; new runs come in as you play |
+| **Aim capture:** mouse and targets while you play | — | ✅ |
+| **Why you miss, shot grouping, Advice** | — | ✅ |
+| **Replays** with trail, shot markers and miss captions | — | ✅ |
+| **Steam game footage** in replays, MP4 export | — | ✅ |
+| **Recordings:** keep, auto-keep PBs, cleanup, compression | — | ✅ |
+| **Install** | None: open the page | Windows installer |
+| **Where your data is kept** | That browser's storage, for that site | The app's local database, and a video folder you choose |
+| **Uploaded anywhere** | No | No |
+
+In the browser, Chrome and Edge remember the stats folder between visits.
+Other browsers require you to pick it again each time you sync.
+
+## Getting started
+
+**Desktop app**
+1. Start Hone. It finds KovaaK's stats folder through Steam. If it doesn't, pick the folder: Steam → right-click KovaaK's → Manage → Browse local files → `FPSAimTrainer/stats`.
+2. Turn on **Aim capture** in the sidebar.
+3. For replays with game footage, turn on *Steam → Settings → Game Recording → Record in background*, and launch KovaaK's through Steam.
+4. Play. Each run shows up in Recordings when it ends.
+
+**Web version**
+1. Open the site.
+2. Choose your stats folder.
+3. Add a benchmark from its Google Sheets link.
 
 ## Privacy
 
-Settings shows a highlighted note wherever Hone reads, keeps or sends something:
+Hone has no server, and nothing about your runs leaves your PC. Settings shows a highlighted note wherever Hone reads, keeps or sends something.
 
-- **Aim capture** reads the screen of the game's monitor only while a listed game is focused. Frames are analysed in memory and discarded; only target positions, mouse movement and left clicks are kept, locally. The keyboard is never read.
-- **Steam video** copies are real video of the game, so anything on screen (overlays, notifications, chat) is in them. They stay local until the cleanup rules or you delete them.
-- **Save debug frames** writes screenshots of the captured area to the app data folder.
-- **Benchmarks** download the sheet from Google (import and Refresh); nothing about your runs is sent.
-- The **stats folder** is only read, locally. Nothing is uploaded anywhere; Hone has no server.
+- **Aim capture** reads the screen of the game's monitor, only while KovaaK's is the focused window. Frames are analysed in memory and thrown away. Only target positions, mouse movement and left clicks are kept, locally. The keyboard is never read, and nothing touches the game's memory.
+- **Steam video** copies are real video of the game, so anything on screen is in them: overlays, notifications, chat. They stay on your PC until the cleanup rules remove them or you delete them.
+- **Benchmarks** are downloaded from Google when you import or refresh one. Nothing about your runs is sent.
+- The **stats folder** is only read, locally. Hone checks that a folder or file you pick is what it expects before reading it.
 
-## Themes
+## How it works
 
-Settings → Appearance has Light, Dark and System (follows Windows), plus themes you import. A theme
-sets the colour variables the app is drawn with (`src/index.css`):
+<details>
+<summary><b>Aim capture and analysis</b></summary>
+
+- **Capture:** Hone uses DXGI Desktop Duplication of the monitor the game is on, like OBS's "Display Capture". This works while the game runs fullscreen with fullscreen optimisations.
+  - Only the centre of the game area (its size is set in Settings) is copied, on the GPU, into a ring of small staging textures.
+  - Detection reads every 2nd pixel at 60 frames/s by default, on a below-normal-priority thread. It lowers the rate if it runs over budget.
+  - Mouse movement and left clicks come from Raw Input.
+- **Recordings:** Each recording is linked to its KovaaK's run, which gives the scenario name, FOV and sensitivity.
+- **Detection:** Targets are found by colour (Auto, a picked colour, or White) as blobs that fill at least 40% of their box, and are tracked between frames. Each target keeps its outline (its edge in 16 directions), so hits on tiles and bodies follow the real shape rather than a circle.
+- **Hits:** A click counts as a hit when the crosshair is inside the target's outline. The crosshair position is corrected for the mouse movement between the last frame and the click. A target that disappears within 150 ms of the click also counts.
+  - When the recording has about the same number of shots as its KovaaK's run (±15%), Hone matches the game's hit count: the clicks closest to their target are the hits.
+- **Analysis:**
+  - Each miss is classified from the error at the click, relative to the direction of the flick.
+  - Flicks get reaction time, flick time, peak speed, corrections and settle time.
+  - Tracking gets time on target, lag or lead, jitter, and horizontal versus vertical error. Every frame is marked as on the target, behind it or ahead of it.
+  - After each dash (a sudden speed-up of the target), the flick to catch it is judged where it ends: past the target, short of it, or landed.
+  - Errors are in degrees (from the FOV) and in target radii.
+- **Steam video:** Steam stores its background recording as fragmented-MP4 chunks. Right after a recording ends, Hone joins the chunks that cover it into one MP4 in its video folder. Steam deletes old footage, so the copy has to be made then.
+  - The delay between Steam's footage and Hone's recording is learned per PC, from the recordings themselves.
+  - Steam's own files are never changed.
+- **Storage:** a recording takes about 150–400 KB per minute.
+  - Cleanup rules remove the replay and video of the oldest recordings past an age, a size limit or a number of recordings. Their findings stay.
+  - Recordings you keep are never removed.
+  - Videos are re-encoded to H.264 in the background, at least 60 s after you stop playing. Compressing stops as soon as KovaaK's is focused again.
+
+</details>
+
+<details>
+<summary><b>Benchmarks and ranks</b></summary>
+
+- Hone reads a public benchmark sheet through Google's `gviz` CSV endpoint, which allows cross-origin requests, so no server is needed. The sheet must be shared as "Anyone with the link can view".
+- Every tab with a `Scenario` column becomes a benchmark: scenarios grouped by category, with one score threshold per rank.
+- **Current rank uses the sheet's own formulas.**
+  - At import, Hone also downloads the sheet as .xlsx, which keeps its formulas. It finds the cells where scores are entered and the cell that shows the rank, and stores the formulas the rank depends on.
+  - Your personal bests are written into those score cells, and the rank cell is evaluated with [HyperFormula](https://hyperformula.handsontable.com/).
+  - Google-specific parts are translated first: `__xludf.DUMMYFUNCTION` wrappers are unwrapped, and `IMPORTRANGE` data is fetched and inlined.
+  - If the layout isn't recognised, Hone falls back to its built-in method. The Current rank tile says which one was used.
+- **Built-in method:**
+  - *Energy benchmarks* (coded from Voltaic's formulas): a score's energy is interpolated between rank thresholds. Your overall energy is the harmonic mean of the counted subcategories.
+  - *Other benchmarks* (coded from Viscose's formulas): your rank is the lowest rank across subcategories.
+  - The rules are in `src/lib/rating.ts`.
+- **Trends:** a robust (Theil–Sen) trend over each scenario's last 20 runs, plus the runs since your last PB.
+- **Settings changes:** runs are split into periods of unchanged settings. For each change, Hone compares your first 10 runs after it with what your last 10 runs before it predicted.
+
+</details>
+
+<details>
+<summary><b>Themes</b></summary>
+
+Settings → Appearance has Light, Dark and System, plus themes you import. A theme sets the colour variables the app is drawn with (`src/index.css`):
 
 ```json
 {
@@ -236,61 +186,55 @@ sets the colour variables the app is drawn with (`src/index.css`):
 }
 ```
 
-- **Export current** saves the active theme as JSON with every token, as a template.
-- A `.css` file works too: Hone reads its `--name: value;` declarations and ignores the rest. The
-  CSS itself is never loaded, so a theme can only change colours (and `radius`), not the layout.
-- Unknown names and invalid colours are dropped; missing tokens come from Light or Dark (`mode`,
-  or guessed from `bg`). Tokens: surfaces (`bg`, `surface`, `surface-2`, `surface-3`), lines
-  (`border`, `border-strong`), text (`ink`, `ink-2`, `ink-3`), `accent`, `accent-ink`,
-  `accent-soft`, `ring`, `radius`, states (`good`, `bad`, `warn`), chart series (`series-1..3`)
-  and miss types (`miss-1..6`: overshoot, undershoot, early, late, off-axis, still).
+- **Export current** saves the active theme as JSON with every token, to use as a template.
+- **CSS files** work too: Hone reads their `--name: value;` declarations. The CSS itself is never loaded, so a theme can only change colours, not the layout.
+- **Tokens:**
+  - surfaces: `bg`, `surface`, `surface-2`, `surface-3`
+  - lines: `border`, `border-strong`
+  - text: `ink`, `ink-2`, `ink-3`
+  - accent: `accent`, `accent-ink`, `accent-soft`, `ring`
+  - corners: `radius`
+  - states: `good`, `bad`, `warn`
+  - chart series: `series-1..3`
+  - miss types: `miss-1..6`
 
-## Project layout
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
 
 | Path | What it does |
 | --- | --- |
-| `src/lib/types.ts` | `Run` data model |
-| `src/lib/parser.ts` | Filename + CSV parser (kill log, weapon table, `Key:,Value` section) |
-| `src/lib/stats.ts` | Scenario summaries, PB detection, session grouping |
-| `src/lib/db.ts` | Dexie (IndexedDB) schema |
+| `src/lib/parser.ts` | Stats file name and CSV parser |
 | `src/lib/importer.ts` | Imports new stats files, deduplicated by name |
-| `src/lib/insights.ts` | Trends/plateaus, settings periods and changes |
-| `src/lib/sheetFormulas.ts` | .xlsx reader, formula translation, HyperFormula evaluation, discovery of score/rank cells |
-| `src/lib/sheetRank.ts` | Current rank from sheet formulas with built-in fallback |
-| `src/lib/rating.ts` | Ladder-based scenario / subcategory / category ratings |
-| `src/lib/benchmark.ts` | Benchmark sheet import, parsing and rank calculation |
-| `src/lib/desktop.ts` | Desktop bridge: folder detection, sync and live watching |
-| `src/components/ui/` | Components (Button, Select, Switch, Card, Dialog, …) on Radix primitives and Tailwind; `#/ui` shows them all in `npm run dev` |
-| `src/components/shell/`, `settings/` | Sidebar, Settings page and its tabs |
-| `src/lib/theme.ts` | Built-in and imported themes |
-| `src/components/` | Benchmarks and Analysis pages |
-| `src-tauri/src/steam.rs` | Steam library / stats folder detection |
-| `src-tauri/src/stats.rs` | Listing, reading and watching stats files |
-| `src-tauri/src/aim/` | Aim capture: colour detection and tracking, frame buffer, Windows focus/capture/raw input, Steam Game Recording clips |
-| `src/lib/aim/` | Recordings: splitting, units, miss/flick/tracking analysis, replay, storage, capture service |
-| `src/components/aim/` | Aim home (recordings by scenario), scenario aim profile, recording page with replay, settings, header status |
+| `src/lib/db.ts` | Dexie (IndexedDB) schema |
+| `src/lib/stats.ts` | Scenario summaries, PB detection, sessions |
+| `src/lib/insights.ts` | Trends, plateaus, settings changes |
+| `src/lib/benchmark.ts` | Benchmark sheet import, parsing and ranks |
+| `src/lib/sheetFormulas.ts`, `sheetRank.ts` | .xlsx reader, formula translation, rank from the sheet's formulas |
+| `src/lib/rating.ts` | Built-in ratings for scenarios, subcategories and categories |
+| `src/lib/aim/` | Recordings: analysis, replay, video matching and compression, capture service |
+| `src/lib/desktop.ts`, `webStats.ts` | Stats folder access in the app and in the browser |
+| `src/components/` | Pages: Aim, Recordings, Benchmarks, Analysis, Settings |
+| `src/components/ui/` | Components on Radix primitives and Tailwind; `#/ui` shows them all in `npm run dev` |
+| `src-tauri/src/steam.rs` | Finds the Steam libraries and the stats folder |
+| `src-tauri/src/stats.rs` | Lists, reads and watches stats files |
+| `src-tauri/src/aim/` | Screen capture, target detection and tracking, raw input, Steam video |
 
-### Parsing notes
+The stats file date comes from its name (`<Scenario> - Challenge - YYYY.MM.DD-HH.MM.SS Stats.csv`), in local time. The CSVs in `src/lib/__fixtures__` are hand-written to match the game's 3.9.3 format.
 
-- The date comes from the filename (`<Scenario> - Challenge - YYYY.MM.DD-HH.MM.SS Stats.csv`), in local time.
-- Accuracy is `Hit Count / (Hit Count + Miss Count)`, falling back to the weapon table.
-- Scores use different rules per scenario, so they are only compared within a scenario.
-- `avgTtk` is `null` for scenarios without kills (tracking).
-- `sensCm360` is `null` when the run used a sens scale other than cm/360; the raw
-  `sensScale`/`horizSens`/`dpi` are kept so these can be converted later.
+</details>
 
-The CSVs in `src/lib/__fixtures__` are hand-written to match the game 3.9.3 format.
-Dropping real exported files in there and adding cases is the best way to harden the parser.
+---
 
 ## Roadmap
 
-- [x] **v1 – Tracker:** import, scenario list with PBs and play counts, score/accuracy charts with rolling average, sessions
-- [x] **v2 – Analysis:** scenario categories, per-category rating, skill radar, accuracy vs TTK, sens/FOV impact, plateau detection
-- [x] **v3 – Recommendations:** weakest-category suggestions, routines, warm-up detection, optional LLM coach
-- [x] **v4 – Aim first:** Aim is the home page with a per-scenario aim profile; the score pages, Train, Coach and the web version were removed
-- [ ] Optional: global comparison via the unofficial KovaaK's leaderboard endpoints (undocumented, may break)
-- [x] Tauri desktop app that auto-detects and watches the stats folder
-- [x] Aim analysis from screen capture: miss types, flicks, tracking, replays (Windows)
+- [x] Import KovaaK's stats; the desktop app finds and watches the stats folder
+- [x] Benchmarks ranked with the sheet's own formulas, and skill analysis
+- [x] Aim capture: miss types, flicks, tracking, replays with Steam video
+- [x] Advice from your recent recordings
+- [x] Web version for Benchmarks and Analysis
+- [ ] Other aim trainers (Aim Lab, Aimbeast, …): in progress
 
 ## Credits
 
@@ -298,9 +242,6 @@ Built with help from [Claude Code](https://claude.com/claude-code), Anthropic's 
 
 ## License
 
-Hone is free software, licensed under the [GNU General Public License v3.0](LICENSE)
-(GPL-3.0-only). You can use, study, share and modify it; if you distribute it or a modified
-version, you must do so under the same license with the source code available.
+Hone is free software, licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). You can use, study, share and modify it. If you distribute it or a modified version, you must do so under the same license, with the source code available.
 
-It builds on [HyperFormula](https://github.com/handsontable/hyperformula) (GPL-3.0), plus
-MIT-licensed libraries including React, Vite, Dexie, PapaParse, Recharts, fflate and Tauri.
+It builds on [HyperFormula](https://github.com/handsontable/hyperformula) (GPL-3.0), [Mediabunny](https://mediabunny.dev) (MPL-2.0), and MIT-licensed libraries including React, Vite, Dexie, PapaParse, Recharts, fflate and Tauri.
