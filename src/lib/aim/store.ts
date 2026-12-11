@@ -269,7 +269,7 @@ export async function dropUnfinished(sinceMs = Infinity, now = Date.now()): Prom
 
 /**
  * Mark the recordings of every scenario's PB run (`pb`) and auto-keep those in
- * `scope` (benchmark scenarios, or all); clear both from recordings whose run
+ * `scope` (benchmark scenarios, all, or none: then PBs are only marked); clear both from recordings whose run
  * no longer holds the PB, or that fell out of scope. `keep` is never touched.
  * Returns how many recordings changed.
  */
@@ -277,7 +277,7 @@ export async function syncPbRecordings(scope: AimSettings['autoKeepPbs']): Promi
   const [benchmarks, runs] = await Promise.all([db.benchmarks.toArray(), db.runs.toArray()]);
   const pbs = pbRuns(runs);
   const keys = new Set(benchmarks.flatMap((b) => b.scenarios.map((s) => scenarioKey(s.name))));
-  const keep = scope === 'all' ? pbs : pbRuns(runs, keys);
+  const keep = scope === 'off' ? new Set<string>() : scope === 'all' ? pbs : pbRuns(runs, keys);
   return db.transaction('rw', db.aimRecordings, async () => {
     const [marked, kept, current] = await Promise.all([
       db.aimRecordings.where('pb').equals(1).toArray(),

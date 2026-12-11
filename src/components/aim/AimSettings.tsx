@@ -435,6 +435,27 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
   const changed = RULES.some((r) => rules[r.key] !== s[r.key]);
   const removes = recs ? toPrune(recs, rules, now).length : 0;
 
+  const setAutoKeep = async (autoKeepPbs: Settings['autoKeepPbs']) => {
+    if (autoKeepPbs === 'off' && recs) {
+      // PB recordings no longer kept fall under the cleanup rules, which may remove some at once.
+      const released = recs.map((r) => (r.autoKeep && !r.keep ? { ...r, autoKeep: undefined } : r));
+      const lost = toPrune(released, s, now).length - toPrune(recs, s, now).length;
+      if (
+        lost > 0 &&
+        !(await confirm({
+          title: `Remove ${plural(lost, 'PB replay')}?`,
+          body: "Without the automatic keep, the cleanup rules remove their replay and video. Findings and stats stay, and they keep their trophy. Recordings you marked Keep aren't affected.",
+          confirm: 'Remove',
+          danger: true,
+        }))
+      )
+        return;
+    }
+    await update({ ...s, autoKeepPbs });
+    // Apply now, even with aim capture off.
+    void syncPbRecordings(autoKeepPbs);
+  };
+
   const apply = async () => {
     if (
       removes &&
@@ -481,21 +502,18 @@ function StorageCard({ s, update }: { s: Settings; update: Update }) {
           </p>
           <Field
             label="Keep PB recordings automatically"
-            hint="The recording of each scenario's best score is kept until you beat it, then released (unless you kept it yourself). Every PB recording gets a trophy either way."
+            hint="The recording of each scenario's best score is kept until you beat it, then released (unless you kept it yourself). Off keeps none, so the cleanup rules treat PBs like any other recording. Every PB recording gets a trophy either way."
           >
             {(id) => (
               <Select
                 id={id}
                 className="w-56"
                 value={s.autoKeepPbs}
-                onChange={(autoKeepPbs) => {
-                  update({ ...s, autoKeepPbs });
-                  // Apply now, even with aim capture off.
-                  void syncPbRecordings(autoKeepPbs);
-                }}
+                onChange={(v) => void setAutoKeep(v)}
                 options={[
                   { value: 'benchmarks', label: 'Benchmark scenarios' },
                   { value: 'all', label: 'All scenarios' },
+                  { value: 'off', label: 'Off' },
                 ]}
               />
             )}
