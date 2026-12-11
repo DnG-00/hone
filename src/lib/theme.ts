@@ -31,6 +31,8 @@ export const TOKENS = [
   'miss-6',
   'trail',
   'hit',
+  'flick-over',
+  'flick-under',
 ] as const;
 
 export type Token = (typeof TOKENS)[number];
@@ -75,6 +77,8 @@ export const LIGHT: Tokens = {
   'miss-6': '#6a4ce2',
   trail: '#6b6b6b',
   hit: '#008300',
+  'flick-over': '#8b3fd9',
+  'flick-under': '#b58900',
 };
 
 /** Same values as the dark block in index.css. */
@@ -107,6 +111,8 @@ export const DARK: Tokens = {
   'miss-6': '#9887ef',
   trail: '#bdbdbd',
   hit: '#3fb950',
+  'flick-over': '#b48cf2',
+  'flick-under': '#f2c230',
 };
 
 const theme = (id: string, name: string, mode: Mode, tokens: Partial<Tokens>): Theme => ({
@@ -315,7 +321,7 @@ export function resolveTheme(choice: ThemeChoice, user: readonly Theme[], mode: 
 // ---- replay colours ---------------------------------------------------------
 
 /** Colours of recording replays (trail, hits, miss kinds) the user can set, on top of any theme. */
-export const REPLAY_TOKENS = ['trail', 'hit', 'miss-1', 'miss-2', 'miss-3', 'miss-4', 'miss-5', 'miss-6'] as const satisfies readonly Token[];
+export const REPLAY_TOKENS = ['trail', 'hit', 'miss-1', 'miss-2', 'flick-over', 'flick-under', 'miss-3', 'miss-4', 'miss-5', 'miss-6'] as const satisfies readonly Token[];
 export type ReplayToken = (typeof REPLAY_TOKENS)[number];
 export type ReplayColours = Partial<Record<ReplayToken, string>>;
 

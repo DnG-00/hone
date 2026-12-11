@@ -277,7 +277,14 @@ function Tiles({ s }: { s: AimSummary }) {
       add([
         'Tracking misses',
         `${t.misses.overshoot} over / ${t.misses.undershoot} under`,
-        'Times off the target for 150 ms or more while it is not dashing, by how you came off it: overshoot = your crosshair went past it, undershoot = it got away from you. Coloured on the replay trail and timeline.',
+        'Times off the target for 150 ms or more while it is not dashing, and not on your way to the next target, by how you came off it: overshoot = your crosshair went past it, undershoot = it got away from you. Coloured on the replay trail and timeline.',
+      ]);
+    const sf = t.switchFlicks;
+    if (sf && sf.landed + sf.overshoot + sf.undershoot > 0)
+      add([
+        'Flicks to the next target',
+        `${sf.landed} landed · ${sf.overshoot} over · ${sf.undershoot} under`,
+        'Where your flick ended each time you moved on to another target (it died or vanished, or you went for another). Not counted as tracking misses. Coloured on the replay trail and timeline.',
       ]);
     if (t.dashFlicks && t.dashes?.count)
       add([

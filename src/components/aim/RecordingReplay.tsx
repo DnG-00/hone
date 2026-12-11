@@ -4,7 +4,7 @@
 // behave the same.
 import { useMemo, type ReactNode } from 'react';
 import { MISS_COLORS, MISS_KINDS, MISS_LABELS, type AimAnalysis } from '../../lib/aim/analysis';
-import { shotMarks, TRACK_COLORS, trackSpans } from '../../lib/aim/overlay';
+import { FLICK_COLORS, shotMarks, TRACK_COLORS, trackSpans } from '../../lib/aim/overlay';
 import type { RecordingAnalysis } from '../../lib/aim/recordingAnalysis';
 import { buildReplay } from '../../lib/aim/replay';
 import type { AimRecording } from '../../lib/aim/store';
@@ -84,7 +84,9 @@ const CLICK_LEGEND: LegendItem[] = [
 const TRACK_LEGEND: LegendItem[] = [
   { label: 'Overshoot', color: TRACK_COLORS.overshoot, shape: 'line' },
   { label: 'Undershoot', color: TRACK_COLORS.undershoot, shape: 'line' },
-  { label: 'Flick after a dash that landed', color: TRACK_COLORS.landed, shape: 'line' },
+  { label: 'Flick past the target', color: FLICK_COLORS.overshoot, shape: 'line' },
+  { label: 'Flick short of it', color: FLICK_COLORS.undershoot, shape: 'line' },
+  { label: 'Flick that landed', color: FLICK_COLORS.landed, shape: 'line' },
 ];
 
 const replayLegend = (a: AimAnalysis): LegendItem[] => (a.track ? TRACK_LEGEND : CLICK_LEGEND);

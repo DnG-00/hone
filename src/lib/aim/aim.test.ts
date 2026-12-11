@@ -447,6 +447,45 @@ describe('tracking states and events', () => {
     expect(kinds(15)).toEqual(['landed']);
   });
 
+  describe('switching targets while holding the button', () => {
+    const at = (id: number, x: number, from: number, to: number, r = 1) => ({ id, pos: () => [x, 0] as [number, number], r, from, to });
+    // On target 1 at 0° until it dies at 1 s; target 2 appears at 20°; flick there
+    // from 1.15 s to 1.4 s, ending at `to`, then settle onto it by 1.7 s.
+    const flickTo = (to: number) => (t: number) => (t < 1150 ? 0 : t < 1400 ? ease(0, to, 1150, 1400)(t) : ease(to, 20, 1500, 1700)(t));
+    const misses = (aim: (t: number) => number, targets: ReturnType<typeof at>[]) =>
+      analyse(simulate(3000, (t) => [aim(t), 0], targets), held(3000), UNITS).track!.misses.map((m) => `${m.group} ${m.kind}`);
+
+    it('judges the flick to the next target after a kill, not as falling behind', () => {
+      const killed = [at(1, 0, 0, 1000), at(2, 20, 1000, 1e9)];
+      expect(misses(flickTo(20), killed)).toEqual(['switch landed']);
+      expect(misses(flickTo(16), killed)).toEqual(['switch undershoot']);
+      expect(misses(flickTo(24), killed)).toEqual(['switch overshoot']);
+    });
+
+    it('marks only the end of the flick, near the target, not the whole trip', () => {
+      const a = analyse(simulate(3000, (t) => [flickTo(16)(t), 0], [at(1, 0, 0, 1000), at(2, 20, 1000, 1e9)]), held(3000), UNITS);
+      const [m] = a.track!.misses;
+      // The flick runs from ~1.15 s to 1.4 s; it got within 3° of the target's edge only at its end.
+      expect(m.startT - T0).toBeGreaterThan(1250);
+      expect(m.endT - T0).toBeGreaterThan(1380);
+    });
+
+    it('also when you go for another target while the first is still there', () => {
+      expect(misses(flickTo(20), [at(1, 0, 0, 1e9), at(2, 20, 0, 1e9)])).toEqual(['switch landed']);
+    });
+
+    it("isn't fooled by the same target getting a new id", () => {
+      // Detection renumbers the target in place at 1 s; you just keep tracking it.
+      expect(misses(() => 0, [at(1, 0, 0, 1000), at(2, 0.2, 1000, 1e9)])).toEqual([]);
+    });
+
+    it('still counts falling off a target that never dies (a failed run) as tracking misses', () => {
+      // One target the whole time; you drift 4° off it and back without any switch.
+      const drift = (t: number) => (t < 1000 ? 0 : t < 1600 ? 4 * Math.sin(((t - 1000) / 600) * Math.PI) : 0);
+      expect(misses(drift, [at(1, 0, 0, 1e9)])).toEqual(['tracking overshoot']);
+    });
+  });
+
   it('counts the button as held from the start when the recording begins with a release', () => {
     // Pressed before the recording began (before the first target, or a reload):
     // the first event is the release at 2 s.

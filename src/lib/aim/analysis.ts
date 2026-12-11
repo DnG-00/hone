@@ -154,6 +154,8 @@ export interface TrackingStats {
   misses?: Record<TrackMissKind, number>;
   /** The flick after each dash: where it ended, and dash → flick start (median, ms). */
   dashFlicks?: Record<TrackMissKind, number> & { reactionMs: number | null };
+  /** Flicks to the next target after a switch (kill, target gone, or another target). */
+  switchFlicks?: Record<TrackMissKind, number>;
 }
 
 const countKinds = (ms: readonly TrackMiss[]): Record<TrackMissKind, number> => ({
@@ -613,18 +615,20 @@ export const TRACK_STATE_COLORS: Record<TrackState, string> = {
 export type TrackEventKind = 'turn' | 'dash';
 
 /**
- * Overshoot and undershoot in tracking, in two groups that are different skills:
+ * Overshoot and undershoot in tracking, in groups that are different skills:
  * - tracking: a stretch off the target while it isn't dashing, by whether you
  *   were mostly ahead of it (overshoot) or behind it (undershoot);
  * - dash: the flick you make after the target dashes, by where it ended: past
- *   the target (overshoot), short of it (undershoot) or on it (landed).
+ *   the target (overshoot), short of it (undershoot) or on it (landed);
+ * - switch: the flick to the next target after the one you were on stopped
+ *   being yours (it died, vanished, or you went for another), judged the same way.
  */
-export type TrackGroup = 'tracking' | 'dash';
+export type TrackGroup = 'tracking' | 'dash' | 'switch';
 export type TrackMissKind = 'overshoot' | 'undershoot' | 'landed';
 
 export interface TrackMiss {
   group: TrackGroup;
-  /** 'landed' only for dash flicks. */
+  /** 'landed' only for flicks (dash and switch). */
   kind: TrackMissKind;
   /** Where the replay marks it: tracking, the largest error; dash, where the flick ended. */
   t: number;
@@ -632,7 +636,7 @@ export interface TrackMiss {
   endT: number;
   /** How far outside the target's edge, degrees (0 when landed). */
   distDeg: number;
-  /** Dash flicks: dash → flick start, ms (0 if you were already moving that way). */
+  /** Flicks: dash or switch → flick start, ms (0 if you were already moving that way). */
   reactionMs?: number;
 }
 
@@ -708,6 +712,24 @@ const FLICK_SEARCH_MS = 600;
 const FLICK_MIN_SPEED = 60;
 /** A flick ends when your speed drops below this share of its peak, or rises again. */
 const FLICK_END = 0.25;
+/**
+ * A new nearest target within this many of its radii (and at least SAME_TARGET_DEG)
+ * of the old one is the same target, seen under a new id (detection), not a switch.
+ */
+const SAME_TARGET_RADII = 1.5;
+const SAME_TARGET_DEG = 1;
+/** Switches closer together than this (ms) are one (the nearest target flipping while you move). */
+const SWITCH_GAP_MS = 300;
+/** The flick to the next target may start this long (ms) before it becomes the nearest one. */
+const SWITCH_LEAD_MS = 300;
+/**
+ * A flick is marked (coloured) only from where it came near its target: within
+ * this many of the target's radii of its edge, at least FLICK_NEAR_DEG. The trip
+ * there is just moving. If it never came near, its last FLICK_TAIL_MS.
+ */
+const FLICK_NEAR_RADII = 3;
+const FLICK_NEAR_DEG = 2;
+const FLICK_TAIL_MS = 100;
 
 export function analyseTracking(
   frames: readonly AimFrame[],
@@ -716,6 +738,36 @@ export function analyseTracking(
   onlyWhileHeld: boolean,
 ): TrackingStats | null {
   return trackingCore(frames, clicks, u, onlyWhileHeld)?.stats ?? null;
+}
+
+/**
+ * Moments the nearest target became a different one: the one you were on died,
+ * vanished or you went for another. Not when the same target got a new id (it
+ * stayed in place), and one per SWITCH_GAP_MS (the nearest one flips while you
+ * move between two). Each is when and which target is the new one.
+ */
+export function targetSwitches(
+  frames: readonly AimFrame[],
+  samples: readonly { i: number; id: number; ex: number; ey: number }[],
+  yaw: readonly number[],
+  pitch: readonly number[],
+  deg: (px: number) => number,
+): { t: number; id: number }[] {
+  const out: { t: number; id: number }[] = [];
+  for (let n = 1; n < samples.length; n++) {
+    const s = samples[n];
+    const p = samples[n - 1];
+    if (s.id === p.id) continue;
+    // Where each target was, in view angles (crosshair + offset).
+    const jump = Math.hypot(yaw[s.i] + s.ex - (yaw[p.i] + p.ex), pitch[s.i] + s.ey - (pitch[p.i] + p.ey));
+    const r = deg(frames[p.i].targets.find((x) => x.id === p.id)?.r ?? 0);
+    if (jump < Math.max(SAME_TARGET_DEG, r * SAME_TARGET_RADII)) continue;
+    const t = frames[s.i].t;
+    const last = out[out.length - 1];
+    if (last && t - last.t < SWITCH_GAP_MS) last.id = s.id;
+    else out.push({ t, id: s.id });
+  }
+  return out;
 }
 
 function trackingCore(
@@ -919,23 +971,26 @@ function trackingCore(
   }
 
   const misses: TrackMiss[] = [];
-  // Dashes: the flick you make to get back onto the target, and where it ended.
   const sp = speeds(frames, u.degPerCount);
-  const windows: [number, number][] = []; // dash → back on it (or flick end): not tracking misses
-  for (const e of events) {
-    if (e.kind !== 'dash') continue;
-    const t0 = e.t;
-    const i0 = frameAt(frames, t0 - 50);
+  // Stretches that are flicks, not tracking (dash or switch → back on a target): not tracking misses.
+  const windows: [number, number][] = [];
+  /**
+   * The fastest movement from `from` to `t0 + FLICK_SEARCH_MS`, judged where it
+   * ended against target `id`: landed on it, short of it or past it. Adds the
+   * miss (or landing) and the window it covers, until `catchT` at least.
+   */
+  const flick = (group: 'dash' | 'switch', t0: number, from: number, id: number, catchT: number) => {
     let p = -1;
-    for (let j = i0; j < frames.length && frames[j].t <= t0 + FLICK_SEARCH_MS; j++) if (p < 0 || sp[j] > sp[p]) p = j;
-    let until = e.followMs !== null ? t0 + e.followMs : t0 + CATCH_MS;
+    for (let j = frameAt(frames, from); j < frames.length && frames[j].t <= t0 + FLICK_SEARCH_MS; j++) if (p < 0 || sp[j] > sp[p]) p = j;
+    let start = t0 - 50;
+    let until = catchT;
     if (p >= 0 && sp[p] >= FLICK_MIN_SPEED) {
       let a = p;
       while (a > 0 && sp[a - 1] <= sp[a] && sp[a - 1] >= sp[p] * FLICK_END) a--;
       let b = p;
       while (b + 1 < frames.length && sp[b + 1] <= sp[b] && sp[b] >= sp[p] * FLICK_END) b++;
       const f = frames[b];
-      const tg = f.targets.find((x) => x.id === e.targetId) ?? nearest(f.targets);
+      const tg = f.targets.find((x) => x.id === id) ?? nearest(f.targets);
       const dx = yaw[b] - yaw[a];
       const dy = pitch[b] - pitch[a];
       const m = Math.hypot(dx, dy);
@@ -943,20 +998,57 @@ function trackingCore(
         // Target relative to where the flick ended, along the flick (+ = still in front of it).
         const along = (deg(tg.x) * dx + deg(tg.y) * dy) / m;
         const kind: TrackMissKind = crosshairOn(tg) ? 'landed' : along > 0 ? 'undershoot' : 'overshoot';
+        // Where the flick came near the target (the part that's marked).
+        let near = b;
+        while (near > a && frames[b].t - frames[near - 1].t <= FLICK_TAIL_MS) near--;
+        for (let j = a; j <= b; j++) {
+          const g = frames[j].targets.find((x) => x.id === tg.id);
+          if (!g) continue;
+          const edgeDeg = deg(edgeToCrosshair(g));
+          if (deg(Math.hypot(g.x, g.y)) - edgeDeg <= Math.max(FLICK_NEAR_DEG, edgeDeg * FLICK_NEAR_RADII)) {
+            near = Math.min(near, j);
+            break;
+          }
+        }
         misses.push({
-          group: 'dash',
+          group,
           kind,
           t: f.t,
-          startT: frames[a].t,
+          startT: frames[near].t,
           endT: f.t,
           distDeg: kind === 'landed' ? 0 : outside[b],
           reactionMs: Math.max(0, frames[a].t - t0),
         });
-        until = Math.max(until, f.t);
+        start = Math.min(start, frames[a].t);
+        // Correcting a flick that missed is part of it: until you're on the target after it.
+        let back = f.t;
+        for (let j = b; j < frames.length && frames[j].t - f.t <= CATCH_MS; j++) {
+          const g = frames[j].targets.find((x) => x.id === id);
+          back = frames[j].t;
+          if (g && crosshairOn(g)) break;
+        }
+        until = Math.max(until, back);
       }
     }
-    windows.push([t0 - 50, until]);
+    windows.push([start, until]);
+  };
+  // Dashes: the flick you make to get back onto the target, and where it ended.
+  for (const e of events) if (e.kind === 'dash') flick('dash', e.t, e.t - 50, e.targetId, e.followMs !== null ? e.t + e.followMs : e.t + CATCH_MS);
+  // Switches: the target you were on stopped being yours (it died, vanished, or you
+  // went for another). Getting to the next one is a flick, not falling behind.
+  for (const sw of targetSwitches(frames, samples, yaw, pitch, deg)) {
+    // Until you're on the new target (or CATCH_MS without).
+    let catchT = sw.t + CATCH_MS;
+    for (let j = frameAt(frames, sw.t); j < frames.length && frames[j].t <= sw.t + CATCH_MS; j++) {
+      const tg = frames[j].targets.find((x) => x.id === sw.id);
+      if (tg && crosshairOn(tg)) {
+        catchT = frames[j].t;
+        break;
+      }
+    }
+    flick('switch', sw.t, sw.t - SWITCH_LEAD_MS, sw.id, catchT);
   }
+  windows.sort((a, b) => a[0] - b[0]);
   // Tracking: each stretch off the target outside dashes, by how you came off it:
   // your crosshair moving away from the target (went past it) = overshoot, the
   // target moving away from you (didn't keep up) = undershoot. View angles, frame
@@ -1039,6 +1131,7 @@ function trackingCore(
               ...countKinds(misses.filter((m) => m.group === 'dash')),
               reactionMs: median(misses.flatMap((m) => (m.group === 'dash' && m.reactionMs !== undefined ? [m.reactionMs] : []))),
             },
+            switchFlicks: countKinds(misses.filter((m) => m.group === 'switch')),
           }
         : {}),
     },

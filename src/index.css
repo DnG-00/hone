@@ -37,6 +37,9 @@
   /* replays: the trail's hue (shaded by speed; grey, unlike any miss colour), and hits / on target */
   --trail: #6b6b6b;
   --hit: #008300;
+  /* flicks to a target (after a dash or a switch): past it, short of it */
+  --flick-over: #8b3fd9;
+  --flick-under: #b58900;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -69,6 +72,8 @@
     --miss-6: #9887ef;
     --trail: #bdbdbd;
     --hit: #3fb950;
+    --flick-over: #b48cf2;
+    --flick-under: #f2c230;
   }
 }
 

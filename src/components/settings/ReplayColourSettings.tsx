@@ -9,6 +9,8 @@ const LABELS: Record<ReplayToken, { label: string; short: string; note: string }
   hit: { label: 'Hit · on target', short: 'Hit · on target', note: 'Hits, and the trail while tracking on the target.' },
   'miss-1': { label: 'Overshoot · ahead', short: 'Overshoot', note: 'Past the target, or ahead of it while tracking.' },
   'miss-2': { label: 'Undershoot · behind', short: 'Undershoot', note: 'Short of the target, or behind it while tracking.' },
+  'flick-over': { label: 'Flick past the target', short: 'Flick past', note: 'A flick to a target (after a dash or to the next one) that ended past it.' },
+  'flick-under': { label: 'Flick short of the target', short: 'Flick short', note: 'A flick to a target (after a dash or to the next one) that ended short of it.' },
   'miss-3': { label: 'Early click', short: 'Early click', note: 'Clicked before reaching the target.' },
   'miss-4': { label: 'Late click', short: 'Late click', note: 'Clicked after passing the target.' },
   'miss-5': { label: 'Off-axis', short: 'Off-axis', note: 'Above or below the target.' },

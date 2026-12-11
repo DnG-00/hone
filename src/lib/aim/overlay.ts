@@ -51,14 +51,21 @@ export const shotMarks = (a: AimAnalysis): ReplayMark[] =>
 
 /** Tracking misses use the click colours for overshoot and undershoot. */
 export const TRACK_COLORS = { overshoot: MISS_COLORS.overshoot, undershoot: MISS_COLORS.undershoot, landed: 'var(--hit)' };
+/** Flicks (after a dash or to the next target) have their own colours: a different skill from tracking. */
+export const FLICK_COLORS = { overshoot: 'var(--flick-over)', undershoot: 'var(--flick-under)', landed: 'var(--hit)' };
 const TRACK_LABELS = { overshoot: 'Overshoot', undershoot: 'Undershoot', landed: 'Landed' };
 
 const trackSpan = (m: TrackMiss): ReplaySpan => ({
   start: m.startT,
   end: m.endT,
   at: m.t,
-  color: TRACK_COLORS[m.kind],
-  label: m.group === 'dash' ? `Flick after dash: ${TRACK_LABELS[m.kind].toLowerCase()}` : TRACK_LABELS[m.kind],
+  color: m.group === 'tracking' ? TRACK_COLORS[m.kind] : FLICK_COLORS[m.kind],
+  label:
+    m.group === 'dash'
+      ? `Flick after dash: ${TRACK_LABELS[m.kind].toLowerCase()}`
+      : m.group === 'switch'
+        ? `Flick to next target: ${TRACK_LABELS[m.kind].toLowerCase()}`
+        : TRACK_LABELS[m.kind],
 });
 
 /**
