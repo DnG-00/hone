@@ -4,6 +4,7 @@ import { changeStatsDir, rescanStats, useStatsSync } from '../../lib/statsSync';
 import { CaptureSettings, DebugSettings, StorageSettings, VideoSettings } from '../aim/AimSettings';
 import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, TabList, TabPanel, Tabs } from '../ui';
 import { AppearanceSettings } from './AppearanceSettings';
+import { ReplayColourSettings } from './ReplayColourSettings';
 
 const SETTINGS_TABS = [
   { value: 'capture', label: 'Capture' },
@@ -34,6 +35,7 @@ export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
           </TabPanel>
           <TabPanel value="appearance">
             <AppearanceSettings />
+            <ReplayColourSettings />
           </TabPanel>
           <TabPanel value="data">
             <StatsFolderCard />

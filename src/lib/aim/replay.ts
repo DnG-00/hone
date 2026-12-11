@@ -104,10 +104,48 @@ export function trailRange(r: Replay, ms: number, windowMs: number): [number, nu
  * Colour for a crosshair speed: one hue (blue), slow = light, fast = dark on a
  * light background (reversed on dark).
  */
-export function speedColor(speed: number, dark: boolean, max = 600): string {
+export function speedColor(speed: number, dark: boolean, [h, s]: readonly [number, number] = TRAIL_HUE, max = 600): string {
   const k = Math.min(1, Math.max(0, speed / max));
-  const l = dark ? 40 + 35 * k : 62 - 34 * k;
-  return `hsl(212 80% ${l}%)`;
+  // Never near black or white, so it shows on the page and on the video.
+  const l = dark ? 55 + 35 * k : 65 - 27 * k;
+  return `hsl(${h} ${s}% ${l}%)`;
+}
+
+/** The default trail's hue and saturation (the --trail colour: grey). */
+const TRAIL_HUE: [number, number] = [0, 0];
+const hueSats = new Map<string, [number, number]>();
+
+/**
+ * Hue (degrees) and saturation (%) of a CSS colour in hex or rgb() form, for
+ * shading the trail in it; the default trail's when it can't be read. Cached
+ * (it's asked for every trail segment).
+ */
+export function hueSat(css: string): [number, number] {
+  let hs = hueSats.get(css);
+  if (hs) return hs;
+  let rgb: number[] | null = null;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(css.trim());
+  if (hex) {
+    const x = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join('') : hex[1];
+    rgb = [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16));
+  } else {
+    const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(css.trim());
+    if (m) rgb = [m[1], m[2], m[3]].map(Number);
+  }
+  if (!rgb || rgb.some((v) => !Number.isFinite(v))) hs = TRAIL_HUE;
+  else {
+    const [r, g, b] = rgb.map((v) => v / 255);
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    const l = (max + min) / 2;
+    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    let h = 0;
+    if (d) h = max === r ? 60 * (((g - b) / d + 6) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+    hs = [Math.round(h), Math.round(s * 100)];
+  }
+  hueSats.set(css, hs);
+  return hs;
 }
 
 /** Centred moving average of the view angle over ±halfMs: a camera that follows the crosshair slowly. */

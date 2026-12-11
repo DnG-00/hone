@@ -29,6 +29,8 @@ export const TOKENS = [
   'miss-4',
   'miss-5',
   'miss-6',
+  'trail',
+  'hit',
 ] as const;
 
 export type Token = (typeof TOKENS)[number];
@@ -71,6 +73,8 @@ export const LIGHT: Tokens = {
   'miss-4': '#f2a600',
   'miss-5': '#ee7fac',
   'miss-6': '#6a4ce2',
+  trail: '#6b6b6b',
+  hit: '#008300',
 };
 
 /** Same values as the dark block in index.css. */
@@ -101,13 +105,16 @@ export const DARK: Tokens = {
   'miss-4': '#d28e05',
   'miss-5': '#e24d8b',
   'miss-6': '#9887ef',
+  trail: '#bdbdbd',
+  hit: '#3fb950',
 };
 
 const theme = (id: string, name: string, mode: Mode, tokens: Partial<Tokens>): Theme => ({
   id,
   name,
   mode,
-  tokens: { ...(mode === 'light' ? LIGHT : DARK), ...tokens },
+  // Hits in replays follow the theme's "good" colour unless set.
+  tokens: { ...(mode === 'light' ? LIGHT : DARK), ...(tokens.good ? { hit: tokens.good } : {}), ...tokens },
 });
 
 export const BUILT_IN: Theme[] = [
@@ -281,7 +288,8 @@ export function parseTheme(text: string, fileName: string, check: ValueCheck = c
   const tokens = cleanTokens(raw, check);
   if (!Object.keys(tokens).length) throw new Error('No theme colours found. Use the names from an exported theme, e.g. "bg" or "--accent".');
   mode ??= guessMode(tokens.bg);
-  return { id: `user-${Date.now().toString(36)}`, name, mode, tokens: { ...(mode === 'light' ? LIGHT : DARK), ...tokens } };
+  // As built-in themes: hits in replays follow the theme's "good" colour unless set.
+  return { id: `user-${Date.now().toString(36)}`, name, mode, tokens: { ...(mode === 'light' ? LIGHT : DARK), ...(tokens.good ? { hit: tokens.good } : {}), ...tokens } };
 }
 
 /** A theme as an editable JSON file. */
@@ -304,24 +312,85 @@ export function resolveTheme(choice: ThemeChoice, user: readonly Theme[], mode: 
   return [...BUILT_IN, ...user].find((t) => t.id === choice) ?? BUILT_IN.find((t) => t.mode === mode)!;
 }
 
-/** Set the variables on <html>; System clears them so index.css follows the OS. */
+// ---- replay colours ---------------------------------------------------------
+
+/** Colours of recording replays (trail, hits, miss kinds) the user can set, on top of any theme. */
+export const REPLAY_TOKENS = ['trail', 'hit', 'miss-1', 'miss-2', 'miss-3', 'miss-4', 'miss-5', 'miss-6'] as const satisfies readonly Token[];
+export type ReplayToken = (typeof REPLAY_TOKENS)[number];
+export type ReplayColours = Partial<Record<ReplayToken, string>>;
+
+const REPLAY_KEY = 'replayColours';
+const REPLAY_CACHE_KEY = 'hone.replayColours';
+
+/** The applied theme (null = System) and replay colours, to apply again when either changes. */
+let current: Theme | null = null;
+let replayColours: ReplayColours = {};
+
+/** Only replay tokens with valid colours. */
+export const cleanReplayColours = (raw: Record<string, unknown>, check: ValueCheck = checkValue): ReplayColours => {
+  const t = cleanTokens(raw, check);
+  return Object.fromEntries(REPLAY_TOKENS.filter((k) => t[k]).map((k) => [k, t[k]]));
+};
+
+/** Set the variables on <html>; System clears them so index.css follows the OS. Replay colours go on top. */
 export function applyTheme(t: Theme | null): void {
+  current = t;
   const root = document.documentElement;
   for (const k of TOKENS) root.style.removeProperty(`--${k}`);
   root.style.removeProperty('color-scheme');
-  if (!t) return;
-  for (const k of TOKENS) root.style.setProperty(`--${k}`, t.tokens[k]);
-  root.style.setProperty('color-scheme', t.mode);
+  if (t) {
+    // Themes saved before a colour existed don't have it: use the default's ("good" for hits).
+    const base = t.mode === 'light' ? LIGHT : DARK;
+    const value = (k: Token) => t.tokens[k] ?? (k === 'hit' ? t.tokens.good : undefined) ?? base[k];
+    for (const k of TOKENS) root.style.setProperty(`--${k}`, value(k));
+    root.style.setProperty('color-scheme', t.mode);
+  }
+  for (const [k, v] of Object.entries(replayColours)) root.style.setProperty(`--${k}`, v);
 }
 
-/** Before React renders: apply the cached theme, if any. */
+/** Before React renders: apply the cached theme and replay colours, if any. */
 export function applyCachedTheme(): void {
   try {
+    replayColours = cleanReplayColours(JSON.parse(localStorage.getItem(REPLAY_CACHE_KEY) ?? '{}'));
+  } catch {
+    /* a broken cache just means the theme's colours */
+  }
+  try {
     const cached = localStorage.getItem(CACHE_KEY);
-    if (cached) applyTheme(JSON.parse(cached) as Theme);
+    applyTheme(cached ? (JSON.parse(cached) as Theme) : null);
   } catch {
     /* a broken cache just means the default theme */
   }
+}
+
+/** Everything showing the replay colours (several settings places), told when they change. */
+const listeners = new Set<() => void>();
+
+export const getReplayColours = (): ReplayColours => replayColours;
+
+export function subscribeReplayColours(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function setReplayColours(c: ReplayColours): void {
+  replayColours = c;
+  applyTheme(current);
+  localStorage.setItem(REPLAY_CACHE_KEY, JSON.stringify(c));
+  for (const fn of listeners) fn();
+}
+
+/** Read the saved replay colours (the cache applied at start may be missing or old). */
+export async function loadReplayColours(): Promise<ReplayColours> {
+  const saved = cleanReplayColours((await getMeta<Record<string, unknown>>(REPLAY_KEY)) ?? {});
+  if (JSON.stringify(saved) !== JSON.stringify(replayColours)) setReplayColours(saved);
+  return saved;
+}
+
+/** Save and apply replay colours (a missing one uses the theme's). */
+export async function saveReplayColours(c: ReplayColours): Promise<void> {
+  setReplayColours(cleanReplayColours(c));
+  await setMeta(REPLAY_KEY, replayColours);
 }
 
 export async function loadThemes(): Promise<{ choice: ThemeChoice; user: Theme[] }> {

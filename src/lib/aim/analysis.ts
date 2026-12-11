@@ -603,7 +603,7 @@ export const TRACK_STATE_LABELS: Record<TrackState, string> = {
 };
 /** CSS colour per state (tokens in index.css; always shown with a label). */
 export const TRACK_STATE_COLORS: Record<TrackState, string> = {
-  on: 'var(--good)',
+  on: 'var(--hit)',
   behind: 'var(--miss-2)',
   ahead: 'var(--miss-1)',
   off: 'var(--ink-3)',

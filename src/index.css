@@ -34,6 +34,9 @@
   --miss-4: #f2a600;
   --miss-5: #ee7fac;
   --miss-6: #6a4ce2;
+  /* replays: the trail's hue (shaded by speed; grey, unlike any miss colour), and hits / on target */
+  --trail: #6b6b6b;
+  --hit: #008300;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -64,6 +67,8 @@
     --miss-4: #d28e05;
     --miss-5: #e24d8b;
     --miss-6: #9887ef;
+    --trail: #bdbdbd;
+    --hit: #3fb950;
   }
 }
 

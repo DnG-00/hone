@@ -5,6 +5,7 @@ import { captionAt, cssVar, drawOverlay, markPath, shotIndex, spanColors, trailC
 import { indexAt, smoothCamera, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
 import type { VideoRef } from '../../lib/aim/videoMatch';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
+import { ReplayColourPickers } from '../settings/ReplayColourSettings';
 
 type View = 'video' | 'world' | 'crosshair' | 'overview';
 
@@ -700,7 +701,7 @@ export function Replay({
           {toolbar}
           {!compact && (
             <Popover
-              className="w-72 space-y-4"
+              className="max-h-[80vh] w-72 space-y-4 overflow-y-auto"
               trigger={
                 <Button size="icon" className="h-8" aria-label="Settings" title="Settings" icon={<SlidersHorizontal />} />
               }
@@ -711,6 +712,7 @@ export function Replay({
                 )}
               </Field>
               {shots.length > 0 && <Switch checked={showMarks} onChange={toggleMarks} label="Markers" description="Off: only the mouse trail." />}
+              <ReplayColourPickers />
               {isVideo && <Switch checked={showDetections} onChange={setShowDetections} label="Show detections" description="Outline what Hone saw as targets." />}
               {isVideo && video && onVideoOffset && (
                 <Field label="Video sync" hint={syncHint(video.sync, videoSync?.measuring)}>
@@ -815,7 +817,7 @@ function Key({ legend, states }: { legend: LegendItem[]; states: boolean }) {
         <>
           <span className="flex items-center gap-1.5">
             slow
-            <span className="inline-block h-1.5 w-14 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(212 80% 62%), hsl(212 80% 28%))' }} />
+            <span className="inline-block h-1.5 w-14 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(from var(--trail) h s 65%), hsl(from var(--trail) h s 38%))' }} />
             fast
           </span>
           {states && item(TRACK_STATE_LABELS.on, <span className="inline-block h-1.5 w-3.5 rounded-full" style={{ background: TRACK_STATE_COLORS.on }} />)}

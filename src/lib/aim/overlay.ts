@@ -2,7 +2,7 @@
 // stretches and their caption. Used by the replay on screen and by video export, so
 // an exported video shows exactly what the replay does.
 import { MISS_COLORS, MISS_LABELS, TRACK_STATE_COLORS, type AimAnalysis, type TrackMiss, type TrackState } from './analysis';
-import { indexAt, projectAim, projectDelta, speedColor, trailRange, type Replay as ReplayData } from './replay';
+import { hueSat, indexAt, projectAim, projectDelta, speedColor, trailRange, type Replay as ReplayData } from './replay';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -45,12 +45,12 @@ export const shotMarks = (a: AimAnalysis): ReplayMark[] =>
   a.shots.map((s) => ({
     t: s.t,
     hit: s.hit,
-    color: s.hit ? 'var(--good)' : MISS_COLORS[s.kind ?? 'static'],
+    color: s.hit ? 'var(--hit)' : MISS_COLORS[s.kind ?? 'static'],
     label: `${s.hit ? 'Hit' : MISS_LABELS[s.kind ?? 'static']} · ${deg(Math.hypot(s.errX, s.errY))} off (${s.errRadii.toFixed(1)}r) · ${Math.round(s.speed)}°/s`,
   }));
 
 /** Tracking misses use the click colours for overshoot and undershoot. */
-export const TRACK_COLORS = { overshoot: MISS_COLORS.overshoot, undershoot: MISS_COLORS.undershoot, landed: 'var(--good)' };
+export const TRACK_COLORS = { overshoot: MISS_COLORS.overshoot, undershoot: MISS_COLORS.undershoot, landed: 'var(--hit)' };
 const TRACK_LABELS = { overshoot: 'Overshoot', undershoot: 'Undershoot', landed: 'Landed' };
 
 const trackSpan = (m: TrackMiss): ReplaySpan => ({
@@ -67,7 +67,7 @@ const trackSpan = (m: TrackMiss): ReplaySpan => ({
  * stretch, which is blue too), else shaded by speed.
  */
 export const trailColor = (replay: ReplayData, k: number, dark: boolean, col: (v: string) => string, states?: readonly (TrackState | null)[] | null) =>
-  states?.[k] === 'on' ? col(TRACK_STATE_COLORS.on) : speedColor(replay.speed[k], dark);
+  states?.[k] === 'on' ? col(TRACK_STATE_COLORS.on) : speedColor(replay.speed[k], dark, hueSat(col('var(--trail)')));
 
 /** Tracking misses are stretches, shown on the trail and timeline rather than as markers. */
 export const trackSpans = (a: AimAnalysis): ReplaySpan[] => (a.track?.misses ?? []).map(trackSpan);

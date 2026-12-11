@@ -78,7 +78,7 @@ export function RecordingReplay({
 }
 
 const CLICK_LEGEND: LegendItem[] = [
-  { label: 'Hit', color: 'var(--good)', hit: true },
+  { label: 'Hit', color: 'var(--hit)', hit: true },
   ...MISS_KINDS.map((k) => ({ label: MISS_LABELS[k], color: MISS_COLORS[k] })),
 ];
 const TRACK_LEGEND: LegendItem[] = [
