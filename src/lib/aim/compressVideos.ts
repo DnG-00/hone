@@ -10,13 +10,11 @@
 import { ALL_FORMATS, BufferSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, Quality, UrlSource, canEncodeVideo } from 'mediabunny';
 import type { AimSettings } from './settings';
 import { db } from '../db';
-import type { VideoRef } from './videoMatch';
+import { alreadyCompressed, MIN_SAVING, type VideoFile, type VideoRef } from './videoMatch';
 import { holdVideo, replaceVideo, videoOpen, videoSrc } from './videos';
 
 export type CompressQuality = Exclude<AimSettings['compressVideos'], 'off'>;
 
-/** Only worth replacing if it saves at least this share. */
-const MIN_SAVING = 0.2;
 /** A video that couldn't be compressed is tried again after this long (ms), up to this many times in all. */
 const RETRY_MS = 10 * 60_000;
 const MAX_TRIES = 3;
@@ -109,6 +107,24 @@ export async function compressNextVideo(quality: CompressQuality, signal?: Abort
     if (tries >= MAX_TRIES) await setVideo(v.name, { compressFailed: true });
   }
   return true;
+}
+
+/**
+ * Mark videos whose file was already swapped for its compressed copy but not
+ * marked (Hone closed in between), with their real size, so they aren't
+ * compressed again. `files` are the videos as listed now. Returns how many.
+ */
+export async function markSwappedVideos(files: readonly VideoFile[]): Promise<number> {
+  const size = new Map(files.map((f) => [f.name, f.bytes]));
+  let n = 0;
+  await db.aimRecordings.toCollection().modify((r) => {
+    const bytes = r.video && size.get(r.video.name);
+    if (r.video && bytes && alreadyCompressed(r.video, bytes)) {
+      r.video = { ...r.video, bytes, compressed: true };
+      n++;
+    }
+  });
+  return n;
 }
 
 /** Videos still to compress (not done, not given up on). */

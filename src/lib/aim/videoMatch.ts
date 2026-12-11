@@ -28,6 +28,18 @@ export type VideoRef = Pick<VideoFile, 'name' | 'path' | 'start' | 'bytes'> & {
   compressFailed?: boolean;
 };
 
+/** Only worth replacing a video with a compressed copy if it saves at least this share. */
+export const MIN_SAVING = 0.2;
+
+/**
+ * Whether a video's file was already swapped for its compressed copy, though
+ * the recording wasn't marked (Hone closed in between): the file is much smaller
+ * than the size recorded for it. (A copy is only swapped in when it's this much
+ * smaller.)
+ */
+export const alreadyCompressed = (ref: VideoRef, fileBytes: number) =>
+  !ref.compressed && fileBytes > 0 && fileBytes <= ref.bytes * (1 - MIN_SAVING);
+
 /**
  * Videos no recording uses, finished more than `graceMs` ago (recordings that
  * were deleted, or copies that never got attached).

@@ -289,7 +289,27 @@ pub fn aim_set_video_dir(app: AppHandle, legacy: Option<String>) -> Result<Strin
             _ => default_video_dir(&app)?,
         },
     };
-    Ok(use_video_dir(&app, dir)?.to_string_lossy().into_owned())
+    let dir = use_video_dir(&app, dir)?;
+    remove_leftover_copies(&dir, std::time::Duration::from_secs(60));
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Delete half-written compressed copies (`<video>.compressing`, see
+/// aim_replace_video) left when Hone closed while writing one. Only those older
+/// than `min_age`: writing one takes well under a second, so a younger one may be
+/// being written right now. Returns how many were deleted.
+fn remove_leftover_copies(dir: &std::path::Path, min_age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(video) = name.strip_suffix(".compressing") else { continue };
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= min_age);
+        if videofmt::parse_video_name(video).is_some() && e.file_type().is_ok_and(|t| t.is_file()) && old && std::fs::remove_file(e.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// The folder in use and its videos, after a change.
@@ -577,6 +597,23 @@ mod tests {
         let drive = std::path::Path::new(if cfg!(windows) { "C:\\" } else { "/" });
         assert!(check_video_dir(drive, &sys).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removes_only_leftover_copies() {
+        let dir = std::env::temp_dir().join(format!("hone-leftover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = "1700000000000-1700000060000.mp4";
+        for f in [video.to_string(), format!("{video}.compressing"), "notes.compressing".into()] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        // Too new: may be being written.
+        assert_eq!(remove_leftover_copies(&dir, std::time::Duration::from_secs(60)), 0);
+        assert_eq!(remove_leftover_copies(&dir, std::time::Duration::ZERO), 1);
+        assert!(dir.join(video).exists());
+        assert!(!dir.join(format!("{video}.compressing")).exists());
+        assert!(dir.join("notes.compressing").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

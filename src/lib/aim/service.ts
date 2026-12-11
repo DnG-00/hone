@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import { backfillKillLogs, isDesktop } from '../desktop';
-import { compressNextVideo, retryFailedVideos, videosToCompress } from './compressVideos';
+import { compressNextVideo, markSwappedVideos, retryFailedVideos, videosToCompress } from './compressVideos';
 import { resumeFrom, splitRecordings } from './segment';
 import { loadAimSettings, type AimSettings, type ColorRange } from './settings';
 import { statsFolderReady } from '../statsSync';
@@ -250,6 +250,10 @@ export async function startAimService(): Promise<void> {
   const s = await loadAimSettings();
   // Before anything lists, clips or plays videos.
   await setVideoFolder(s.videoFolder).catch((e) => console.warn('video folder', e));
+  // Before compressing starts (it waits a minute): a video swapped as Hone closed.
+  void listVideos()
+    .then(markSwappedVideos)
+    .catch((e) => console.warn('compressed videos', e));
   setInterval(() => void compressVideos().catch((e) => console.warn('compress videos', e)), COMPRESS_CHECK_MS);
   await pruneRecordings(s);
   await applyAimSettings(s);

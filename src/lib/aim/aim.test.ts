@@ -3,7 +3,7 @@ import type { Run } from '../types';
 import { analyse, analyseShots, analyseTracking, findings, shakeStretches, trailSpikes } from './analysis';
 import { aimUnits, estimatePxPerCount, focalPx, horizontalFov, pxToDeg, type AimUnits } from './geometry';
 import { buildReplay, indexAt, projectAim, projectDelta, trailRange } from './replay';
-import { orphanVideos, type VideoFile } from './videoMatch';
+import { alreadyCompressed, orphanVideos, type VideoFile } from './videoMatch';
 import { BUFFER_MS, linkRun, resumeFrom, runsIn, runWindow, splitRecordings, withEarlier } from './segment';
 import { aimTrend, groupByScenario, weekCompare } from './format';
 import { pbRuns, toPrune, UNFINISHED_GRACE_MS, unfinishedToDrop } from './retention';
@@ -616,6 +616,16 @@ describe('videos', () => {
   it('finds unused videos after a grace period', () => {
     const videos = [v(0, 1000), v(5000, 9000), v(100_000, 110_000)];
     expect(orphanVideos(videos, new Set(['5000-9000.mp4']), 150_000).map((x) => x.start)).toEqual([0]);
+  });
+
+  it('notices a video swapped for its compressed copy but not marked', () => {
+    const ref = { name: 'a.mp4', path: '/v/a.mp4', start: 0, bytes: 95_000_000 };
+    expect(alreadyCompressed(ref, 11_700_000)).toBe(true);
+    // Same size (not swapped), a little smaller (rewritten, not compressed), or already marked.
+    expect(alreadyCompressed(ref, 95_000_000)).toBe(false);
+    expect(alreadyCompressed(ref, 90_000_000)).toBe(false);
+    expect(alreadyCompressed({ ...ref, compressed: true }, 11_700_000)).toBe(false);
+    expect(alreadyCompressed(ref, 0)).toBe(false);
   });
 
   it('projects past aim points onto the screen', () => {
