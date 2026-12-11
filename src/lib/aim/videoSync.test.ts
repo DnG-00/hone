@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import type { AimFrame } from './types';
-import { bestOffset, centreShare, colourCandidates, inRange, onTargetSeries, rgbToHsv, syncMoments, typicalRadius, type OnTarget, type VideoSample } from './videoSync';
+import {
+  atEdge,
+  bestOffset,
+  centreShare,
+  colourCandidates,
+  FIRST_GUESS_MS,
+  inRange,
+  learnedOffset,
+  NARROW_RANGE_MS,
+  onTargetSeries,
+  rgbToHsv,
+  searchRange,
+  syncMoments,
+  typicalRadius,
+  WIDE_RANGE_MS,
+  type OnTarget,
+  type VideoSample,
+} from './videoSync';
 
 const T0 = 1_700_000_000_000;
 
@@ -86,5 +103,29 @@ describe('video sync', () => {
     const s = capture(10_000);
     const flat = Array.from({ length: 120 }, (_, i) => ({ m: 3 + i / 60, share: 0.1 }));
     expect(bestOffset(s, flat, T0, { min: -500, max: 500 })).toBeNull();
+  });
+});
+
+describe("learning this PC's delay", () => {
+  it('starts from a first guess and searches wide', () => {
+    expect(learnedOffset([])).toBe(FIRST_GUESS_MS);
+    expect(searchRange([])).toBe(WIDE_RANGE_MS);
+    expect(searchRange([-140, -120])).toBe(WIDE_RANGE_MS);
+  });
+
+  it("learns the PC's offset, ignoring a bad measurement", () => {
+    expect(learnedOffset([-90, -95, -88, 400, -92])).toBe(-90);
+  });
+
+  it('narrows the search once measurements agree', () => {
+    expect(searchRange([-90, -95, -88, -92])).toBe(NARROW_RANGE_MS);
+    // Spread out: wider, but never past the wide range.
+    expect(searchRange([-300, -100, 100, 300])).toBe(1200);
+    expect(searchRange([-1000, 0, 1000, 2000])).toBe(WIDE_RANGE_MS);
+  });
+
+  it('flags a result at the edge of the range searched', () => {
+    expect(atEdge(-90 + 295, -90, 300)).toBe(true);
+    expect(atEdge(-90 - 150, -90, 300)).toBe(false);
   });
 });

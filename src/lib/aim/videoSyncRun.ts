@@ -5,12 +5,23 @@
 import type { ColorRange } from './settings';
 import type { AimFrame } from './types';
 import { videoSrc } from './videos';
-import { bestOffset, centreShare, colourCandidates, onTargetSeries, syncMoments, typicalRadius, type SyncResult } from './videoSync';
+import {
+  atEdge,
+  bestOffset,
+  centreShare,
+  colourCandidates,
+  learnedOffset,
+  onTargetSeries,
+  searchRange,
+  syncMoments,
+  typicalRadius,
+  WIDE_RANGE_MS,
+  type SyncResult,
+} from './videoSync';
 import type { VideoRef } from './videoMatch';
 
-/** Stretches looked at, and how far (ms) the offset is searched either side of the current one. */
+/** Stretches looked at. (How far the offset is searched depends on this PC: see `searchRange`.) */
 const MOMENTS = 6;
-const RANGE_MS = 800;
 /** Video looked at either side of a moment, beyond the search range (ms). */
 const AROUND_MS = 500;
 /** Longest wait (ms) for the video to load or seek before giving up. */
@@ -35,7 +46,7 @@ const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
 /** Lowest correlation trusted. */
 const MIN_SCORE = 0.5;
 
-/** This PC's recent measured offsets (newest last), for new videos to start from. */
+/** This PC's recent measured offsets (newest last): its learned delay and search range. */
 const DEFAULT_KEY = 'hone.videoOffsets';
 const KEEP = 10;
 
@@ -49,13 +60,11 @@ const remembered = (): number[] => {
 };
 
 /**
- * Offset (ms) a new video starts with: the median of the last offsets measured
- * on this PC (Steam's delay depends on the PC and its encoder), else 0.
+ * Offset (ms) a new video starts with: learned from the offsets measured on this
+ * PC (Steam's delay depends on the PC and its encoder), else a first guess.
  */
 export function defaultVideoOffset(): number {
-  if (typeof localStorage === 'undefined') return 0;
-  const v = [...remembered()].sort((a, b) => a - b);
-  return v.length ? v[v.length >> 1] : 0;
+  return learnedOffset(typeof localStorage === 'undefined' ? [] : remembered());
 }
 
 /** Remember a measured offset for `defaultVideoOffset`. */
@@ -81,11 +90,32 @@ export async function measureVideoOffset(
   colour: ColorRange | null,
   signal?: AbortSignal,
 ): Promise<SyncResult | null> {
+  const measured = remembered();
+  const prior = video.offset ?? learnedOffset(measured);
+  const range = searchRange(measured);
+  const res = await measureWithin(frames, screenW, video, colour, prior, range, signal);
+  // Narrowed to where this PC's videos usually are, but this one isn't there
+  // (e.g. Steam or a driver changed the delay): look again, wide.
+  if (range < WIDE_RANGE_MS && (!res || atEdge(res.offset, prior, range)) && !signal?.aborted) {
+    return measureWithin(frames, screenW, video, colour, prior, WIDE_RANGE_MS, signal);
+  }
+  return res;
+}
+
+/** The offset searched within `prior` ± `range` (ms). */
+async function measureWithin(
+  frames: readonly AimFrame[],
+  screenW: number,
+  video: VideoRef,
+  colour: ColorRange | null,
+  prior: number,
+  range: number,
+  signal?: AbortSignal,
+): Promise<SyncResult | null> {
   const series = onTargetSeries(frames);
   const moments = syncMoments(series, MOMENTS);
   const radius = typicalRadius(frames);
   if (moments.length < 3 || radius === null) return null;
-  const prior = video.offset ?? 0;
 
   const v = document.createElement('video');
   v.muted = true;
@@ -113,7 +143,7 @@ export async function measureVideoOffset(
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
     // Stretches of the video (s), merged where they overlap.
-    const half = (RANGE_MS + AROUND_MS) / 1000;
+    const half = (range + AROUND_MS) / 1000;
     const stretches: [number, number][] = [];
     for (const t of moments) {
       const m = (t - video.start - prior) / 1000;
@@ -136,7 +166,7 @@ export async function measureVideoOffset(
     let best: SyncResult | null = null;
     for (const c of colours) {
       const samples = crops.map((cr) => ({ m: cr.m, share: centreShare(cr.px, size, r, c) }));
-      const res = bestOffset(series, samples, video.start, { min: prior - RANGE_MS, max: prior + RANGE_MS });
+      const res = bestOffset(series, samples, video.start, { min: prior - range, max: prior + range });
       if (res && (!best || res.score > best.score)) best = res;
     }
     return best && best.score >= MIN_SCORE ? best : null;

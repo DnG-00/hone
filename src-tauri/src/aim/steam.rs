@@ -652,13 +652,10 @@ fn sample_names(dir: &Path) -> String {
     format!("{}{}", names.join(", "), if n > 6 { format!(" … ({n} files)") } else { String::new() })
 }
 
-/// How long after a frame is captured Steam has written it to disk (encoding and
-/// buffering). Chunk file times are this much later than the frames in them.
-/// Measured by lining up a KovaaK's replay by hand; the replay's Sync control
-/// corrects what is left.
-// Testing automatic video sync: no fixed delay, the measurement should find it.
-// pub const CAPTURE_DELAY_MS: f64 = 133.0;
-pub const CAPTURE_DELAY_MS: f64 = 0.0;
+// Clip times are Steam's own file times. Steam writes a frame to disk a little
+// after capturing it (encoding and buffering), by an amount that depends on the
+// PC; that delay is learned per PC and measured per video in the page
+// (videoSyncRun.ts), not fixed here.
 
 pub fn make_clip(roots: &[PathBuf], start: f64, end: f64, out_dir: &Path, now: f64) -> Result<Clip, String> {
     const PAD: f64 = 1000.0;
@@ -734,8 +731,8 @@ pub fn make_clip(roots: &[PathBuf], start: f64, end: f64, out_dir: &Path, now: f
     let out = progressive(&out).unwrap_or(out);
     // Presentation time 0 shows media time `shift` (edit list).
     let shift_ms = s.track.shift as f64 * 1000.0 / s.track.timescale as f64;
-    let first = (cover[0].1 + shift_ms - CAPTURE_DELAY_MS).round();
-    let last = (cover[cover.len() - 1].2 - CAPTURE_DELAY_MS).round();
+    let first = (cover[0].1 + shift_ms).round();
+    let last = cover[cover.len() - 1].2.round();
     fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let path = out_dir.join(format!("{}-{}.mp4", first as u64, last as u64));
     let tmp = out_dir.join(format!("{}.part", first as u64));
@@ -823,10 +820,9 @@ mod tests {
         // Recording from 2.2 s to 3.5 s → chunks 1..4 (1.2 s to 4.5 s with padding).
         let clip = make_clip(std::slice::from_ref(&root), t0 + 2200.0, t0 + 3500.0, &out, now).unwrap();
         let Clip::Ready { path, start, end, bytes } = clip else { panic!("{clip:?}") };
-        // Chunk 2 (media 1 s) plus the edit-list shift of the B-frame delay (0.2 s
-        // here), minus Steam's capture delay (the fixture's files have none).
-        assert!((start - (t0 + 1200.0 - CAPTURE_DELAY_MS)).abs() < 30.0, "{}", start - t0);
-        assert!(end >= t0 + 4500.0 - CAPTURE_DELAY_MS, "{}", end - t0);
+        // Chunk 2 (media 1 s) plus the edit-list shift of the B-frame delay (0.2 s here).
+        assert!((start - (t0 + 1200.0)).abs() < 30.0, "{}", start - t0);
+        assert!(end >= t0 + 4500.0, "{}", end - t0);
         assert_eq!(fs::metadata(&path).unwrap().len(), bytes);
         let b = fs::read(&path).unwrap();
         assert!(parse_init(&b).unwrap().video);

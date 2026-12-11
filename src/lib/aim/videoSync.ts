@@ -202,3 +202,46 @@ export function bestOffset(
   while (hi < scored.length - 1 && scored[hi + 1].score >= top - 1e-3) hi++;
   return { offset: Math.round((scored[lo].offset + scored[hi].offset) / 2), score: top };
 }
+
+// ---- This PC's delay ----------------------------------------------------------
+// Steam writes a frame to disk a little after capturing it, and video times are
+// Steam's file times, so a video's offset is about minus that delay. The delay
+// depends on the PC (encoder, load), so it is learned from the offsets measured
+// on this PC, and the search for a new video's offset narrows as they agree.
+
+/** Offset (ms) for a PC with nothing measured yet (Steam's delay on the PC it was first measured on). */
+export const FIRST_GUESS_MS = -133;
+/** Search range (ms, either side) while this PC's delay isn't known. */
+export const WIDE_RANGE_MS = 1500;
+/** Narrowest search range (ms, either side) once it is. */
+export const NARROW_RANGE_MS = 300;
+/** Measurements needed before the range narrows. */
+const LEARN_MIN = 3;
+
+const median = (v: readonly number[]) => {
+  const s = [...v].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/** The offset (ms) a new video starts from: the median of this PC's measured offsets, else the first guess. */
+export function learnedOffset(measured: readonly number[]): number {
+  return measured.length ? Math.round(median(measured)) : FIRST_GUESS_MS;
+}
+
+/**
+ * How far (ms) either side of the starting offset to search: wide until a few
+ * measurements agree, then about four times their spread (median distance from
+ * the median, so one bad measurement doesn't widen it), within the limits.
+ */
+export function searchRange(measured: readonly number[]): number {
+  if (measured.length < LEARN_MIN) return WIDE_RANGE_MS;
+  const mid = median(measured);
+  const spread = median(measured.map((m) => Math.abs(m - mid)));
+  return Math.round(Math.min(WIDE_RANGE_MS, Math.max(NARROW_RANGE_MS, spread * 6)));
+}
+
+/** Whether a result sits at the edge of the range searched (the real offset may lie beyond it). */
+export function atEdge(offset: number, prior: number, range: number, margin = 20): boolean {
+  return Math.abs(offset - prior) >= range - margin;
+}
