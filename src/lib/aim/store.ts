@@ -240,11 +240,11 @@ export async function pruneRecordings(rules: CleanupRules, now = Date.now()): Pr
   const recs = await db.aimRecordings.bulkGet([...ids]);
   for (const r of recs) {
     if (!r) continue;
-    if (r.video) await deleteVideo(r.video.name).catch(() => {});
     await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
       await db.aimTraces.delete(r.id);
       await db.aimRecordings.update(r.id, { hasTrace: false, bytes: 0, video: null });
     });
+    if (r.video) await deleteVideoIfUnused(r.video.name);
   }
   return ids.size;
 }
@@ -335,7 +335,17 @@ export async function deleteRecording(rec: AimRecording): Promise<void> {
     await db.aimRecordings.delete(rec.id);
     await db.aimTraces.delete(rec.id);
   });
-  if (rec.video) await deleteVideo(rec.video.name).catch(() => {});
+  if (rec.video) await deleteVideoIfUnused(rec.video.name);
+}
+
+/**
+ * Delete a video file unless a recording still uses it. Two recordings can share
+ * one: a clip is named after the Steam footage it covers, so short recordings
+ * close together can get the same file.
+ */
+async function deleteVideoIfUnused(name: string): Promise<void> {
+  if (await db.aimRecordings.filter((r) => r.video?.name === name).count()) return;
+  await deleteVideo(name).catch(() => {});
 }
 
 /** Recordings Steam has no footage of (no need to ask again this session). */
