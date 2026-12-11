@@ -185,6 +185,9 @@ export async function linkRecent(settings: AimSettings, history?: History, since
     // The video stays with the first: deleting a recording deletes its video file.
     const next: Built[] = [];
     for (const [i, run] of runs.entries()) next.push(build(await fitRun(whole, run, history), r, run, game, r.label, i === 0 ? (r.video ?? null) : null));
+    // A starred recording stays starred (every part, if it held several runs).
+    // PB marks follow the runs and are worked out again.
+    if (r.keep) for (const b of next) b.rec.keep = true;
     await db.transaction('rw', db.aimRecordings, db.aimTraces, async () => {
       await db.aimRecordings.delete(r.id);
       await db.aimTraces.delete(r.id);
