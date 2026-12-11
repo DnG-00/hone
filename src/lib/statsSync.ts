@@ -8,6 +8,10 @@ import type { ImportResult } from './importer';
 import { errorMessage } from './format';
 import { dirName, hasPermission, pickWebDir, savedWebDir, syncWebDir, type WebStatsDir } from './webStats';
 
+/** Where KovaaK's keeps its stats on a default Steam install, and how to find it in Steam. */
+export const USUAL_STATS_DIR = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\FPSAimTrainer\\FPSAimTrainer\\stats';
+export const STATS_DIR_IN_STEAM = "right-click KovaaK's → Manage → Browse local files → FPSAimTrainer → stats";
+
 export type SyncStatus = { kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; result: ImportResult; at: number } | { kind: 'error'; message: string };
 
 export interface SyncState {

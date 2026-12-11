@@ -5,8 +5,8 @@ import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '..
 import { cn } from '../../lib/cn';
 import { isDesktop } from '../../lib/desktop';
 import { href, type Route } from '../../lib/router';
-import { changeStatsDir, rescanStats, startStatsSync, useStatsSync } from '../../lib/statsSync';
-import { IconButton, Switch } from '../ui';
+import { changeStatsDir, rescanStats, startStatsSync, STATS_DIR_IN_STEAM, useStatsSync, USUAL_STATS_DIR } from '../../lib/statsSync';
+import { IconButton, Switch, Tooltip } from '../ui';
 
 const NAV: { label: string; icon: ReactNode; to: Route; match: Route['page'][] }[] = [
   { label: 'Aim', icon: <Crosshair />, to: { page: 'aim' }, match: ['aim'] },
@@ -72,7 +72,30 @@ function NavItem({ icon, to, active, children }: { icon: ReactNode; to: string; 
 const DOT = { off: 'bg-ink-3/40', idle: 'bg-ink-3', recording: 'bg-bad animate-pulse', warning: 'bg-warn', unsupported: 'bg-ink-3/40' };
 
 /** Title, controls on the right, and a status line with a dot underneath. */
-function StatusRow({ title, dot, line, lineTitle, children, flush }: { title: string; dot: string; line: React.ReactNode; lineTitle?: string; children?: React.ReactNode; flush?: boolean }) {
+function StatusRow({
+  title,
+  dot,
+  line,
+  lineTitle,
+  tip,
+  children,
+  flush,
+}: {
+  title: string;
+  dot: string;
+  line: React.ReactNode;
+  lineTitle?: string;
+  /** A tooltip on the status line (in place of `lineTitle`). */
+  tip?: React.ReactNode;
+  children?: React.ReactNode;
+  flush?: boolean;
+}) {
+  const status = (
+    <p className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3" title={tip ? undefined : lineTitle}>
+      <span className={cn('inline-block size-1.5 shrink-0 rounded-full', dot)} aria-hidden />
+      <span className="truncate">{line}</span>
+    </p>
+  );
   return (
     <div className="rounded-ui px-2.5 py-2">
       <div className="flex min-h-7 items-center gap-2">
@@ -80,10 +103,13 @@ function StatusRow({ title, dot, line, lineTitle, children, flush }: { title: st
         {/* Icon buttons have padding around the icon: pull them out so the icon lines up with the switch's edge. */}
         <span className={cn('ml-auto flex items-center', flush && '-mr-1.5')}>{children}</span>
       </div>
-      <p className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3" title={lineTitle}>
-        <span className={cn('inline-block size-1.5 shrink-0 rounded-full', dot)} aria-hidden />
-        <span className="truncate">{line}</span>
-      </p>
+      {tip ? (
+        <Tooltip label={tip} side="right">
+          {status}
+        </Tooltip>
+      ) : (
+        status
+      )}
     </div>
   );
 }
@@ -136,6 +162,23 @@ function CompressStatus() {
   );
 }
 
+/** The folder in use, and where KovaaK's keeps it by default. */
+function StatsFolderTip({ dir }: { dir: string | null | undefined }) {
+  return (
+    <div className="space-y-1.5 break-all">
+      {dir && (
+        <p>
+          <span className="opacity-70">Reading:</span> {dir}
+        </p>
+      )}
+      <p>
+        <span className="opacity-70">Usually:</span> {USUAL_STATS_DIR}
+      </p>
+      <p className="break-normal opacity-70">In Steam: {STATS_DIR_IN_STEAM}.</p>
+    </div>
+  );
+}
+
 function StatsStatus() {
   const { dir, status } = useStatsSync();
   const busy = status.kind === 'busy';
@@ -166,7 +209,7 @@ function StatsStatus() {
   else [line, dot] = ['Sync to import new runs', 'bg-ink-3'];
 
   return (
-    <StatusRow title="KovaaK's stats" dot={dot} line={line} lineTitle={dir ?? undefined} flush>
+    <StatusRow title="KovaaK's stats" dot={dot} line={line} tip={<StatsFolderTip dir={dir} />} flush>
       {dir && (
         <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label={isDesktop ? 'Check for new runs' : 'Sync again'} onClick={rescanStats} disabled={busy}>
           <RefreshCw className={busy ? 'animate-spin' : undefined} />

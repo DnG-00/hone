@@ -1,7 +1,7 @@
 import { FolderOpen, RefreshCw } from 'lucide-react';
 import { isDesktop } from '../../lib/desktop';
 import { href } from '../../lib/router';
-import { changeStatsDir, rescanStats, useStatsSync } from '../../lib/statsSync';
+import { changeStatsDir, rescanStats, STATS_DIR_IN_STEAM, useStatsSync, USUAL_STATS_DIR } from '../../lib/statsSync';
 import { canRememberDir } from '../../lib/webStats';
 import { CaptureSettings, DebugSettings, GamesAndFolders, StorageSettings, VideoSettings } from '../aim/AimSettings';
 import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, TabList, TabPanel, Tabs } from '../ui';
@@ -96,8 +96,7 @@ function StatsFolderCard() {
         {status.kind === 'error' && <p className="text-xs text-bad">{status.message}</p>}
         {dir === null && (
           <p className="text-xs text-ink-3">
-            Usually <code>C:\Program Files (x86)\Steam\steamapps\common\FPSAimTrainer\FPSAimTrainer\stats</code>. In
-            Steam: right-click KovaaK's → Manage → Browse local files → FPSAimTrainer → stats.
+            Usually <code>{USUAL_STATS_DIR}</code>. In Steam: {STATS_DIR_IN_STEAM}.
           </p>
         )}
       </CardBody>

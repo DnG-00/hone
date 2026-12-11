@@ -14,7 +14,7 @@ import { Button, ConfirmProvider, Empty, TooltipProvider } from './components/ui
 import { db } from './lib/db';
 import { isDesktop } from './lib/desktop';
 import { href, useRoute, type Route } from './lib/router';
-import { changeStatsDir } from './lib/statsSync';
+import { changeStatsDir, STATS_DIR_IN_STEAM, USUAL_STATS_DIR } from './lib/statsSync';
 
 const Gallery = import.meta.env.DEV ? lazy(() => import('./components/ui/Gallery')) : () => null;
 
@@ -108,8 +108,7 @@ function NoRuns() {
     return (
       <Empty title="No KovaaK's runs yet" action={<Button onClick={changeStatsDir}>Choose stats folder</Button>}>
         Benchmarks and Analysis rank your KovaaK's scores. Choose KovaaK's stats folder, usually{' '}
-        <code className="break-all">C:\Program Files (x86)\Steam\steamapps\common\FPSAimTrainer\FPSAimTrainer\stats</code>{' '}
-        (in Steam: right-click KovaaK's → Manage → Browse local files → FPSAimTrainer → stats). The files are read in
+        <code className="break-all">{USUAL_STATS_DIR}</code> (in Steam: {STATS_DIR_IN_STEAM}). The files are read in
         your browser and stay on this computer: nothing is uploaded.
       </Empty>
     );
