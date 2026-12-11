@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { applyAimSettings, startAimService, useAimStatus, useCompressProgress } from '../../lib/aim/service';
 import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { cn } from '../../lib/cn';
+import { isDesktop } from '../../lib/desktop';
 import { href, type Route } from '../../lib/router';
 import { changeStatsDir, rescanStats, startStatsSync, useStatsSync } from '../../lib/statsSync';
 import { IconButton, Switch } from '../ui';
@@ -14,6 +15,12 @@ const NAV: { label: string; icon: ReactNode; to: Route; match: Route['page'][] }
   { label: 'Analysis', icon: <BarChart3 />, to: { page: 'analysis' }, match: ['analysis', 'aimScenario'] },
 ];
 
+/** In the browser: no aim capture, so no Aim or Recordings; Benchmarks is the start page. */
+const WEB_NAV: typeof NAV = [
+  { label: 'Benchmarks', icon: <Trophy />, to: { page: 'benchmarks' }, match: ['benchmarks', 'aim'] },
+  NAV[3],
+];
+
 /** App navigation, recording status and stats-folder sync. Starts both background services. */
 export function Sidebar({ route }: { route: Route }) {
   useEffect(() => {
@@ -23,21 +30,21 @@ export function Sidebar({ route }: { route: Route }) {
 
   return (
     <aside className="flex h-full w-56 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface">
-      <a href={href({ page: 'aim' })} className="flex items-center gap-2.5 px-5 py-5 text-lg font-semibold tracking-tight">
-        <img src="/favicon.svg" alt="" className="size-6" />
+      <a href={href({ page: isDesktop ? 'aim' : 'benchmarks' })} className="flex items-center gap-2.5 px-5 py-5 text-lg font-semibold tracking-tight">
+        <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-6" />
         Hone
       </a>
       <nav className="flex flex-col gap-0.5 px-3">
-        {NAV.map((n) => (
+        {(isDesktop ? NAV : WEB_NAV).map((n) => (
           <NavItem key={n.label} icon={n.icon} to={href(n.to)} active={n.match.includes(route.page)}>
             {n.label}
           </NavItem>
         ))}
       </nav>
       <div className="mt-auto space-y-1 border-t border-line p-3">
-        <RecordingStatus />
+        {isDesktop && <RecordingStatus />}
         <StatsStatus />
-        <CompressStatus />
+        {isDesktop && <CompressStatus />}
         <NavItem icon={<Settings />} to={href({ page: 'settings' })} active={route.page === 'settings'}>
           Settings
         </NavItem>
@@ -136,7 +143,7 @@ function StatsStatus() {
   let line: React.ReactNode;
   let dot = 'bg-good';
   if (dir === undefined) [line, dot] = ['Looking for the folder…', 'bg-ink-3/40'];
-  else if (dir === null) [line, dot] = ['Folder not found', 'bg-warn'];
+  else if (dir === null) [line, dot] = [isDesktop ? 'Folder not found' : 'No folder chosen', 'bg-warn'];
   else if (busy) line = 'Importing…';
   else if (status.kind === 'error') [line, dot] = [status.message, 'bg-bad'];
   else if (status.kind === 'done') {
@@ -154,12 +161,14 @@ function StatsStatus() {
         )}
       </>
     );
-  } else line = 'Watching for new runs';
+  } else if (isDesktop) line = 'Watching for new runs';
+  // The browser can't watch the folder: new runs come in on a sync.
+  else [line, dot] = ['Sync to import new runs', 'bg-ink-3'];
 
   return (
     <StatusRow title="KovaaK's stats" dot={dot} line={line} lineTitle={dir ?? undefined} flush>
       {dir && (
-        <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label="Check for new runs" onClick={rescanStats} disabled={busy}>
+        <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label={isDesktop ? 'Check for new runs' : 'Sync again'} onClick={rescanStats} disabled={busy}>
           <RefreshCw className={busy ? 'animate-spin' : undefined} />
         </IconButton>
       )}

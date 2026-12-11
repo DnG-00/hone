@@ -15,8 +15,43 @@ npm test              # TypeScript unit tests (cargo test in src-tauri for Rust)
 npm run tauri build   # build installers into src-tauri/target/release/bundle
 ```
 
-The frontend only runs inside the desktop app; opening the Vite dev server in a browser shows a
-note saying so.
+`npm run dev` opens the same frontend in a normal browser: the web version below.
+
+## Web version
+
+Benchmarks and Analysis also run as a plain website, with no server code: everything is static
+files, and each visitor's runs and benchmarks are stored in their own browser (IndexedDB). Nothing
+is uploaded; the only requests leave for Google Sheets when importing or refreshing a benchmark.
+
+```bash
+npm run build         # type-checks and writes the static site to dist/
+npx vite preview      # serve dist/ locally to check it
+```
+
+Host the contents of `dist/` on any static host (GitHub Pages, Netlify, Cloudflare Pages, an
+nginx folder). Pages are addressed by `#/…` hashes, so no rewrite rules are needed. The build uses
+absolute asset paths (`/assets/…`): to serve it from a subfolder such as
+`https://user.github.io/hone/`, build with `npx vite build --base=/hone/`.
+
+In the browser:
+
+- **Stats folder**: Settings → Stats folder → Choose, or the folder button in the sidebar. Chrome and Edge
+  remember the folder: after playing, press **Sync again** (the browser may ask once per visit to
+  allow reading it). Firefox and Safari can't remember a folder, so Sync asks you to pick it again.
+  Either way only new runs are imported. The browser can't watch the folder, so new runs come in
+  only when you sync.
+- **Desktop only**: aim capture, Recordings, replays and videos, Steam clips and the capture,
+  video and storage settings. They need the Windows app, which records the screen and mouse.
+- Data stays per browser and per site address: another browser, a private window or clearing the
+  site's data starts empty.
+
+Security: the build adds a Content-Security-Policy `<meta>` tag (only `self` and Google Sheets;
+left out of the desktop build, which has its own in `tauri.conf.json`). Browser storage is shared
+by everything on the same origin, so give Hone its own one (a custom domain or subdomain), not a
+subfolder of a site that hosts other people's pages. On `user.github.io/hone`, any other project
+under `user.github.io` could read visitors' Hone data. If the host can set headers, also send
+`Content-Security-Policy: frame-ancestors 'none'` (a `<meta>` tag can't), so other sites can't
+frame it.
 
 ## Desktop app
 

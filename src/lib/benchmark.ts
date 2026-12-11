@@ -270,7 +270,13 @@ const sheetBase = (id: string) => `https://docs.google.com/spreadsheets/d/${id}`
 
 async function fetchCsv(sheetId: string, gid: string, range?: string): Promise<string[][]> {
   const url = `${sheetBase(sheetId)}/gviz/tq?tqx=out:csv&gid=${gid}${range ? `&range=${range}` : ''}`;
-  const res = await fetch(url);
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    // fetch only throws when no response got through: offline, or blocked (by an extension, a firewall or CORS).
+    throw new Error('Could not reach Google Sheets. Check your connection; an ad or privacy blocker may be blocking docs.google.com.');
+  }
   if (!res.ok || !(res.headers.get('content-type') ?? '').includes('csv')) {
     throw new Error('Could not read the sheet. Is it shared as “Anyone with the link can view”?');
   }

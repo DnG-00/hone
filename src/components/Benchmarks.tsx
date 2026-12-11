@@ -587,10 +587,13 @@ function CategoryTable({
                       {held(s.subcategory) && tag}
                     </div>
                   )}
-                  {row.playedName !== null ? (
+                  {/* Aim analysis needs recordings: desktop only. */}
+                  {row.playedName !== null && isDesktop ? (
                     <a href={href({ page: 'aimScenario', name: row.playedName })} className="hover:text-accent">
                       {s.name}
                     </a>
+                  ) : row.playedName !== null ? (
+                    s.name
                   ) : (
                     <span className="text-ink-3">{s.name}</span>
                   )}

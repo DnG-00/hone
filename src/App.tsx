@@ -14,6 +14,7 @@ import { Button, ConfirmProvider, Empty, TooltipProvider } from './components/ui
 import { db } from './lib/db';
 import { isDesktop } from './lib/desktop';
 import { href, useRoute, type Route } from './lib/router';
+import { changeStatsDir } from './lib/statsSync';
 
 const Gallery = import.meta.env.DEV ? lazy(() => import('./components/ui/Gallery')) : () => null;
 
@@ -30,19 +31,11 @@ export default function App() {
     );
   }
 
-  if (!isDesktop) {
-    return (
-      <div className="mx-auto max-w-prose px-4 py-16 text-ink-2">
-        Hone runs as a desktop app. Start it with <code>npm run tauri dev</code>.
-      </div>
-    );
-  }
-
   return (
     <Providers>
-      {/* The title bar stays put; the page scrolls in its own area under it. */}
+      {/* The title bar stays put; the page scrolls in its own area under it. In a browser, the browser's own bar does its job. */}
       <div className="flex h-screen flex-col">
-        <TitleBar />
+        {isDesktop && <TitleBar />}
         <div className="flex min-h-0 flex-1">
           <Sidebar route={route} />
           <main id="page-scroll" className="min-w-0 flex-1 overflow-y-auto">
@@ -64,8 +57,16 @@ function Providers({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Pages built on aim capture, which only the desktop app can do. */
+const AIM_PAGES: Route['page'][] = ['recordings', 'scenarioRecordings', 'aimRecording', 'aimScenario'];
+
 function Page({ route }: { route: Route }) {
   const runs = useLiveQuery(() => db.runs.toArray(), []);
+  if (!isDesktop) {
+    // The browser starts on Benchmarks (Aim is the desktop app's start page).
+    if (route.page === 'aim' || route.page === 'ui') route = { page: 'benchmarks' };
+    else if (AIM_PAGES.includes(route.page)) return <DesktopOnly />;
+  }
   switch (route.page) {
     case 'aim':
     case 'ui':
@@ -86,7 +87,33 @@ function Page({ route }: { route: Route }) {
   return route.page === 'analysis' ? <Analysis runs={runs} selectedId={route.id} /> : <Benchmarks runs={runs} selectedId={route.id} />;
 }
 
+function DesktopOnly() {
+  return (
+    <Empty
+      title="Only in the desktop app"
+      action={
+        <Button asChild>
+          <a href={href({ page: 'benchmarks' })}>Go to Benchmarks</a>
+        </Button>
+      }
+    >
+      Aim capture, recordings and replays record your screen and mouse while you play, which a web page can't do. The
+      Hone desktop app for Windows has them; here you get Benchmarks and Analysis from your KovaaK's stats.
+    </Empty>
+  );
+}
+
 function NoRuns() {
+  if (!isDesktop) {
+    return (
+      <Empty title="No KovaaK's runs yet" action={<Button onClick={changeStatsDir}>Choose stats folder</Button>}>
+        Benchmarks and Analysis rank your KovaaK's scores. Choose KovaaK's stats folder, usually{' '}
+        <code className="break-all">C:\Program Files (x86)\Steam\steamapps\common\FPSAimTrainer\FPSAimTrainer\stats</code>{' '}
+        (in Steam: right-click KovaaK's → Manage → Browse local files → FPSAimTrainer → stats). The files are read in
+        your browser and stay on this computer: nothing is uploaded.
+      </Empty>
+    );
+  }
   return (
     <Empty
       title="No KovaaK's runs yet"

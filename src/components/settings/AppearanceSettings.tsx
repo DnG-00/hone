@@ -2,7 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { Check, Download, Monitor, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { cn } from '../../lib/cn';
+import { isDesktop } from '../../lib/desktop';
 import { BUILT_IN, chooseTheme, exportTheme, loadThemes, parseTheme, resolveTheme, saveUserThemes, systemMode, type Theme, type ThemeChoice } from '../../lib/theme';
+import { downloadText, pickTextFile } from '../../lib/webFiles';
 import { Button, CardBody, IconButton, Section, useConfirm } from '../ui';
 import { errorMessage } from '../../lib/format';
 
@@ -30,7 +32,10 @@ export function AppearanceSettings() {
     setError(null);
     try {
       // The dialog opens in the app (Rust), which reads the file: the page never handles file paths.
-      const picked = await invoke<{ name: string; text: string } | null>('pick_theme_file');
+      // In the browser, an ordinary file input.
+      const picked = isDesktop
+        ? await invoke<{ name: string; text: string } | null>('pick_theme_file')
+        : await pickTextFile('.json,.css,application/json,text/css');
       if (!picked) return;
       const theme = parseTheme(picked.text, picked.name);
       const next = [...user, theme];
@@ -44,7 +49,8 @@ export function AppearanceSettings() {
 
   const exportCurrent = async () => {
     const t = resolveTheme(choice, user, systemMode());
-    await invoke('save_theme_file', { name: `${t.name}.json`, contents: exportTheme(t) });
+    if (isDesktop) await invoke('save_theme_file', { name: `${t.name}.json`, contents: exportTheme(t) });
+    else downloadText(`${t.name}.json`, exportTheme(t));
   };
 
   const remove = async (t: Theme) => {

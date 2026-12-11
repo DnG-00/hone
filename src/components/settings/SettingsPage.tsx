@@ -1,6 +1,8 @@
 import { FolderOpen, RefreshCw } from 'lucide-react';
+import { isDesktop } from '../../lib/desktop';
 import { href } from '../../lib/router';
 import { changeStatsDir, rescanStats, useStatsSync } from '../../lib/statsSync';
+import { canRememberDir } from '../../lib/webStats';
 import { CaptureSettings, DebugSettings, GamesAndFolders, StorageSettings, VideoSettings } from '../aim/AimSettings';
 import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, TabList, TabPanel, Tabs } from '../ui';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -18,9 +20,16 @@ const SETTINGS_TABS = [
 /** Tabs that were merged into another (old links still land in the right place). */
 const MOVED: Record<string, string> = { data: 'games' };
 
-export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
+/** Capture, video and storage are about aim capture: desktop only. In the browser, Games & folders holds only the stats folder. */
+const TABS = isDesktop
+  ? [...SETTINGS_TABS]
+  : SETTINGS_TABS.filter((t) => t.value === 'games' || t.value === 'appearance').map((t) => (t.value === 'games' ? { ...t, label: 'Stats folder' } : t));
+
+const DEFAULT_TAB = isDesktop ? 'capture' : 'games';
+
+export function SettingsPage({ tab = DEFAULT_TAB }: { tab?: string }) {
   const wanted = MOVED[tab] ?? tab;
-  const current = SETTINGS_TABS.some((t) => t.value === wanted) ? wanted : 'capture';
+  const current = TABS.some((t) => t.value === wanted) ? wanted : DEFAULT_TAB;
   return (
     // One step larger than the shared components' defaults, for this page only;
     // card headings (`h3.text-xs`) two steps, so they stand out.
@@ -28,14 +37,14 @@ export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
       <HintTooltips>
         <PageHeader title="Settings" />
         <Tabs value={current} onChange={(t) => (location.hash = href({ page: 'settings', tab: t }))}>
-          <TabList tabs={[...SETTINGS_TABS]} />
+          <TabList tabs={TABS} />
           <TabPanel value="capture">
             <CaptureSettings />
             <DebugSettings />
           </TabPanel>
           <TabPanel value="games">
             <StatsFolderCard />
-            <GamesAndFolders />
+            {isDesktop && <GamesAndFolders />}
           </TabPanel>
           <TabPanel value="video">
             <VideoSettings />
@@ -45,7 +54,7 @@ export function SettingsPage({ tab = 'capture' }: { tab?: string }) {
           </TabPanel>
           <TabPanel value="appearance">
             <AppearanceSettings />
-            <ReplayColourSettings />
+            {isDesktop && <ReplayColourSettings />}
           </TabPanel>
         </Tabs>
       </HintTooltips>
@@ -58,18 +67,28 @@ function StatsFolderCard() {
   return (
     <Section
       title="KovaaK's stats folder"
-      description="Hone reads it to name recordings by scenario, convert movement to degrees using your sensitivity, and rank you on benchmarks. Found through Steam and watched for new runs."
+      description={
+        isDesktop
+          ? 'Hone reads it to name recordings by scenario, convert movement to degrees using your sensitivity, and rank you on benchmarks. Found through Steam and watched for new runs.'
+          : canRememberDir
+            ? 'Hone reads it to rank you on benchmarks and analyse your scores. Your browser remembers the folder: press Sync after playing to import new runs.'
+            : 'Hone reads it to rank you on benchmarks and analyse your scores. This browser can’t remember the folder: press Sync and choose it again after playing to import new runs (Chrome and Edge remember it).'
+      }
     >
       <CardBody className="space-y-3">
-        <PrivacyNote>Hone reads only the stats CSV files in this folder, and only on this PC.</PrivacyNote>
+        <PrivacyNote>
+          {isDesktop
+            ? 'Hone reads only the stats CSV files in this folder, and only on this PC.'
+            : 'Hone reads only the stats CSV files in this folder, inside your browser. Nothing is uploaded: your runs are stored in this browser only, so clearing its site data removes them.'}
+        </PrivacyNote>
         <div className="flex flex-wrap items-center gap-2">
-          <code className="rounded-ui bg-surface-2 px-2.5 py-1.5 text-xs break-all">{dir === undefined ? 'Looking…' : (dir ?? 'Not found')}</code>
+          <code className="rounded-ui bg-surface-2 px-2.5 py-1.5 text-xs break-all">{dir === undefined ? 'Looking…' : (dir ?? (isDesktop ? 'Not found' : 'None chosen'))}</code>
           <Button size="sm" icon={<FolderOpen />} onClick={changeStatsDir}>
             {dir ? 'Change…' : 'Choose…'}
           </Button>
           {dir && (
             <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={status.kind === 'busy'} onClick={rescanStats}>
-              Rescan
+              {isDesktop ? 'Rescan' : 'Sync again'}
             </Button>
           )}
         </div>
