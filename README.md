@@ -1,6 +1,9 @@
 <div align="center">
 
 # Hone
+Web: http://hone.dng-00.com
+
+Desktop App: https://github.com/DnG-00/hone/releases
 
 ## Benchmark tracking and aim analysis for KovaaK's
 
@@ -112,7 +115,7 @@ Other browsers require you to pick it again each time you sync.
 4. Play. Each run shows up in Recordings when it ends.
 
 **Web version**
-1. Open the site.
+1. Open the [site](http://hone.dng-00.com).
 2. Choose your stats folder.
 3. Add a benchmark from its Google Sheets link.
 
