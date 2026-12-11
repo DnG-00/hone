@@ -1,8 +1,8 @@
 import { ChevronLeft, ChevronRight, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, StepBack, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRACK_STATE_COLORS, TRACK_STATE_LABELS, TRACK_STATES, type TrackState } from '../../lib/aim/analysis';
-import { captionAt, cssVar, drawOverlay, markPath, shotIndex, spanColors, type ReplayMark, type ReplaySpan } from '../../lib/aim/overlay';
-import { indexAt, smoothCamera, speedColor, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
+import { captionAt, cssVar, drawOverlay, markPath, shotIndex, spanColors, trailColor, type ReplayMark, type ReplaySpan } from '../../lib/aim/overlay';
+import { indexAt, smoothCamera, trailRange, type Replay as ReplayData } from '../../lib/aim/replay';
 import type { VideoRef } from '../../lib/aim/videoMatch';
 import { Button, Field, IconButton, Popover, Select, Switch, Tooltip } from '../ui';
 
@@ -356,7 +356,7 @@ export function Replay({
     const i = indexAt(replay, time);
 
     if (isVideo) {
-      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor });
+      drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor, states });
       return;
     }
 
@@ -425,7 +425,7 @@ export function Replay({
       const hl = showMarks ? spanColor[k] : null;
       ctx.globalAlpha = hl ? Math.max(0.5, Math.min(1, age)) : Math.max(0.15, Math.min(1, age));
       ctx.lineWidth = hl ? 4 : 2.5;
-      ctx.strokeStyle = hl ? col(hl) : speedColor(replay.speed[k], dark);
+      ctx.strokeStyle = hl ? col(hl) : trailColor(replay, k, dark, col, states);
       ctx.beginPath();
       ctx.moveTo(X(replay.yaw[k - 1]), Y(replay.pitch[k - 1]));
       ctx.lineTo(X(replay.yaw[k]), Y(replay.pitch[k]));
@@ -464,7 +464,7 @@ export function Replay({
       ctx.lineTo(px, py + 7);
       ctx.stroke();
     }
-  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, showMarks, spanColor, focal, screenW]);
+  }, [replay, cam, shotIdx, time, view, trailMs, width, height, hfov, isVideo, showDetections, showMarks, spanColor, states, focal, screenW]);
 
   const step = useCallback(
     (dir: number) => {
@@ -812,11 +812,14 @@ function Key({ legend, states }: { legend: LegendItem[]; states: boolean }) {
     <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2 border-t border-line pt-2.5 text-xs text-ink-3">
       {group(
         'Trail',
-        <span className="flex items-center gap-1.5">
-          slow
-          <span className="inline-block h-1.5 w-14 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(212 80% 62%), hsl(212 80% 28%))' }} />
-          fast
-        </span>,
+        <>
+          <span className="flex items-center gap-1.5">
+            slow
+            <span className="inline-block h-1.5 w-14 rounded-full" style={{ background: 'linear-gradient(90deg, hsl(212 80% 62%), hsl(212 80% 28%))' }} />
+            fast
+          </span>
+          {states && item(TRACK_STATE_LABELS.on, <span className="inline-block h-1.5 w-3.5 rounded-full" style={{ background: TRACK_STATE_COLORS.on }} />)}
+        </>,
       )}
       {legend.length > 0 &&
         group(

@@ -1,7 +1,7 @@
 // The overlay drawn on a recording's video: the mouse trail, clicks, tracking-miss
 // stretches and their caption. Used by the replay on screen and by video export, so
 // an exported video shows exactly what the replay does.
-import { MISS_COLORS, MISS_LABELS, type AimAnalysis, type TrackMiss } from './analysis';
+import { MISS_COLORS, MISS_LABELS, TRACK_STATE_COLORS, type AimAnalysis, type TrackMiss, type TrackState } from './analysis';
 import { indexAt, projectAim, projectDelta, speedColor, trailRange, type Replay as ReplayData } from './replay';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -60,6 +60,14 @@ const trackSpan = (m: TrackMiss): ReplaySpan => ({
   color: TRACK_COLORS[m.kind],
   label: m.group === 'dash' ? `Flick after dash: ${TRACK_LABELS[m.kind].toLowerCase()}` : TRACK_LABELS[m.kind],
 });
+
+/**
+ * Trail colour at replay frame `k` outside highlighted stretches: the "On target"
+ * colour while tracking on the target (so it can't be mistaken for an overshoot
+ * stretch, which is blue too), else shaded by speed.
+ */
+export const trailColor = (replay: ReplayData, k: number, dark: boolean, col: (v: string) => string, states?: readonly (TrackState | null)[] | null) =>
+  states?.[k] === 'on' ? col(TRACK_STATE_COLORS.on) : speedColor(replay.speed[k], dark);
 
 /** Tracking misses are stretches, shown on the trail and timeline rather than as markers. */
 export const trackSpans = (a: AimAnalysis): ReplaySpan[] => (a.track?.misses ?? []).map(trackSpan);
@@ -135,10 +143,12 @@ export function drawOverlay(o: {
   showMarks: boolean;
   /** Trail colour per frame for highlighted stretches (null = shaded by speed). */
   spanColor: (string | null)[];
+  /** Tracking: where the crosshair was relative to the target, per frame (on target colours the trail). */
+  states?: readonly (TrackState | null)[] | null;
   /** Clear the canvas first (on screen it's a layer over the video; an export draws onto the frame). */
   clear?: boolean;
 }) {
-  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor, clear = true } = o;
+  const { ctx, w, h, i, col, replay, shotIdx, time, trailMs, focal, screenW, showDetections, showMarks, spanColor, states, clear = true } = o;
   const scale = w / Math.max(1, screenW);
   // Detections: offsets measured in the current frame itself.
   const P = (dYaw: number, dPitch: number): [number, number] | null => {
@@ -182,7 +192,7 @@ export function drawOverlay(o: {
       ctx.globalAlpha = Math.max(0.2, Math.min(1, age));
       const hl = showMarks ? spanColor[k] : null;
       ctx.lineWidth = pass === 0 ? (hl ? 6.5 : 5) : hl ? 4 : 2.5;
-      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : hl ? col(hl) : speedColor(replay.speed[k], true);
+      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : hl ? col(hl) : trailColor(replay, k, true, col, states);
       ctx.beginPath();
       ctx.moveTo(p0[0], p0[1]);
       ctx.lineTo(p1[0], p1[1]);

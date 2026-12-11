@@ -88,7 +88,7 @@ export async function exportRecordingVideo({ rec, data, from = 0, to, onProgress
           const time = vStart + sample.timestamp * 1000 - start;
           ctx.setTransform(k, 0, 0, k, 0, 0);
           const i = indexAt(replay, time);
-          drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs: TRAIL_MS, focal: units.focal, screenW: units.screenW, showDetections: false, showMarks: true, spanColor, clear: false });
+          drawOverlay({ ctx, w, h, i, col, replay, shotIdx, time, trailMs: TRAIL_MS, focal: units.focal, screenW: units.screenW, showDetections: false, showMarks: true, spanColor, states: analysis.track?.states, clear: false });
           const caption = captionAt(spans, start + time);
           if (caption) drawCaption(ctx, w, h, caption, col);
           // The first frame can start a little before the range: it's shown from 0.
