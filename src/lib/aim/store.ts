@@ -213,8 +213,9 @@ export async function reanalyse(rec: AimRecording, settings: AimSettings): Promi
  * Bump when the analysis changes what it stores in a summary; saved recordings
  * are then analysed again once. 2: jitter measured only near the target.
  * 3: hits from the KovaaK's kill log. 4: shaking from spikes in the mouse trail.
+ * 5: flicks to the next target (and after dashes) aren't tracking misses.
  */
-const ANALYSIS_VERSION = 4;
+const ANALYSIS_VERSION = 5;
 
 /** Re-analyse saved recordings (those with a replay) after an analysis change. */
 export async function reanalyseOutdated(settings: AimSettings): Promise<void> {
