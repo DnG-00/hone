@@ -10,9 +10,11 @@ use tauri::{AppHandle, Emitter};
 /// Event sent to the frontend with the names of new or changed stats files.
 pub const CHANGED_EVENT: &str = "stats-files-changed";
 
-/// Cheap filter; the frontend parser does the full filename check.
+/// Cheap filter; the frontend parser does the full filename check. A plain file
+/// name only: no folders, and no drive (on Windows "D:x Stats.csv" would join as
+/// a path on drive D, outside the stats folder).
 pub fn is_stats_file(name: &str) -> bool {
-    name.ends_with(" Stats.csv") && !name.contains(['/', '\\'])
+    name.ends_with(" Stats.csv") && !name.contains(['/', '\\', ':'])
 }
 
 pub fn list(dir: &Path) -> std::io::Result<Vec<String>> {
@@ -110,6 +112,7 @@ mod tests {
         assert!(!is_stats_file("notes.txt"));
         assert!(!is_stats_file("../x Stats.csv"));
         assert!(!is_stats_file("..\\x Stats.csv"));
+        assert!(!is_stats_file("D:x Stats.csv"));
     }
 
     #[test]
