@@ -1,11 +1,12 @@
 import { Loader2, Star, Trophy } from 'lucide-react';
-import { MISS_COLORS, MISS_LABELS } from '../../lib/aim/analysis';
-import { fmtDuration, hitRateText, recordingTitle, topMiss } from '../../lib/aim/format';
+import { recordingTitle } from '../../lib/aim/format';
 import { gameName, type AimSettings } from '../../lib/aim/settings';
 import type { AimRecording } from '../../lib/aim/store';
 import { cn } from '../../lib/cn';
+import { fmtDayTime } from '../../lib/format';
 import { href } from '../../lib/router';
 import { Badge, Tooltip } from '../ui';
+import { scoreText, useRunScores } from './useRunScores';
 
 const when = (r: AimRecording) => r.startedAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -14,48 +15,52 @@ const when = (r: AimRecording) => r.startedAt.toLocaleString(undefined, { dateSt
  * one still waiting for its stats file (it's saved again, under a new id, once
  * linked). With showTitle off (inside a scenario's group or profile) the date
  * leads, since the title would repeat the scenario. `bare` drops the border,
- * for use inside a Card.
+ * for use inside a Card. `compact` is the narrow form for a scenario card in a
+ * grid: date and score only, tighter rows, no row lines or minimum width (it
+ * implies no title and no border).
  */
 export function RecordingTable({
   recordings,
   settings,
   showTitle = true,
   bare = false,
+  compact = false,
 }: {
   recordings: AimRecording[];
   settings?: AimSettings;
   showTitle?: boolean;
   bare?: boolean;
+  compact?: boolean;
 }) {
-  const th = 'px-5 py-2 font-medium';
+  if (compact) showTitle = false;
+  const pad = compact ? 'px-4 py-1.5' : 'px-5 py-2.5';
+  const th = cn('font-medium', compact ? 'px-4 pt-1 pb-1' : 'px-5 py-2');
+  const scores = useRunScores(recordings);
   return (
-    <div className={cn('overflow-x-auto', !bare && 'rounded-xl border border-line bg-surface shadow-xs')}>
-      <table className="w-full min-w-[600px] text-sm">
-        <thead className="border-y border-line bg-surface-2/50 text-left text-xs text-ink-3">
+    <div className={cn('overflow-x-auto', !bare && !compact && 'rounded-xl border border-line bg-surface shadow-xs')}>
+      <table className={cn('w-full text-sm', !compact && 'min-w-[600px]')}>
+        <thead className={cn('text-left text-xs text-ink-3', !compact && 'border-y border-line bg-surface-2/50')}>
           <tr>
             <th className={th}>{showTitle ? 'Recording' : 'When'}</th>
-            <th className={th}>Game</th>
+            {!compact && <th className={th}>Game</th>}
             {showTitle && <th className={th}>When</th>}
-            <th className={`${th} text-right`}>Length</th>
-            <th className={`${th} text-right`}>Hit rate</th>
-            <th className={th}>Most misses</th>
+            <th className={`${th} text-right`}>Score</th>
           </tr>
         </thead>
         <tbody>
           {recordings.map((r) => {
-            const top = topMiss(r);
             const to = href({ page: 'aimRecording', id: r.id });
             const linking = !!r.pendingRun;
-            const name = showTitle ? recordingTitle(r, settings) : when(r);
+            const name = showTitle ? recordingTitle(r, settings) : compact ? fmtDayTime(r.startedAt) : when(r);
             return (
               <tr
                 key={r.id}
-                className={cn('border-b border-line last:border-0', linking ? 'text-ink-3' : 'cursor-pointer hover:bg-surface-2')}
+                className={cn(!compact && 'border-b border-line last:border-0', linking ? 'text-ink-3' : 'cursor-pointer hover:bg-surface-2')}
                 onClick={(e) => {
                   if (!linking && !(e.target as HTMLElement).closest('a')) location.hash = to;
                 }}
               >
-                <td className={cn('px-5 py-2.5', !showTitle && 'num')}>
+                <td className={cn(pad, !showTitle && 'num')}>
                   <span className="flex items-center gap-2">
                     {linking ? (
                       <Tooltip label="Waiting for KovaaK's stats file for this run. It opens once linked.">
@@ -66,28 +71,17 @@ export function RecordingTable({
                         </span>
                       </Tooltip>
                     ) : (
-                      <a className="font-medium text-ink hover:text-accent hover:underline" href={to}>
+                      <a className={cn('hover:text-accent hover:underline', compact ? 'text-ink-2' : 'font-medium text-ink')} href={to}>
                         {name}
                       </a>
                     )}
                     <KeptMarks rec={r} />
-                    {!r.hasTrace && <Badge>no replay</Badge>}
+                    {!r.hasTrace && !compact && <Badge>no replay</Badge>}
                   </span>
                 </td>
-                <td className="px-5 py-2.5 text-ink-2">{gameName(settings, r.game)}</td>
-                {showTitle && <td className="num px-5 py-2.5 text-ink-2">{when(r)}</td>}
-                <td className="num px-5 py-2.5 text-right text-ink-2">{fmtDuration(r.summary.durationMs)}</td>
-                <td className="num px-5 py-2.5 text-right">{hitRateText(r)}</td>
-                <td className="px-5 py-2.5 text-ink-2">
-                  {top ? (
-                    <span className="flex items-center gap-1.5">
-                      <span className="inline-block size-2 rounded-full" style={{ background: MISS_COLORS[top] }} />
-                      {MISS_LABELS[top]}
-                    </span>
-                  ) : (
-                    '–'
-                  )}
-                </td>
+                {!compact && <td className={cn(pad, 'text-ink-2')}>{gameName(settings, r.game)}</td>}
+                {showTitle && <td className={cn(pad, 'num text-ink-2')}>{when(r)}</td>}
+                <td className={cn(pad, 'num text-right')}>{scoreText(r, scores)}</td>
               </tr>
             );
           })}
