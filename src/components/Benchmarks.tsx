@@ -386,7 +386,7 @@ function BenchmarkView({
   // Worked out by Hone's built-in method: hidden when the sheet's formulas rank you differently.
   const agrees = current.builtInRank === undefined || current.builtInRank === current.rank;
   const nextRank = agrees && current.rank >= 0 && current.rank + 1 < b.ranks.length ? b.ranks[current.rank + 1] : null;
-  const holding = nextRank && current.belowNextSubs?.length ? { names: new Set(current.belowNextSubs.map((s) => s.name)), next: nextRank } : null;
+  const holding = nextRank && current.belowNextSubs?.length ? { keys: new Set(current.belowNextSubs.map((s) => holdKey(s.category, s.name))), next: nextRank } : null;
 
   const update = pending.get(b.sheetId);
 
@@ -559,6 +559,13 @@ function CategoryFilter({
   );
 }
 
+/**
+ * Identifies a subcategory within its category (or a category without any):
+ * sheets reuse subcategory names, e.g. "Speed" under both Reactive Tracking
+ * and Flick Tech, so the name alone would mark both.
+ */
+const holdKey = (category: string, sub: string | undefined) => `${category}\u0000${sub || category}`;
+
 /** Column widths (px) of the category tables: the scenario name keeps at least NAME_MIN_PX. */
 const NAME_MIN_PX = 240;
 const PB_PX = 96; // w-24
@@ -590,10 +597,10 @@ function CategoryTable({
   rows: Row[];
   ranks: string[];
   colors?: (CellColor | null)[];
-  /** Subcategories below the next rank, marked: they hold the overall rank back. */
-  holding?: { names: Set<string>; next: string } | null;
+  /** Subcategories below the next rank (by `holdKey`), marked: they hold the overall rank back. */
+  holding?: { keys: Set<string>; next: string } | null;
 }) {
-  const held = (sub: string | undefined) => !!holding?.names.has(sub || category);
+  const held = (sub: string | undefined) => !!holding?.keys.has(holdKey(category, sub));
   const tag = holding && (
     <span
       className="ml-2 inline-block whitespace-nowrap rounded bg-warn/15 px-1.5 py-0.5 align-middle text-[10px] font-semibold normal-case tracking-normal text-warn"
