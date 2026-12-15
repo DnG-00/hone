@@ -27,21 +27,29 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
   const [showSwitches, setShowSwitches] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
-  if (rows.length <= 1) {
+  // Only collapse the whole card when there's nothing to compare at all; a
+  // single-setting aim type keeps the filter so you can switch back.
+  const all = table.get('All') ?? [];
+  if (all.length <= 1) {
     return (
       <Section title="Sensitivity & FOV">
         <CardBody className="pt-0 text-sm text-ink-2">
-          All {runs.length} runs used the same settings: <span className="font-medium text-ink">{rows[0]?.setting ?? '—'}</span>.
+          All {runs.length} runs used the same settings: <span className="font-medium text-ink">{all[0]?.setting ?? '—'}</span>.
         </CardBody>
       </Section>
     );
   }
 
+  const active = groups.includes(group) ? group : 'All';
+  const groupRuns = rows.reduce((n, r) => n + r.runs, 0);
+  const rated = rows.filter((r) => r.effect !== null).length;
   // A 3% floor keeps noise-sized differences from filling the bars.
   const scale = Math.max(0.03, ...rows.map((r) => Math.abs(r.effect ?? 0)));
   // Settings with too few runs to rate stay folded away (the current one always shows).
-  const shown = showAll ? rows : rows.filter((r) => r.effect !== null || r.current);
-  const hidden = rows.length - rows.filter((r) => r.effect !== null || r.current).length;
+  const visible = rows.filter((r) => r.effect !== null || r.current);
+  const shown = showAll ? rows : visible;
+  const hidden = rows.length - visible.length;
+  const scope = active === 'All' ? '' : ` ${active}`;
   return (
     <Section
       title="Sensitivity & FOV"
@@ -53,7 +61,20 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
       }
     >
       <CardBody className="space-y-3 pt-0">
+        {rows.length <= 1 ? (
+          <p className="text-sm text-ink-2">
+            All {plural(groupRuns, `${scope.trimStart()} run`.trimStart())} used the same settings:{' '}
+            <span className="font-medium text-ink">{rows[0]?.setting ?? '—'}</span>.
+          </p>
+        ) : (
+          rated === 0 && (
+            <p className="text-sm text-ink-2">
+              Not enough{scope} runs to compare settings yet. Each needs {SETTINGS_MIN_RUNS}+ runs over 2+ scenarios.
+            </p>
+          )
+        )}
         <SensCurve rows={rows} scale={scale} />
+        {rows.length > 1 && shown.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-sm">
             <thead className="text-left text-xs text-ink-3">
@@ -71,7 +92,8 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
             </tbody>
           </table>
         </div>
-        {hidden > 0 && (
+        )}
+        {rows.length > 1 && hidden > 0 && (
           <Button size="sm" variant="ghost" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
             <ChevronDown className={cn('transition-transform', showAll && 'rotate-180')} />
             {showAll ? 'Hide settings with too few runs' : `${hidden} more with too few runs`}
