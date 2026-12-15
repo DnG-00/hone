@@ -12,6 +12,14 @@ import { groupBy } from '../lib/stats';
 import { RankLabel } from './RankLabel';
 import { Card, Section, Tooltip as Tip } from './ui';
 
+/**
+ * Scenario rows as a grid, by the card's own width (it's a container): one
+ * column, two from 48rem, three from 80rem, so names keep room to read. Every
+ * cell draws its own top and left lines; the list is pulled up and left by a
+ * pixel so the outer ones hide under the card's edge (it clips).
+ */
+const GRID = 'grid -mt-px -ml-px @3xl:grid-cols-2 @7xl:grid-cols-3 [&>li]:border-t [&>li]:border-l [&>li]:border-line';
+
 /** How many of the closest rank-ups get a marker. */
 const RANK_UP_MARKS = 8;
 
@@ -61,13 +69,13 @@ export function ScenarioList({ b, bests, rating }: { b: Benchmark; bests: Map<st
         </>
       }
     >
-      <Card className="overflow-hidden">
+      <Card className="@container overflow-hidden">
         {[...groupBy(b.scenarios, (s) => s.category)].map(([category, list]) => (
           <div key={category}>
             <div className="border-b border-line bg-surface-2/50 px-4 py-1.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
               {category}
             </div>
-            <ul className="divide-y divide-line">
+            <ul className={GRID}>
               {list.map((s) => {
                 const pb = bests.get(scenarioKey(s.name)) ?? null;
                 const { rank } = pb === null ? { rank: -1 } : rankStatus(pb, s.thresholds);
@@ -79,16 +87,17 @@ export function ScenarioList({ b, bests, rating }: { b: Benchmark; bests: Map<st
                     rec={recorded.get(scenarioKey(s.name))}
                     mark={ups.get(s.name) && <RankUpMark u={ups.get(s.name)!} b={b} />}
                     right={
-                      <>
-                        <span className="num w-20 text-right text-sm font-medium text-ink">{pb === null ? '—' : fmtScore(pb)}</span>
-                        <span className="w-24 text-xs">
+                      // PB over its rank, one narrow column, so the name keeps the width.
+                      <span className="flex w-24 shrink-0 flex-col items-end gap-0.5">
+                        <span className="num text-sm font-medium text-ink">{pb === null ? '—' : fmtScore(pb)}</span>
+                        <span className="text-xs">
                           {rank >= 0 ? (
                             <RankLabel name={b.ranks[rank]} index={rank} ranks={b.ranks} colors={b.rankColors} />
                           ) : (
                             <span className="text-ink-3">{pb === null ? 'Not played' : 'Unranked'}</span>
                           )}
                         </span>
-                      </>
+                      </span>
                     }
                   />
                 );
@@ -112,8 +121,8 @@ export function OtherScenarioList({ benchmarks, bests }: { benchmarks: Benchmark
       {others.length === 0 ? (
         <Card className="px-4 py-6 text-center text-sm text-ink-3">Every scenario you've recorded is in a benchmark.</Card>
       ) : (
-        <Card className="overflow-hidden">
-          <ul className="divide-y divide-line">
+        <Card className="@container overflow-hidden">
+          <ul className={GRID}>
             {others.map(([k, r]) => {
               const pb = bests.get(k) ?? null;
               return (
@@ -138,7 +147,9 @@ function ScenarioRow({ name, detail, rec, mark, right }: { name: string; detail?
   const body = (
     <>
       <span className="min-w-0 flex-1">
-        <span className={rec ? 'block truncate text-sm font-medium text-ink' : 'block truncate text-sm text-ink-3'}>{name}</span>
+        <span className={rec ? 'block truncate text-sm font-medium text-ink' : 'block truncate text-sm text-ink-3'} title={name}>
+          {name}
+        </span>
         <span className="flex items-center gap-1.5 truncate text-xs text-ink-3">
           {detail && <span>{detail} ·</span>}
           {what}
