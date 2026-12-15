@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { lazy, Suspense } from 'react';
+import { BarChart3, Crosshair, FolderOpen, Trophy } from 'lucide-react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { AimPage } from './components/aim/overview/AimPage';
 import { RecordingsPage } from './components/aim/RecordingsPage';
 import { AimRecordingPage } from './components/aim/recording/AimRecordingPage';
@@ -10,7 +11,7 @@ import { Benchmarks } from './components/Benchmarks';
 import { SettingsPage } from './components/settings/SettingsPage';
 import { Sidebar } from './components/shell/Sidebar';
 import { TitleBar } from './components/shell/TitleBar';
-import { Button, ConfirmProvider, Empty, TooltipProvider } from './components/ui';
+import { Button, ConfirmProvider, Empty, PrivacyNote, TooltipProvider } from './components/ui';
 import { db } from './lib/db';
 import { isDesktop } from './lib/desktop';
 import { href, useRoute, type Route } from './lib/router';
@@ -103,27 +104,73 @@ function DesktopOnly() {
   );
 }
 
+/** First run, before any KovaaK's runs are loaded: what Hone does and the one step to start. */
 function NoRuns() {
-  if (!isDesktop) {
-    return (
-      <Empty title="No KovaaK's runs yet" action={<Button onClick={changeStatsDir}>Choose stats folder</Button>}>
-        Benchmarks and Analysis rank your KovaaK's scores. Choose KovaaK's stats folder, usually{' '}
-        <code className="break-all">{USUAL_STATS_DIR}</code> (in Steam: {STATS_DIR_IN_STEAM}). The files are read in
-        your browser and stay on this computer: nothing is uploaded.
-      </Empty>
-    );
-  }
+  const steps: { icon: ReactNode; title: string; body: ReactNode }[] = [
+    {
+      icon: <FolderOpen />,
+      title: 'Load your runs',
+      body: isDesktop
+        ? "Hone finds KovaaK's stats folder through Steam and watches it for new runs."
+        : "Choose KovaaK's stats folder and Hone reads every run in it, with the scores and settings of each.",
+    },
+    {
+      icon: <Trophy />,
+      title: 'Import a benchmark',
+      body: 'Paste the link to a benchmark sheet, such as Viscose or Voltaic, to see the rank of every personal best.',
+    },
+    {
+      icon: <BarChart3 />,
+      title: 'Find what to train',
+      body: 'Analysis shows how your scores move over time and which scenarios hold you back from the next rank.',
+    },
+  ];
   return (
-    <Empty
-      title="No KovaaK's runs yet"
-      action={
-        <Button asChild>
-          <a href={href({ page: 'settings', tab: 'games' })}>Stats folder settings</a>
-        </Button>
-      }
-    >
-      Benchmarks and Analysis rank your KovaaK's scores. Hone reads them from the stats folder, which it finds through
-      Steam and watches for new runs. If it isn't found, choose it in Settings → Games & folders.
-    </Empty>
+    <div className="mx-auto max-w-3xl rounded-xl border border-line bg-surface p-6 shadow-xs sm:p-8">
+      <span className="flex size-11 items-center justify-center rounded-ui bg-accent-soft text-accent [&_svg]:size-5" aria-hidden>
+        <Crosshair />
+      </span>
+      <h1 className="mt-4 text-xl font-semibold tracking-tight text-ink">No KovaaK's runs yet</h1>
+      <p className="mt-1.5 text-ink-2">
+        Hone ranks your KovaaK's scores against benchmarks and shows where to improve. Start by loading your runs.
+      </p>
+      <ol className="mt-6 grid gap-3 sm:grid-cols-3">
+        {steps.map((s, i) => (
+          <li key={s.title} className="rounded-ui border border-line p-4">
+            <div className="flex items-center gap-2 text-accent [&_svg]:size-4">
+              {s.icon}
+              <span className="text-xs font-semibold uppercase tracking-wider">Step {i + 1}</span>
+            </div>
+            <p className="mt-2 font-medium text-ink">{s.title}</p>
+            <p className="mt-1 text-sm text-ink-3">{s.body}</p>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        {isDesktop ? (
+          <Button asChild>
+            <a href={href({ page: 'settings', tab: 'games' })}>Stats folder settings</a>
+          </Button>
+        ) : (
+          <Button onClick={changeStatsDir}>
+            <FolderOpen /> Choose stats folder
+          </Button>
+        )}
+        {isDesktop && <span className="text-sm text-ink-3">Not found? Choose it in Settings → Games & folders.</span>}
+      </div>
+      {!isDesktop && (
+        <div className="mt-3 space-y-1 text-sm text-ink-3">
+          <p>
+            Usually <code className="break-all text-ink-2">{USUAL_STATS_DIR}</code>
+          </p>
+          <p>In Steam: {STATS_DIR_IN_STEAM}.</p>
+        </div>
+      )}
+      <PrivacyNote title="Stays on this computer" className="mt-6">
+        {isDesktop
+          ? 'Your runs are read from the stats folder and stored on this computer. Nothing is uploaded.'
+          : 'The files are read in your browser and stored in it. Nothing is uploaded.'}
+      </PrivacyNote>
+    </div>
   );
 }
