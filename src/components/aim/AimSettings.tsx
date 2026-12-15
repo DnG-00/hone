@@ -1,11 +1,19 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { open } from '@tauri-apps/plugin-dialog';
-import { FolderOpen, Trash2 } from 'lucide-react';
+import { FolderOpen, Pause, Play, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { parseColour, rangeFromRgb, rgbOfRange, toHex } from '../../lib/aim/colour';
 import { formatBytes } from '../../lib/aim/format';
 import { isKept, toPrune, type CleanupRules } from '../../lib/aim/retention';
-import { retryVideoCompression, saveDebugFrames, useAimStatus, useCompressProgress } from '../../lib/aim/service';
+import {
+  pauseCompression,
+  resumeCompression,
+  retryVideoCompression,
+  saveDebugFrames,
+  useAimStatus,
+  useCompressPaused,
+  useCompressProgress,
+} from '../../lib/aim/service';
 import { DEFAULT_GAMES, type AimGame, type AimSettings as Settings, type ColorRange } from '../../lib/aim/settings';
 import { deleteAllAimData, pruneRecordings, relinkVideos, storageBytes, syncPbRecordings } from '../../lib/aim/store';
 import { pickVideoFolder, resetVideoFolder, setVideoFolder, steamInfo, type SteamInfo, type VideoFolder as Folder } from '../../lib/aim/videos';
@@ -399,6 +407,7 @@ function CompressVideos({ s, update }: { s: Settings; update: Update }) {
   const compressed = [...videos.values()].filter((v) => v.compressed).length;
   const failed = [...videos.values()].filter((v) => v.compressFailed).length;
   const running = useCompressProgress();
+  const paused = useCompressPaused();
   return (
     <Section
       title="Compression"
@@ -423,12 +432,25 @@ function CompressVideos({ s, update }: { s: Settings; update: Update }) {
             />
           )}
         </Field>
-        {running && (
-          <p className="flex items-center gap-2 text-xs text-ink-2">
-            <span className="inline-block size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
-            Compressing now: {Math.floor(running.done * 100)}% of this video,{' '}
-            {running.left === 1 ? 'the last one' : `${running.left} left`}.
-          </p>
+        {paused && s.compressVideos !== 'off' ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+            <span className="inline-block size-1.5 rounded-full bg-ink-3" aria-hidden />
+            Paused until you resume it or restart Hone.
+            <Button size="sm" variant="ghost" onClick={resumeCompression}>
+              <Play /> Resume
+            </Button>
+          </div>
+        ) : (
+          running && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+              <span className="inline-block size-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
+              Compressing now: {Math.floor(running.done * 100)}% of this video,{' '}
+              {running.left === 1 ? 'the last one' : `${running.left} left`}.
+              <Button size="sm" variant="ghost" onClick={pauseCompression}>
+                <Pause /> Pause
+              </Button>
+            </div>
+          )
         )}
         {failed > 0 && s.compressVideos !== 'off' && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">

@@ -83,10 +83,44 @@ export function useCompressProgress(): CompressProgress | null {
   );
 }
 
+/**
+ * Paused by you (sidebar or settings): no compressing until resumed, or until
+ * the app restarts (to stop it for good, set Compress videos to Off). The
+ * videos left when it was paused, for the paused line (null: not known).
+ */
+let paused: { left: number | null } | null = null;
+
+/** Whether compressing is paused, and the videos left then; null when not paused. */
+export function useCompressPaused(): { left: number | null } | null {
+  return useSyncExternalStore(
+    (cb) => {
+      progressListeners.add(cb);
+      return () => progressListeners.delete(cb);
+    },
+    () => paused,
+  );
+}
+
+/** Stop compressing now; the video under way starts over when resumed. */
+export function pauseCompression(): void {
+  paused = { left: progress?.left ?? null };
+  compressing?.abort();
+  progressListeners.forEach((l) => l());
+}
+
+/** Go on compressing, starting now (if you're not playing). */
+export function resumeCompression(): void {
+  paused = null;
+  progressListeners.forEach((l) => l());
+  // Asked for: no need to wait for a quiet minute.
+  if (!playing()) lastPlaying = 0;
+  void compressVideos().catch((e) => console.warn('compress videos', e));
+}
+
 /** Compress saved videos one at a time (see compressVideos.ts) while you're not playing. */
 async function compressVideos() {
   const quality = settings?.compressVideos;
-  if (!quality || quality === 'off' || compressing || playing() || Date.now() - lastPlaying < COMPRESS_IDLE_MS) return;
+  if (!quality || quality === 'off' || paused || compressing || playing() || Date.now() - lastPlaying < COMPRESS_IDLE_MS) return;
   const ctrl = (compressing = new AbortController());
   try {
     while (!ctrl.signal.aborted) {
@@ -206,7 +240,14 @@ async function flush(now: number) {
 export async function applyAimSettings(next: AimSettings): Promise<void> {
   // A changed PB scope applies on the next pass.
   if (settings && settings.autoKeepPbs !== next.autoKeepPbs) autoKeepDue = true;
-  if (next.compressVideos !== settings?.compressVideos) compressing?.abort();
+  if (next.compressVideos !== settings?.compressVideos) {
+    compressing?.abort();
+    // A new choice (Off, or another quality) replaces a pause.
+    if (settings && paused) {
+      paused = null;
+      progressListeners.forEach((l) => l());
+    }
+  }
   settings = next;
   if (!isDesktop) return;
   const s = await invoke<AimStatus>('aim_configure', {

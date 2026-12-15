@@ -1,7 +1,15 @@
-import { BarChart3, Crosshair, Film, FolderOpen, RefreshCw, Settings, Trophy } from 'lucide-react';
+import { BarChart3, Crosshair, Film, FolderOpen, Pause, Play, RefreshCw, Settings, Trophy } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { startBenchmarkUpdateCheck, usePendingUpdates } from '../../lib/benchmarkUpdates';
-import { applyAimSettings, startAimService, useAimStatus, useCompressProgress } from '../../lib/aim/service';
+import {
+  applyAimSettings,
+  pauseCompression,
+  resumeCompression,
+  startAimService,
+  useAimStatus,
+  useCompressPaused,
+  useCompressProgress,
+} from '../../lib/aim/service';
 import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { cn } from '../../lib/cn';
 import { isDesktop } from '../../lib/desktop';
@@ -164,18 +172,40 @@ function RecordingStatus() {
   );
 }
 
-/** Shown only while saved videos are being compressed (see lib/aim/compressVideos.ts). */
+/** Shown only while saved videos are being compressed, or that is paused (see lib/aim/compressVideos.ts). */
 function CompressStatus() {
   const p = useCompressProgress();
+  const paused = useCompressPaused();
+  const videosLeft = (n: number) => (n === 1 ? '1 video left' : `${n} videos left`);
+  if (paused) {
+    return (
+      <StatusRow
+        title="Compression paused"
+        dot="bg-ink-3"
+        line={paused.left ? `Paused · ${videosLeft(paused.left)}` : 'Paused'}
+        lineTitle="Paused until you resume it or restart Hone. To stop it for good, set Compress videos to Off in the settings."
+        flush
+      >
+        <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label="Resume compressing" onClick={resumeCompression}>
+          <Play />
+        </IconButton>
+      </StatusRow>
+    );
+  }
   if (!p) return null;
-  const line = `${Math.floor(p.done * 100)}% · ${p.left === 1 ? 'last video' : `${p.left} videos left`}`;
+  const line = `${Math.floor(p.done * 100)}% · ${p.left === 1 ? 'last video' : videosLeft(p.left)}`;
   return (
     <StatusRow
       title="Compressing videos"
       dot="bg-accent animate-pulse"
       line={line}
       lineTitle="Shrinking saved videos while you're not playing. It stops as soon as a game is focused."
-    />
+      flush
+    >
+      <IconButton size="icon-sm" variant="ghost" className="bg-transparent" label="Pause compressing" onClick={pauseCompression}>
+        <Pause />
+      </IconButton>
+    </StatusRow>
   );
 }
 
