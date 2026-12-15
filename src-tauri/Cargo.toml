@@ -1,6 +1,6 @@
 [package]
 name = "hone"
-version = "1.0.0"
+version = "1.0.1"
 description = "KovaaK's aim trainer tracker"
 authors = ["Dng"]
 license = "GPL-3.0-only"
