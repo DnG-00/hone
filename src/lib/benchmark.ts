@@ -5,7 +5,7 @@
 // Category cells are merged, so blank means "same as the row above".
 import Papa from 'papaparse';
 import type { FormulaModel } from './sheetFormulas';
-import { errorMessage } from './format';
+import { errorMessage, fmtScore, plural } from './format';
 
 export interface BenchmarkScenario {
   category: string;
@@ -370,6 +370,30 @@ async function attachFormulas(sheetId: string, tabs: Benchmark[]): Promise<void>
 }
 
 /**
+ * One tab's benchmark data from its CSV export, ranks named as stored
+ * (`Rank 2` for an unnamed column); null when the tab isn't a benchmark.
+ * Throws when the tab can't be downloaded.
+ */
+export async function fetchTabData(sheetId: string, gid: string): Promise<ParsedTab | null> {
+  const rows = await fetchCsv(sheetId, gid);
+  const h = rows.findIndex((r) => r.some((c) => clean(c).toLowerCase() === 'scenario'));
+  if (h < 0) return null;
+  // Fetch the header row (and the one above it) on their own so text cells
+  // aren't blanked. Gviz rows normally match sheet rows; only trust the
+  // result if the "Scenario" row lines up.
+  let headers: HeaderRows | undefined;
+  try {
+    const fetched = await fetchCsv(sheetId, gid, h > 0 ? `${h}:${h + 1}` : '1:1');
+    const row = fetched[h > 0 ? 1 : 0];
+    if (row?.some((c) => clean(c).toLowerCase() === 'scenario')) headers = { row, above: h > 0 ? fetched[0] : undefined };
+  } catch {
+    /* fall back to the header as exported */
+  }
+  const tabData = parseBenchmarkRows(rows, headers);
+  return tabData && { ...tabData, ranks: tabData.ranks.map((r, i) => r || `Rank ${i + 1}`) };
+}
+
+/**
  * Import every benchmark tab of a public Google Sheet. When the sheet's tabs
  * can't be listed, only the tab in the URL (or the first tab) is imported.
  */
@@ -383,29 +407,15 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
   const out: Benchmark[] = [];
   let firstError: unknown;
   for (const tab of tabs) {
-    let rows: string[][];
+    let tabData: ParsedTab | null;
     try {
-      rows = await fetchCsv(sheetId, tab.gid);
+      tabData = await fetchTabData(sheetId, tab.gid);
     } catch (e) {
       firstError ??= e; // one unreadable tab should not block the others
       continue;
     }
-    const h = rows.findIndex((r) => r.some((c) => clean(c).toLowerCase() === 'scenario'));
-    if (h < 0) continue;
-    // Fetch the header row (and the one above it) on their own so text cells
-    // aren't blanked. Gviz rows normally match sheet rows; only trust the
-    // result if the "Scenario" row lines up.
-    let headers: HeaderRows | undefined;
-    try {
-      const fetched = await fetchCsv(sheetId, tab.gid, h > 0 ? `${h}:${h + 1}` : '1:1');
-      const row = fetched[h > 0 ? 1 : 0];
-      if (row?.some((c) => clean(c).toLowerCase() === 'scenario')) headers = { row, above: h > 0 ? fetched[0] : undefined };
-    } catch {
-      /* fall back to the header as exported */
-    }
-    const tabData = parseBenchmarkRows(rows, headers);
     if (!tabData) continue;
-    const ranks = tabData.ranks.map((r, i) => r || `Rank ${i + 1}`);
+    const { ranks } = tabData;
     let rankColors: (CellColor | null)[] | undefined;
     try {
       const html = await (await fetch(`${sheetBase(sheetId)}/htmlview/sheet?headers=false&gid=${tab.gid}`)).text();
@@ -434,4 +444,108 @@ export async function fetchBenchmarks(url: string): Promise<Benchmark[]> {
   if (!out.length && firstError) throw firstError;
   if (!out.length) throw new Error('No benchmark tabs found (looked for a “Scenario” column with rank scores).');
   return out;
+}
+
+// ---- Changes online ------------------------------------------------------------
+
+/** One rank score (the score a scenario needs for a rank) that differs online. */
+export interface ThresholdChange {
+  tab: string;
+  scenario: string;
+  rank: string;
+  from: number | null;
+  to: number | null;
+}
+
+/** What differs between a stored spreadsheet and the same sheet online now. */
+export interface SheetChanges {
+  /** Names of tabs that are new online. */
+  tabsAdded: string[];
+  /** Names of stored tabs that are gone online (or no longer read as a benchmark). */
+  tabsRemoved: string[];
+  /** Names of tabs whose ranks were renamed, added or removed. */
+  ranksChanged: string[];
+  scenariosAdded: { tab: string; name: string }[];
+  scenariosRemoved: { tab: string; name: string }[];
+  thresholds: ThresholdChange[];
+}
+
+/** A tab as read online for a check: null `data` when it isn't a benchmark, undefined when it couldn't be read. */
+export interface OnlineTab {
+  gid: string;
+  name: string;
+  data: ParsedTab | null | undefined;
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * Compare a spreadsheet's stored tabs with the same tabs read online. Only
+ * what changes ranks counts: rank names, rank scores, scenarios and tabs, not
+ * reference players' scores. A tab that couldn't be read online is left out
+ * (never reported as removed). Null when nothing that counts changed.
+ *
+ * @param online Every tab of the sheet online; empty when the tab list couldn't be read.
+ */
+export function diffBenchmarks(stored: readonly Benchmark[], online: readonly OnlineTab[]): SheetChanges | null {
+  const names = tabNames([...stored]);
+  const byGid = new Map(online.map((t) => [t.gid, t]));
+  const storedGids = new Set(stored.map((b) => b.gid));
+  const c: SheetChanges = { tabsAdded: [], tabsRemoved: [], ranksChanged: [], scenariosAdded: [], scenariosRemoved: [], thresholds: [] };
+
+  for (const t of online) {
+    if (!storedGids.has(t.gid) && t.data) c.tabsAdded.push(t.data.title || t.name);
+  }
+  for (const b of stored) {
+    const name = names.get(b.id) ?? b.title;
+    const t = byGid.get(b.gid);
+    if (!t) {
+      if (online.length) c.tabsRemoved.push(name);
+      continue;
+    }
+    if (t.data === undefined) continue;
+    if (t.data === null) {
+      c.tabsRemoved.push(name);
+      continue;
+    }
+    const fresh = t.data;
+    if (!sameList(b.ranks, fresh.ranks)) c.ranksChanged.push(name);
+    const freshByKey = new Map(fresh.scenarios.map((s) => [scenarioKey(s.name), s]));
+    const storedKeys = new Set(b.scenarios.map((s) => scenarioKey(s.name)));
+    for (const s of fresh.scenarios) if (!storedKeys.has(scenarioKey(s.name))) c.scenariosAdded.push({ tab: name, name: s.name });
+    for (const s of b.scenarios) {
+      const f = freshByKey.get(scenarioKey(s.name));
+      if (!f) {
+        c.scenariosRemoved.push({ tab: name, name: s.name });
+        continue;
+      }
+      // Compared by rank name, so a renamed or inserted rank isn't read as every score changing.
+      b.ranks.forEach((rank, i) => {
+        const j = fresh.ranks.indexOf(rank);
+        if (j < 0) return;
+        const from = s.thresholds[i] ?? null;
+        const to = f.thresholds[j] ?? null;
+        if (from !== to) c.thresholds.push({ tab: name, scenario: s.name, rank, from, to });
+      });
+    }
+  }
+
+  const any = Object.values(c).some((list: unknown[]) => list.length > 0);
+  return any ? c : null;
+}
+
+/** Banner text for a sheet's changes; `details` lists every rank score change when there are too many to name inline. */
+export function summariseChanges(c: SheetChanges): { summary: string; details: string[] } {
+  const manyTabs = new Set(c.thresholds.map((t) => t.tab)).size > 1;
+  const score = (n: number | null) => (n === null ? 'blank' : fmtScore(n));
+  const lines = c.thresholds.map((t) => `${manyTabs ? `${t.tab} · ` : ''}${t.scenario} · ${t.rank}: ${score(t.from)} → ${score(t.to)}`);
+  const quoted = (xs: string[]) => (xs.length <= 3 ? ` (${xs.map((x) => `“${x}”`).join(', ')})` : '');
+  const parts: string[] = [];
+  if (lines.length) parts.push(lines.length <= 3 ? lines.join('; ') : `${plural(lines.length, 'rank score')} changed`);
+  if (c.scenariosAdded.length) parts.push(`${plural(c.scenariosAdded.length, 'scenario')} added${quoted(c.scenariosAdded.map((s) => s.name))}`);
+  if (c.scenariosRemoved.length) parts.push(`${plural(c.scenariosRemoved.length, 'scenario')} removed${quoted(c.scenariosRemoved.map((s) => s.name))}`);
+  for (const t of c.ranksChanged) parts.push(`ranks changed on “${t}”`);
+  for (const t of c.tabsAdded) parts.push(`new tab “${t}”`);
+  for (const t of c.tabsRemoved) parts.push(`tab “${t}” removed`);
+  return { summary: parts.join(' · '), details: lines.length > 3 ? lines : [] };
 }

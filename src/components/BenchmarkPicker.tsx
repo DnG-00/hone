@@ -19,6 +19,7 @@ export function BenchmarkPicker({
   page,
   actions,
   tabTrailing,
+  changed,
 }: {
   benchmarks: Benchmark[];
   selected: Benchmark | null;
@@ -27,6 +28,8 @@ export function BenchmarkPicker({
   actions?: ReactNode;
   /** Control at the end of the tab bar (e.g. Rename tab). */
   tabTrailing?: ReactNode;
+  /** Sheet ids that have changed online (marked with a dot in the dropdown, like the sidebar). */
+  changed?: ReadonlySet<string>;
 }) {
   const sheets = [...groupBy(benchmarks, (b) => b.sheetId)];
   const tabs = selected ? (sheets.find(([id]) => id === selected.sheetId)?.[1] ?? [selected]) : [];
@@ -46,7 +49,7 @@ export function BenchmarkPicker({
             if (first) location.assign(to(first.id));
           }}
           options={[
-            ...sheets.map(([id, group]) => ({ value: id, label: sheetName(group[0]) })),
+            ...sheets.map(([id, group]) => ({ value: id, label: changed?.has(id) ? `${sheetName(group[0])} •` : sheetName(group[0]) })),
             ...(page === 'analysis' ? [{ value: NOT_IN_BENCHMARK, label: 'Not in a benchmark' }] : []),
           ]}
         />
