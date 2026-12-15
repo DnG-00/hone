@@ -13,12 +13,28 @@ const tone = (x: number) => (x >= 0.01 ? 'text-good' : x <= -0.01 ? 'text-bad' :
 
 type Group = AimType | 'All';
 
+type Range = '3M' | '6M' | '1Y' | 'All';
+const RANGES: { value: Range; label: string; days: number | null; phrase: string }[] = [
+  { value: '3M', label: '3M', days: 91, phrase: 'in the last 3 months' },
+  { value: '6M', label: '6M', days: 182, phrase: 'in the last 6 months' },
+  { value: '1Y', label: '1Y', days: 365, phrase: 'in the last year' },
+  { value: 'All', label: 'All time', days: null, phrase: '' },
+];
+
 /**
  * Sensitivity / FOV settings compared per aim type (Clicking, Tracking,
  * Switching), mapped from every imported benchmark's categories, plus the
  * history of switches underneath.
  */
-export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Benchmark[] }) {
+export function SettingsCard({ runs: allRuns, benchmarks }: { runs: Run[]; benchmarks: Benchmark[] }) {
+  // Defaults to a year: older settings say little about how you play now.
+  const [range, setRange] = useState<Range>('1Y');
+  const runs = useMemo(() => {
+    const days = RANGES.find((r) => r.value === range)!.days;
+    if (days === null) return allRuns;
+    const cutoff = Date.now() - days * 864e5;
+    return allRuns.filter((r) => r.playedAt.getTime() >= cutoff);
+  }, [allRuns, range]);
   const types = useMemo(() => scenarioAimTypes(benchmarks), [benchmarks]);
   const table = useMemo(() => settingsByAimType(runs, types), [runs, types]);
   const groups = (['All', ...AIM_TYPES] as Group[]).filter((g) => table.has(g) && (g === 'All' || benchmarks.length > 0));
@@ -27,20 +43,8 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
   const [showSwitches, setShowSwitches] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
-  // Only collapse the whole card when there's nothing to compare at all; a
-  // single-setting aim type keeps the filter so you can switch back.
-  const all = table.get('All') ?? [];
-  if (all.length <= 1) {
-    return (
-      <Section title="Sensitivity & FOV">
-        <CardBody className="pt-0 text-sm text-ink-2">
-          All {runs.length} runs used the same settings: <span className="font-medium text-ink">{all[0]?.setting ?? '—'}</span>.
-        </CardBody>
-      </Section>
-    );
-  }
-
   const active = groups.includes(group) ? group : 'All';
+  const period = RANGES.find((r) => r.value === range)!.phrase;
   const groupRuns = rows.reduce((n, r) => n + r.runs, 0);
   const rated = rows.filter((r) => r.effect !== null).length;
   // A 3% floor keeps noise-sized differences from filling the bars.
@@ -55,15 +59,20 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
       title="Sensitivity & FOV"
       description="How you score on each setting compared with your usual level on the same scenarios, so getting better over time isn't credited to newer settings."
       actions={
-        groups.length > 1 && (
-          <Segmented label="Aim type" value={group} onChange={setGroup} options={groups.map((g) => ({ value: g, label: g }))} />
-        )
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {groups.length > 1 && (
+            <Segmented label="Aim type" value={group} onChange={setGroup} options={groups.map((g) => ({ value: g, label: g }))} />
+          )}
+          <Segmented label="Time range" value={range} onChange={setRange} options={RANGES} />
+        </div>
       }
     >
       <CardBody className="space-y-3 pt-0">
-        {rows.length <= 1 ? (
+        {groupRuns === 0 ? (
+          <p className="text-sm text-ink-2">No{scope} runs {period || 'yet'}.</p>
+        ) : rows.length <= 1 ? (
           <p className="text-sm text-ink-2">
-            All {plural(groupRuns, `${scope.trimStart()} run`.trimStart())} used the same settings:{' '}
+            All {plural(groupRuns, `${scope.trimStart()} run`.trimStart())} {period && `${period} `}used the same settings:{' '}
             <span className="font-medium text-ink">{rows[0]?.setting ?? '—'}</span>.
           </p>
         ) : (
@@ -109,11 +118,13 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
             {showAll ? 'Hide settings with too few runs' : `${hidden} more with too few runs`}
           </Button>
         )}
-        <p className="text-xs text-ink-3">
-          Shown once a setting has {SETTINGS_MIN_RUNS}+ runs over 2+ scenarios. Fatigue and warm-up also move scores, so treat
-          differences under ~1% as noise.
-        </p>
-        <Switches runs={runs} open={showSwitches} onToggle={() => setShowSwitches((v) => !v)} />
+        {rows.length > 1 && (
+          <p className="text-xs text-ink-3">
+            Shown once a setting has {SETTINGS_MIN_RUNS}+ runs over 2+ scenarios. Fatigue and warm-up also move scores, so
+            treat differences under ~1% as noise.
+          </p>
+        )}
+        {runs.length > 0 && <Switches runs={runs} open={showSwitches} onToggle={() => setShowSwitches((v) => !v)} />}
       </CardBody>
     </Section>
   );
