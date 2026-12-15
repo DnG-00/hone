@@ -1,5 +1,6 @@
 import { BarChart3, Crosshair, Film, FolderOpen, RefreshCw, Settings, Trophy } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { startBenchmarkUpdateCheck, usePendingUpdates } from '../../lib/benchmarkUpdates';
 import { applyAimSettings, startAimService, useAimStatus, useCompressProgress } from '../../lib/aim/service';
 import { gameName, loadAimSettings, saveAimSettings, type AimSettings } from '../../lib/aim/settings';
 import { cn } from '../../lib/cn';
@@ -26,7 +27,9 @@ export function Sidebar({ route }: { route: Route }) {
   useEffect(() => {
     startAimService().catch((e) => console.warn('aim service', e));
     startStatsSync();
+    startBenchmarkUpdateCheck();
   }, []);
+  const benchmarksChanged = usePendingUpdates().size > 0;
 
   return (
     <aside className="flex h-full w-56 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface">
@@ -36,7 +39,13 @@ export function Sidebar({ route }: { route: Route }) {
       </a>
       <nav className="flex flex-col gap-0.5 px-3">
         {(isDesktop ? NAV : WEB_NAV).map((n) => (
-          <NavItem key={n.label} icon={n.icon} to={href(n.to)} active={n.match.includes(route.page)}>
+          <NavItem
+            key={n.label}
+            icon={n.icon}
+            to={href(n.to)}
+            active={n.match.includes(route.page)}
+            dot={n.to.page === 'benchmarks' && benchmarksChanged ? 'A benchmark sheet has changed online' : undefined}
+          >
             {n.label}
           </NavItem>
         ))}
@@ -53,7 +62,8 @@ export function Sidebar({ route }: { route: Route }) {
   );
 }
 
-function NavItem({ icon, to, active, children }: { icon: ReactNode; to: string; active: boolean; children: ReactNode }) {
+/** `dot`: marks the item with an accent dot; the text is its tooltip and screen-reader label. */
+function NavItem({ icon, to, active, dot, children }: { icon: ReactNode; to: string; active: boolean; dot?: string; children: ReactNode }) {
   return (
     <a
       href={to}
@@ -65,6 +75,13 @@ function NavItem({ icon, to, active, children }: { icon: ReactNode; to: string; 
     >
       {icon}
       {children}
+      {dot && (
+        <Tooltip label={dot}>
+          <span className="ml-auto inline-block size-2 shrink-0 rounded-full bg-accent">
+            <span className="sr-only">{dot}</span>
+          </span>
+        </Tooltip>
+      )}
     </a>
   );
 }

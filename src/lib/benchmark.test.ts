@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import Papa from 'papaparse';
 import type { Benchmark } from './benchmark';
 import { describe, expect, it } from 'vitest';
-import { keepLabels, linkEnergyTabs, missingTabs, parseBenchmarkRows, parseCellColors, parseNumber, tabNames, parseSheetUrl, rankStatus, scenarioKey } from './benchmark';
+import { diffBenchmarks, keepLabels, linkEnergyTabs, missingTabs, parseBenchmarkRows, parseCellColors, parseNumber, summariseChanges, tabNames, parseSheetUrl, rankStatus, scenarioKey, type OnlineTab, type ParsedTab } from './benchmark';
 
 // Excerpts of the public Viscose benchmark sheet, as returned by Google's gviz CSV export.
 const DIR = join(import.meta.dirname, '__fixtures__', 'benchmarks');
@@ -188,5 +188,92 @@ describe('names', () => {
       [undefined, 'My Viscose'],
       [undefined, 'My Viscose'],
     ]);
+  });
+});
+
+describe('changes online', () => {
+  const hard = parseBenchmarkRows(csv('viscose-hard.csv'), { row: csv('viscose-hard-header.csv')[0] })!;
+  const medium = parseBenchmarkRows(csv('viscose-medium.csv'), { row: csv('viscose-medium-header.csv')[0] })!;
+  const stored = (gid: string, t: ParsedTab): Benchmark => ({
+    id: `sheet:${gid}`,
+    sheetId: 'sheet',
+    gid,
+    title: t.title!,
+    sheetTitle: 'Viscose Benchmarks Beta',
+    sourceUrl: '',
+    importedAt: new Date(0),
+    ranks: t.ranks,
+    references: t.references,
+    scenarios: t.scenarios,
+  });
+  const copy = (t: ParsedTab): ParsedTab => structuredClone(t);
+  const tabs = [stored('1', hard), stored('2', medium)];
+  const online = (h: ParsedTab | null | undefined = copy(hard), m: ParsedTab | null | undefined = copy(medium)): OnlineTab[] => [
+    { gid: '1', name: 'Hard', data: h },
+    { gid: '2', name: 'Medium', data: m },
+  ];
+
+  it('finds nothing when the sheet is the same', () => {
+    expect(diffBenchmarks(tabs, online())).toBeNull();
+  });
+
+  it('ignores reference players’ scores', () => {
+    const h = copy(hard);
+    h.scenarios[0].references = [99999];
+    expect(diffBenchmarks(tabs, online(h))).toBeNull();
+  });
+
+  it('lists each changed rank score', () => {
+    const h = copy(hard);
+    h.scenarios[0].thresholds[5] = 11500;
+    h.scenarios[1].thresholds[0] = null;
+    expect(diffBenchmarks(tabs, online(h))!.thresholds).toEqual([
+      { tab: 'Hard', scenario: 'WhisphereRawControl 30% Small', rank: 'Silk', from: 11000, to: 11500 },
+      { tab: 'Hard', scenario: hard.scenarios[1].name, rank: 'Wool', from: hard.scenarios[1].thresholds[0], to: null },
+    ]);
+  });
+
+  it('compares rank scores by rank name, so a new rank isn’t every score changing', () => {
+    const h = copy(hard);
+    h.ranks = ['Cotton', ...h.ranks];
+    h.scenarios.forEach((sc) => sc.thresholds.unshift(1));
+    const c = diffBenchmarks(tabs, online(h))!;
+    expect(c.ranksChanged).toEqual(['Hard']);
+    expect(c.thresholds).toEqual([]);
+  });
+
+  it('reports scenarios added and removed', () => {
+    const h = copy(hard);
+    const [gone] = h.scenarios.splice(2, 1);
+    h.scenarios.push({ ...gone, name: 'Pasu Voltaic' });
+    const c = diffBenchmarks(tabs, online(h))!;
+    expect(c.scenariosAdded).toEqual([{ tab: 'Hard', name: 'Pasu Voltaic' }]);
+    expect(c.scenariosRemoved).toEqual([{ tab: 'Hard', name: gone.name }]);
+  });
+
+  it('reports tabs added and removed, but not tabs it couldn’t read', () => {
+    expect(diffBenchmarks(tabs, online(undefined))).toBeNull();
+    expect(diffBenchmarks(tabs, online(null))!.tabsRemoved).toEqual(['Hard']);
+    expect(diffBenchmarks(tabs, online().slice(1))!.tabsRemoved).toEqual(['Hard']);
+    const added = diffBenchmarks(tabs, [...online(), { gid: '3', name: 'Easier', data: { ...copy(hard), title: 'Viscose Easier Scenarios' } }])!;
+    expect(added.tabsAdded).toEqual(['Viscose Easier Scenarios']);
+  });
+
+  it('summarises a few changes in full and many as a count', () => {
+    const h = copy(hard);
+    h.scenarios[0].thresholds[5] = 11500;
+    h.scenarios.push({ ...h.scenarios[1], name: 'Pasu Voltaic' });
+    expect(summariseChanges(diffBenchmarks(tabs, online(h))!)).toEqual({
+      summary: 'WhisphereRawControl 30% Small · Silk: 11,000 → 11,500 · 1 scenario added (“Pasu Voltaic”)',
+      details: [],
+    });
+    const many = copy(hard);
+    many.scenarios.forEach((sc) => (sc.thresholds[0] = 1));
+    const m = copy(medium);
+    m.scenarios[0].thresholds[0] = 1;
+    const out = summariseChanges(diffBenchmarks(tabs, online(many, m))!);
+    expect(out.summary).toBe('8 rank scores changed');
+    expect(out.details).toHaveLength(8);
+    expect(out.details[0]).toMatch(/^Hard · WhisphereRawControl 30% Small · Wool: 7,100 → 1$/);
   });
 });

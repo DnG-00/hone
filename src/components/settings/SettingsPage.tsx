@@ -1,10 +1,11 @@
 import { FolderOpen, RefreshCw } from 'lucide-react';
+import { setUpdateCheckEnabled, useUpdateCheckEnabled } from '../../lib/benchmarkUpdates';
 import { isDesktop } from '../../lib/desktop';
 import { href } from '../../lib/router';
 import { changeStatsDir, rescanStats, STATS_DIR_IN_STEAM, useStatsSync, USUAL_STATS_DIR } from '../../lib/statsSync';
 import { canRememberDir } from '../../lib/webStats';
 import { CaptureSettings, DebugSettings, GamesAndFolders, StorageSettings, VideoSettings } from '../aim/AimSettings';
-import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, TabList, TabPanel, Tabs } from '../ui';
+import { Button, CardBody, HintTooltips, ImportSummary, PageHeader, PrivacyNote, Section, Switch, TabList, TabPanel, Tabs } from '../ui';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ReplayColourSettings } from './ReplayColourSettings';
 
@@ -44,6 +45,7 @@ export function SettingsPage({ tab = DEFAULT_TAB }: { tab?: string }) {
           </TabPanel>
           <TabPanel value="games">
             <StatsFolderCard />
+            <BenchmarkUpdatesCard />
             {isDesktop && <GamesAndFolders />}
           </TabPanel>
           <TabPanel value="video">
@@ -59,6 +61,24 @@ export function SettingsPage({ tab = DEFAULT_TAB }: { tab?: string }) {
         </Tabs>
       </HintTooltips>
     </div>
+  );
+}
+
+/** Whether Hone reads imported benchmark sheets again at launch to spot changes. */
+function BenchmarkUpdatesCard() {
+  const on = useUpdateCheckEnabled();
+  if (on === undefined) return null;
+  return (
+    <Section title="Benchmark updates">
+      <CardBody>
+        <Switch
+          checked={on}
+          onChange={(v) => void setUpdateCheckEnabled(v)}
+          label="Check imported benchmark sheets for changes when Hone starts"
+          description="Reads each sheet from Google again (at most every 6 hours) and tells you on the Benchmarks page when its rank scores, scenarios or tabs have changed. Nothing is updated until you press Refresh."
+        />
+      </CardBody>
+    </Section>
   );
 }
 

@@ -10,10 +10,12 @@ import {
   tabNames,
   rankStatus,
   scenarioKey,
+  summariseChanges,
   type Benchmark,
   type BenchmarkScenario,
   type CellColor,
 } from '../lib/benchmark';
+import { clearBenchmarkUpdate, dismissBenchmarkUpdate, usePendingUpdates, type PendingUpdate } from '../lib/benchmarkUpdates';
 import { db } from '../lib/db';
 import { isDesktop } from '../lib/desktop';
 import { errorMessage, fmtDate, fmtScore, plural } from '../lib/format';
@@ -34,6 +36,7 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
   const [adding, setAdding] = useState(false);
   // Tabs a refresh/re-import no longer found in the sheet, awaiting the user's decision.
   const [missing, setMissing] = useState<Benchmark[]>([]);
+  const pending = usePendingUpdates();
   if (!benchmarks) return null;
 
   const selected = benchmarks.find((b) => b.id === selectedId) ?? benchmarks[0];
@@ -60,7 +63,7 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
           onDone={() => setMissing([])}
         />
       )}
-      <BenchmarkView benchmark={selected} benchmarks={benchmarks} tabs={tabs} runs={runs} onMissing={setMissing} />
+      <BenchmarkView benchmark={selected} benchmarks={benchmarks} tabs={tabs} runs={runs} onMissing={setMissing} pending={pending} />
     </section>
   );
 }
@@ -73,12 +76,61 @@ export function Benchmarks({ runs, selectedId }: { runs: Run[]; selectedId?: str
  * while; if it was removed meanwhile, storing it would bring it back.
  */
 async function storeBenchmarks(imported: Benchmark[], refresh = false): Promise<Benchmark[]> {
-  return db.transaction('rw', db.benchmarks, async () => {
+  const missing = await db.transaction('rw', db.benchmarks, async () => {
     const existing = await db.benchmarks.where('sheetId').equals(imported[0].sheetId).toArray();
     if (refresh && existing.length === 0) return [];
     await db.benchmarks.bulkPut(keepLabels(imported, existing));
     return missingTabs(imported, existing);
   });
+  // The stored copy now matches the sheet online: drop any "changed online" notice.
+  await clearBenchmarkUpdate(imported[0].sheetId);
+  return missing;
+}
+
+/** Tells the user the sheet changed online: what changed, Refresh to take it, or Dismiss. */
+function UpdateNotice({
+  update,
+  busy,
+  onRefresh,
+  onDismiss,
+}: {
+  update: PendingUpdate;
+  busy: boolean;
+  onRefresh: () => void;
+  onDismiss: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const { summary, details } = summariseChanges(update.changes);
+  return (
+    <div role="status" className="rounded-lg border border-line border-l-4 border-l-accent bg-surface p-4">
+      <p className="text-sm">
+        <span className="font-medium">This sheet has changed online:</span> {summary}.
+      </p>
+      {details.length > 0 && (
+        <>
+          <button type="button" className="mt-1 text-xs font-medium text-accent hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Hide changes' : 'Show changes'}
+          </button>
+          {open && (
+            <ul className="num mt-2 max-h-48 space-y-0.5 overflow-y-auto text-xs text-ink-2">
+              {details.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <p className="mt-1 text-xs text-ink-3">Your ranks here still use the version you imported until you refresh.</p>
+      <div className="mt-3 flex gap-2">
+        <Button variant="primary" icon={<RefreshCw />} loading={busy} onClick={onRefresh}>
+          Refresh
+        </Button>
+        <Button disabled={busy} onClick={onDismiss}>
+          Dismiss
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 /** Asks whether to remove tabs that are no longer in the sheet. */
@@ -262,8 +314,10 @@ function ImportForm({ onDone, onMissing }: { onDone?: () => void; onMissing?: (t
       {state.error && <p className="text-sm text-bad">{state.error}</p>}
       <p className="text-xs text-ink-3">The sheet must be shared as “Anyone with the link can view”. All tabs are imported.</p>
       <PrivacyNote title="Connects to Google" tone="caution">
-        Importing and Refresh download the sheet from Google, so Google sees that request from your PC. Nothing about
-        your runs or recordings is sent.
+        Importing and Refresh download the sheet from Google, so Google sees that request from your PC. Hone also
+        reads your imported sheets again when it starts (at most every 6 hours) to tell you when they change; turn
+        that off in Settings → {isDesktop ? 'Games & folders' : 'Stats folder'}. Nothing about your runs or recordings
+        is sent.
       </PrivacyNote>
     </form>
   );
@@ -285,12 +339,15 @@ function BenchmarkView({
   tabs,
   runs,
   onMissing,
+  pending,
 }: {
   benchmark: Benchmark;
   benchmarks: Benchmark[];
   tabs: Benchmark[];
   runs: Run[];
   onMissing: (tabs: Benchmark[]) => void;
+  /** Changes found online, by sheet id. */
+  pending: Map<string, PendingUpdate>;
 }) {
   const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
@@ -331,6 +388,8 @@ function BenchmarkView({
   const nextRank = agrees && current.rank >= 0 && current.rank + 1 < b.ranks.length ? b.ranks[current.rank + 1] : null;
   const holding = nextRank && current.belowNextSubs?.length ? { names: new Set(current.belowNextSubs.map((s) => s.name)), next: nextRank } : null;
 
+  const update = pending.get(b.sheetId);
+
   async function refresh() {
     setBusy(true);
     setError(undefined);
@@ -354,6 +413,7 @@ function BenchmarkView({
   async function remove() {
     if (!(await confirm({ title: `Remove “${sheetName(b)}”?`, body: 'All its tabs are removed. Your runs are not affected.', confirm: 'Remove', danger: true }))) return;
     await db.benchmarks.where('sheetId').equals(b.sheetId).delete();
+    await clearBenchmarkUpdate(b.sheetId);
     location.hash = href({ page: 'benchmarks' });
   }
 
@@ -363,6 +423,7 @@ function BenchmarkView({
         benchmarks={benchmarks}
         selected={b}
         page="benchmarks"
+        changed={new Set(pending.keys())}
         actions={
           <>
             <span className="num text-xs text-ink-3">
@@ -403,6 +464,7 @@ function BenchmarkView({
         }
       />
       {error && <p className="text-sm text-bad">{error}</p>}
+      {update && <UpdateNotice key={update.hash} update={update} busy={busy} onRefresh={refresh} onDismiss={() => dismissBenchmarkUpdate(b.sheetId, update.hash)} />}
 
       <div className="flex flex-wrap items-center justify-between gap-x-10 gap-y-5 rounded-xl border border-line bg-surface px-6 py-5 shadow-xs">
         <CurrentRankTile current={current} b={b} hero />
