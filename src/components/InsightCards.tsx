@@ -6,7 +6,7 @@ import { fmtDate, plural } from '../lib/format';
 import { settingsChanges, settingsPeriods } from '../lib/insights';
 import { cn } from '../lib/cn';
 import type { Run } from '../lib/types';
-import { Badge, Button, CardBody, Section, Segmented, Tooltip as Tip } from './ui';
+import { Badge, Button, CardBody, InfoTip, Section, Segmented, Tooltip as Tip } from './ui';
 
 const fmtChange = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
 const tone = (x: number) => (x >= 0.01 ? 'text-good' : x <= -0.01 ? 'text-bad' : 'text-ink-2');
@@ -82,7 +82,17 @@ export function SettingsCard({ runs, benchmarks }: { runs: Run[]; benchmarks: Be
                 <th className="py-2 pr-3 font-medium">Setting</th>
                 <th className="py-2 pr-3 text-right font-medium">Runs</th>
                 <th className="py-2 pr-3 font-medium">Used</th>
-                <th className="py-2 font-medium">Vs. your usual</th>
+                <th className="py-2 font-medium">
+                  <span className="inline-flex items-center gap-1">
+                    Vs. your usual
+                    <InfoTip>
+                      For each scenario with 5+ runs, a trend line through all your scores gives what you'd expect to
+                      score at that point, whatever settings you used. Each run is compared with that expectation. A
+                      setting's figure is the median across its runs, so +2% means you scored about 2% above your
+                      trend while on it. Rated once it has {SETTINGS_MIN_RUNS}+ runs over 2+ scenarios.
+                    </InfoTip>
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody>
