@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   fetchBenchmarks,
   keepLabels,
@@ -26,7 +26,7 @@ import { groupBy } from '../lib/stats';
 import type { Run } from '../lib/types';
 import { ExternalLink, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { matchesSearch } from '../lib/search';
-import { Button, Heading, Input, PageHeader, PrivacyNote, SearchInput, useConfirm } from './ui';
+import { Button, Heading, Input, PageHeader, PrivacyNote, SearchInput, Select, Tooltip, useConfirm } from './ui';
 import { BenchmarkPicker } from './BenchmarkPicker';
 import { CurrentRankTile } from './CurrentRankTile';
 import { RankLabel } from './RankLabel';
@@ -371,15 +371,6 @@ function BenchmarkView({
     return { scenario: s, pb, playedName: played?.name ?? null, ...st };
   });
   const categories = [...groupBy(rows, (r) => r.scenario.category)];
-  // The category shown (null: all), for this tab only: another tab starts at all.
-  const [filter, setFilter] = useState<{ tab: string; category: string | null }>({ tab: b.id, category: null });
-  const category = filter.tab === b.id && categories.some(([c]) => c === filter.category) ? filter.category : null;
-  const setCategory = (c: string | null) => setFilter({ tab: b.id, category: c });
-  const [query, setQuery] = useState('');
-  // The chosen category, then only scenarios whose names match the search.
-  const shown = (category === null ? categories : categories.filter(([c]) => c === category))
-    .map(([c, list]) => [c, list.filter((r) => matchesSearch(r.scenario.name, query))] as const)
-    .filter(([, list]) => list.length > 0);
   const bests = useMemo(() => bestScores(runs), [runs]);
   const current = useCurrentRank(b, bests);
   // Subcategories (or categories without any) below the next rank: what holds the rank back.
@@ -387,6 +378,31 @@ function BenchmarkView({
   const agrees = current.builtInRank === undefined || current.builtInRank === current.rank;
   const nextRank = agrees && current.rank >= 0 && current.rank + 1 < b.ranks.length ? b.ranks[current.rank + 1] : null;
   const holding = nextRank && current.belowNextSubs?.length ? { keys: new Set(current.belowNextSubs.map((s) => holdKey(s.category, s.name))), next: nextRank } : null;
+
+  // The category shown (null: all) and whether only what holds the rank back is
+  // shown, for this tab only: another tab starts unfiltered.
+  const [filter, setFilter] = useState<{ tab: string; category: string | null; holding: boolean }>({ tab: b.id, category: null, holding: false });
+  const mine = filter.tab === b.id;
+  const category = mine && categories.some(([c]) => c === filter.category) ? filter.category : null;
+  const onlyHolding = mine && filter.holding && holding !== null;
+  const setCategory = (c: string | null) => setFilter({ tab: b.id, category: c, holding: onlyHolding });
+  const setOnlyHolding = (on: boolean) => setFilter({ tab: b.id, category, holding: on });
+  const [query, setQuery] = useState('');
+  const [filterRow, filterRowWidth] = useWidth();
+  // The chosen category, then what holds the rank back, then scenarios whose names match the search.
+  const shown = (category === null ? categories : categories.filter(([c]) => c === category))
+    .map(
+      ([c, list]) =>
+        [
+          c,
+          list.filter(
+            (r) =>
+              (!onlyHolding || holding.keys.has(holdKey(r.scenario.category, r.scenario.subcategory))) &&
+              matchesSearch(r.scenario.name, query),
+          ),
+        ] as const,
+    )
+    .filter(([, list]) => list.length > 0);
 
   const update = pending.get(b.sheetId);
 
@@ -483,9 +499,20 @@ function BenchmarkView({
       </div>
 
       <div className="space-y-2.5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div ref={filterRow} className="relative flex flex-wrap items-start justify-between gap-3">
+          {/* The holding toggle follows the category pills or dropdown, or stands alone with one category. */}
           {categories.length > 1 ? (
-            <CategoryFilter categories={categories} value={category} onChange={setCategory} ranks={b.ranks} colors={b.rankColors} />
+            <CategoryFilter
+              categories={categories}
+              value={category}
+              onChange={setCategory}
+              ranks={b.ranks}
+              colors={b.rankColors}
+              trailing={holding && <HoldingFilter count={holding.keys.size} next={holding.next} on={onlyHolding} onChange={setOnlyHolding} />}
+              rowWidth={filterRowWidth}
+            />
+          ) : holding ? (
+            <HoldingFilter count={holding.keys.size} next={holding.next} on={onlyHolding} onChange={setOnlyHolding} />
           ) : (
             <span />
           )}
@@ -500,10 +527,20 @@ function BenchmarkView({
       </div>
       {shown.length === 0 && (
         <div className="rounded-xl border border-dashed border-line-strong px-6 py-8 text-center text-sm text-ink-3">
-          No scenarios match “{query.trim()}”{category !== null ? ` in ${category || 'this category'}` : ''}.
-          {category !== null && (
-            <Button size="sm" variant="ghost" className="ml-2" onClick={() => setCategory(null)}>
-              Search all categories
+          {query.trim()
+            ? `No scenarios match “${query.trim()}”${
+                category !== null && onlyHolding
+                  ? ` among the subcategories holding you back in ${category || 'this category'}`
+                  : category !== null
+                    ? ` in ${category || 'this category'}`
+                    : onlyHolding
+                      ? ' among the subcategories holding you back'
+                      : ''
+              }.`
+            : `Nothing in ${category || 'this category'} is holding you back from ${holding?.next ?? 'the next rank'}.`}
+          {(category !== null || onlyHolding) && (
+            <Button size="sm" variant="ghost" className="ml-2" onClick={() => setFilter({ tab: b.id, category: null, holding: false })}>
+              Show all
             </Button>
           )}
         </div>
@@ -516,8 +553,38 @@ function BenchmarkView({
 }
 
 /**
- * Show one category's table, or all of them: pills under the benchmark's tabs.
- * Each shows the category's lowest rank, the one holding it back.
+ * Toggle: show only the subcategories below the next rank, the ones holding the
+ * overall rank back. Warning-coloured, like the bar marking them in the tables.
+ */
+function HoldingFilter({ count, next, on, onChange }: { count: number; next: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <Tooltip label={`Show only the ${count === 1 ? 'subcategory' : 'subcategories'} below ${next}: raise ${count === 1 ? 'it' : 'them'} to rank up`}>
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={() => onChange(!on)}
+        className={`flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-sm transition-colors ${
+          on ? 'border-warn bg-warn/15 text-ink' : 'border-warn/40 text-warn hover:border-warn'
+        }`}
+      >
+        Holding you back
+        <span className="num rounded-full bg-warn/20 px-1.5 text-[11px] font-semibold text-warn">{count}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+/** Search box width beside the filters (`w-64`) and the gap between them (`gap-3`). */
+const SEARCH_PX = 256;
+const ROW_GAP_PX = 12;
+const ALL_CATEGORIES = '\u0000all';
+
+/**
+ * Show one category's table, or all of them. Pills under the benchmark's tabs,
+ * each with the category's lowest rank (the one holding it back), while they
+ * fit on one line beside the search box (`rowWidth`); otherwise a dropdown, so
+ * many or long categories never take several lines. `trailing` (the holding
+ * toggle) follows either.
  */
 function CategoryFilter({
   categories,
@@ -525,29 +592,39 @@ function CategoryFilter({
   onChange,
   ranks,
   colors,
+  trailing,
+  rowWidth,
 }: {
   categories: [string, Row[]][];
   value: string | null;
   onChange: (category: string | null) => void;
   ranks: string[];
   colors?: (CellColor | null)[];
+  /** After the pills or dropdown, on the same line (the holding toggle). */
+  trailing?: ReactNode;
+  /** Width of the row the filters share with the search box (0 until measured). */
+  rowWidth: number;
 }) {
+  const lowest = (list: Row[]) => {
+    const played = list.filter((r) => r.pb !== null);
+    const low = played.length ? Math.min(...played.map((r) => r.rank)) : -1;
+    return low >= 0 ? low : null;
+  };
   const pill = (on: boolean) =>
-    `flex h-8 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors ${
+    `flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-sm transition-colors ${
       on ? 'border-accent bg-accent/15 text-ink' : 'border-line text-ink-2 hover:border-line-strong hover:text-ink'
     }`;
-  return (
-    <div role="group" aria-label="Show category" className="flex flex-wrap gap-2">
+  const pills = (
+    <>
       <button type="button" aria-pressed={value === null} className={pill(value === null)} onClick={() => onChange(null)}>
         All
       </button>
       {categories.map(([category, list]) => {
-        const played = list.filter((r) => r.pb !== null);
-        const low = played.length ? Math.min(...played.map((r) => r.rank)) : null;
+        const low = lowest(list);
         return (
           <button key={category || '—'} type="button" aria-pressed={value === category} className={pill(value === category)} onClick={() => onChange(category)}>
             {category || 'Scenarios'}
-            {low !== null && low >= 0 && (
+            {low !== null && (
               <span className="text-[11px]">
                 <RankLabel name={ranks[low]} index={low} ranks={ranks} colors={colors} />
               </span>
@@ -555,7 +632,48 @@ function CategoryFilter({
           </button>
         );
       })}
-    </div>
+      {trailing}
+    </>
+  );
+
+  // The pills' width on one line, measured from an invisible copy (`w-max`, so the row can't squeeze it).
+  const [measure, natural] = useWidth();
+  // Unmeasured: pills. A row too narrow for even the search box beside them stacks it, so the full width counts.
+  const room = rowWidth < SEARCH_PX * 2 ? rowWidth : rowWidth - SEARCH_PX - ROW_GAP_PX;
+  const fits = !rowWidth || !natural || natural <= room;
+
+  return (
+    <>
+      {/* Clipped to nothing, so the copy can't widen the page (it would add a scrollbar). */}
+      <div aria-hidden inert className="pointer-events-none invisible absolute top-0 left-0 size-0 overflow-hidden">
+        <div ref={measure} className="flex w-max gap-2">
+          {pills}
+        </div>
+      </div>
+      {fits ? (
+        // Wraps rather than squeezing a pill, should the measurement ever be off.
+        <div role="group" aria-label="Filter scenarios" className="flex flex-wrap gap-2">
+          {pills}
+        </div>
+      ) : (
+        <div role="group" aria-label="Filter scenarios" className="flex max-w-full flex-wrap items-center gap-2">
+          <Select
+            aria-label="Category"
+            className="w-64 max-w-full"
+            value={value ?? ALL_CATEGORIES}
+            onChange={(v) => onChange(v === ALL_CATEGORIES ? null : v)}
+            options={[
+              { value: ALL_CATEGORIES, label: 'All categories' },
+              ...categories.map(([category, list]) => {
+                const low = lowest(list);
+                return { value: category, label: `${category || 'Scenarios'}${low !== null ? ` · ${ranks[low]}` : ''}` };
+              }),
+            ]}
+          />
+          {trailing}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -574,10 +692,11 @@ const THRESHOLD_PX = 80; // w-20
 
 /** Width of an element (0 until measured). */
 function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
+  // A callback ref, not an effect run once: it follows the element whenever
+  // React attaches a new one (a remount, a changed layout, a hot reload), where
+  // an effect would keep watching the old, detached element and stay at 0.
+  const ref = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
     ro.observe(el);
